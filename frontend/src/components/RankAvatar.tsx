@@ -1,4 +1,4 @@
-import { cn } from "../ui";
+import { cn } from "@/lib/utils";
 
 export type AgentRank = "commander" | "knight" | "sentinel" | "scout" | "tactician";
 
@@ -323,7 +323,7 @@ export function PixelCrownLogo({
       aria-hidden="true"
       style={{ width: size, height: size }}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-chip bg-[var(--ink-button)] border border-[var(--edge)]",
+        "inline-flex shrink-0 items-center justify-center rounded-chip bg-ink-button border border-hairline",
         className,
       )}
     >

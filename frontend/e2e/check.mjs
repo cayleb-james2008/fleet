@@ -1,9 +1,9 @@
-// check.mjs — `npm run check:ui [-- --skip-build --lints]` from frontend/.
+// check.mjs — `npm run check:ui [-- --skip-build --shots --lints]` from frontend/.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { BASE, E2E, OUT, build, results, start, stop } from "./fixture.mjs";
+import { E2E, OUT, build, results, start, stop } from "./fixture.mjs";
 
-const EXPECT = { gate: 78, replay: 9 };
+const EXPECT = { gate: 16, replay: 5 };
 const args = new Set(process.argv.slice(2));
 
 await stop();

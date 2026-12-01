@@ -1,5 +1,6 @@
 export type ThemeMode = "light" | "dark";
-export type TabId = "overview" | "board" | "ranks" | "graph" | "harness" | "git";
+export type ThemePreference = ThemeMode | "system";
+export type TabId = "progress" | "team" | "harness";
 
 export interface TokenUsage {
   inputTokens: number;
