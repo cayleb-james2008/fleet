@@ -73,11 +73,14 @@ jobs:
           node e2e/test-live-web.mjs
       - name: Smoke test cross-harness atomic installer
         run: |
-          ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --skip-harnesses
+          mkdir -p "${{ runner.temp }}/smoke-home/.agents/skills" "${{ runner.temp }}/smoke-home/.claude/skills"
+          HOME="${{ runner.temp }}/smoke-home" ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --all-harnesses
           test -f "${{ runner.temp }}/fleet-plugin-smoke/plugin.json"
           test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/server_core.mjs"
           test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/harness_store.mjs"
           test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/dist/index.html"
+          test -L "${{ runner.temp }}/smoke-home/.agents/skills/fleet"
+          test -L "${{ runner.temp }}/smoke-home/.claude/skills/fleet"
           test -x "${{ runner.temp }}/bin/fleet-ui"
       - name: Package plugin archives
         if: ${{ needs.plan.outputs.publish == 'true' }}
