@@ -20,6 +20,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { GraphView } from "./components/GraphView";
 import { HarnessView } from "./components/HarnessView";
 import { OverviewView } from "./components/OverviewView";
+import { PixelCrownLogo } from "./components/RankAvatar";
 import { RanksView } from "./components/RanksView";
 import { WorktreesView } from "./components/WorktreesView";
 import {
@@ -82,6 +83,17 @@ const TABS: Array<{ id: TabId; label: string; Icon: typeof Inbox }> = [
   ["git", "Git", GitBranch],
 ].map(([id, label, Icon]) => ({ id: id as TabId, label: label as string, Icon: Icon as typeof Inbox }));
 
+const isHostSidecar = (): boolean =>
+  typeof window !== "undefined" &&
+  !window.sidecar?.standalone &&
+  (isEmbeddedHost() || window.sidecar?.conversationId !== undefined);
+
+const readHostConvId = (): string | null => {
+  if (typeof window === "undefined") return null;
+  const q = new URLSearchParams(window.location.search).get("conversationId");
+  return window.sidecar?.conversationId || q || null;
+};
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
   const [hostSynced, setHostSynced] = useState(false);
@@ -90,10 +102,8 @@ export function App() {
   const [harnessState, setHarnessState] = useState<HarnessStateResponse | null>(null);
   const [pollMs, setPollMs] = useState<"2000" | "5000" | "0">("2000");
 
-  const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(() => {
-    const q = new URLSearchParams(window.location.search).get("conversationId");
-    return q || window.sidecar?.conversationId || null;
-  });
+  const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(() => readHostConvId());
+  const [sidebarLocked, setSidebarLocked] = useState<boolean>(() => isHostSidecar());
   const [swarms, setSwarms] = useState<SwarmSummary[]>([]);
   const [snap, setSnap] = useState<SwarmSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -155,6 +165,35 @@ export function App() {
   useEffect(() => {
     applyTheme(theme, !hostSynced);
   }, [theme, hostSynced]);
+
+  useEffect(() => {
+    const syncHostConversation = () => {
+      const hostManaged = isHostSidecar();
+      setSidebarLocked((prev) => (prev === hostManaged ? prev : hostManaged));
+      if (!hostManaged) return;
+      const nextId = window.sidecar?.conversationId || null;
+      if (nextId !== selectedSwarmIdRef.current) {
+        selectedSwarmIdRef.current = nextId;
+        etagRef.current = "";
+        snapRef.current = null;
+        setSnap(null);
+        setError("");
+        setLoading(true);
+        setHighlightSeq(null);
+        setBoardAgentFilter("all");
+        setSelectedSwarmId(nextId);
+      }
+    };
+    syncHostConversation();
+    const timerId = setInterval(syncHostConversation, 1000);
+    window.addEventListener("focus", syncHostConversation);
+    document.addEventListener("visibilitychange", syncHostConversation);
+    return () => {
+      clearInterval(timerId);
+      window.removeEventListener("focus", syncHostConversation);
+      document.removeEventListener("visibilitychange", syncHostConversation);
+    };
+  }, []);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -221,6 +260,7 @@ export function App() {
   }, []);
 
   const maybeRefreshSwarmsList = useCallback((force = false) => {
+    if (sidebarLocked) return;
     const now = Date.now();
     if (!force && now - lastSwarmsFetchRef.current < 30000) return;
     lastSwarmsFetchRef.current = now;
@@ -230,20 +270,21 @@ export function App() {
       })
       .catch(() => {});
     void refreshPortfolio();
-  }, [refreshPortfolio]);
+  }, [refreshPortfolio, sidebarLocked]);
 
   const refreshSwarm = useCallback(
     async (force = false) => {
       refreshAbortRef.current?.abort();
       const ac = new AbortController();
       refreshAbortRef.current = ac;
-      const targetSwarmId = selectedSwarmId;
+      const hostManaged = isHostSidecar();
+      const targetSwarmId = hostManaged ? window.sidecar?.conversationId || null : selectedSwarmId;
       try {
         if (force) etagRef.current = "";
         const [data, listData, portfolioData] = await Promise.all([
           fetchSwarmSnapshot(targetSwarmId, force ? "" : etagRef.current, ac.signal),
-          fetchSwarms(ac.signal).catch(() => null),
-          fetchPortfolio(ac.signal).catch(() => null),
+          hostManaged ? Promise.resolve(null) : fetchSwarms(ac.signal).catch(() => null),
+          hostManaged ? Promise.resolve(null) : fetchPortfolio(ac.signal).catch(() => null),
         ]);
         if (ac.signal.aborted || selectedSwarmIdRef.current !== targetSwarmId) return;
         if (listData?.swarms) {
@@ -1007,7 +1048,6 @@ export function App() {
   };
 
   const activeSwarmId = selectedSwarmId || snap?.swarm || "";
-  const selectableSwarms = swarms.filter((sw) => !sw.archived || sw.id === activeSwarmId);
   const portfolioSwarms = portfolio?.swarms?.length ? portfolio.swarms : swarms;
   const activePortfolioSwarms = portfolioSwarms.filter((sw) => !sw.archived);
   const portfolioSwarmCount = portfolio?.activeSwarms ?? activePortfolioSwarms.length;
@@ -1021,7 +1061,7 @@ export function App() {
     portfolio?.totalCostUsd,
     activePortfolioSwarms.reduce((sum, sw) => sum + safeFiniteNonNeg(sw.costUsd), 0),
   );
-  const showPortfolioPill = Boolean(hasSwarm || portfolio || swarms.length > 0);
+  const showPortfolioPill = !sidebarLocked && Boolean(hasSwarm || portfolio || swarms.length > 0);
 
   const tabCounts: Partial<Record<TabId, number>> = {
     overview: triageCount,
@@ -1036,30 +1076,12 @@ export function App() {
       {/* Sticky Compact Sidecar Header */}
       <header className="sticky top-0 z-20 border-b border-hairline bg-surface">
         <div className="mx-auto w-full max-w-[960px] px-3 pt-2">
-          {/* Row 1: Brand + Swarm Switcher + Controls */}
+          {/* Row 1: Pixel Crown Brand + Active Session Title + Controls */}
           <div className="row pb-2">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              <span aria-hidden="true" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-chip bg-[var(--ink-button)] text-[var(--ink-button-fg)]">
-                <Rocket className="h-4 w-4" />
-              </span>
+              <PixelCrownLogo size={28} />
               <div className="min-w-0 flex-1">
-                {selectableSwarms.length > 1 ? (
-                  <>
-                    <h1 className="sr-only">{snap?.title || "Fleet"}</h1>
-                    <select
-                      aria-label="Active swarm"
-                      value={activeSwarmId}
-                      onChange={(e) => handleSelectSwarm(e.target.value)}
-                      className="h-7 w-full max-w-[320px] truncate rounded-chip border border-[var(--edge)] bg-board px-2 h2 cursor-pointer"
-                    >
-                      {selectableSwarms.map((sw) => (
-                        <option key={sw.id} value={sw.id}>{sw.title || sw.id} ({sw.activeCount}/{sw.memberCount})</option>
-                      ))}
-                    </select>
-                  </>
-                ) : (
-                  <h1 className="h2 truncate">{snap?.title || "Fleet"}</h1>
-                )}
+                <h1 className="h2 truncate">{snap?.title || "Fleet"}</h1>
               </div>
             </div>
 
@@ -1220,7 +1242,11 @@ export function App() {
           <div className="space-y-4">
             <div className="space-y-2">
               <h2 className="text-[16px] font-semibold text-ink">Start a swarm</h2>
-              <p className="text-[14px] text-ink-2">Pick a preset or open a recent swarm.</p>
+              <p className="text-[14px] text-ink-2">
+                {sidebarLocked
+                  ? "Swarms started in this conversation appear here automatically. Start one with /fleet or pick a preset below."
+                  : "Pick a preset or open a recent swarm."}
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                 {SWARM_PRESETS.map((p) => (
                   <Card key={p.id} className="p-3 flex flex-col justify-between gap-2">
@@ -1236,7 +1262,7 @@ export function App() {
               </div>
             </div>
 
-            {swarms.length > 0 && (
+            {!sidebarLocked && swarms.length > 0 && (
               <section aria-labelledby="recent-swarms-heading" className="space-y-2">
                 <h2 id="recent-swarms-heading" className="h2">Recent swarms ({swarms.length})</h2>
                 <div className="space-y-2">
@@ -1320,6 +1346,7 @@ export function App() {
         onOpenChange={setPaletteOpen}
         snap={snap}
         swarms={swarms}
+        sidebarLocked={sidebarLocked}
         worktrees={worktrees}
         checkpoints={checkpoints}
         onSelectTab={setTab}
@@ -1329,10 +1356,14 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenLauncher={() => setLauncherOpen(true)}
-        onOpenPortfolio={() => {
-          setPortfolioOpen(true);
-          void refreshPortfolio();
-        }}
+        onOpenPortfolio={
+          sidebarLocked
+            ? undefined
+            : () => {
+                setPortfolioOpen(true);
+                void refreshPortfolio();
+              }
+        }
         onCreateCheckpoint={() => {
           setTab("overview");
           setCheckpointCreateNonce((n) => n + 1);
@@ -1348,21 +1379,23 @@ export function App() {
         }}
       />
 
-      <PortfolioDrawer
-        open={portfolioOpen}
-        portfolio={portfolio}
-        swarms={swarms}
-        activeSwarmId={activeSwarmId || null}
-        loading={portfolioLoading}
-        error={portfolioError}
-        onClose={() => setPortfolioOpen(false)}
-        onRefresh={() => void refreshPortfolio()}
-        onSelectSwarm={(id, nextTab) => {
-          handleSelectSwarm(id);
-          if (nextTab) setTab(nextTab);
-        }}
-        onArchiveSwarm={handleArchiveSwarm}
-      />
+      {!sidebarLocked && (
+        <PortfolioDrawer
+          open={portfolioOpen}
+          portfolio={portfolio}
+          swarms={swarms}
+          activeSwarmId={activeSwarmId || null}
+          loading={portfolioLoading}
+          error={portfolioError}
+          onClose={() => setPortfolioOpen(false)}
+          onRefresh={() => void refreshPortfolio()}
+          onSelectSwarm={(id, nextTab) => {
+            handleSelectSwarm(id);
+            if (nextTab) setTab(nextTab);
+          }}
+          onArchiveSwarm={handleArchiveSwarm}
+        />
+      )}
 
       {/* New Swarm Launcher Modal */}
       <Modal open={launcherOpen} onClose={() => setLauncherOpen(false)} title="New swarm">

@@ -50,10 +50,11 @@ const STEP_ERROR_SETTLE_MS = 60 * 1000;
 const QUOTA_RE = /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i;
 const NARRATOR_RE = /^narrator(?:-(\d+))?$/;
 const ROLE_WORKER_RE = /^(?:narrator|monitor)(?:-\d+)?$/;
-const SHOT_RE = /^\s*(?:[-*]\s*)?screenshot:\s*`?(\/[^\s`|]+\.(?:png|jpe?g|webp))`?\s*(?:\|\s*(.+?))?\s*$/gim;
+const SHOT_RE = /^\s*(?:[-*]\s*)?screenshot:\s*`?(\/[^\s`|()<>]+\.(?:png|jpe?g|webp))`?\s*(?:\|\s*(.+?)|\(([^)\r\n]+)\))?\s*$/gim;
 const MAX_POSTED_FRAMES = 24;
 const FRAME_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const BRAIN_IMG_RE = /(\/[^\s`'"()<>]+?\/(?:screenshots|browser_sandbox)\/[^\s`'"()<>]+?\.(?:png|jpe?g|webp))/gi;
 const SWARM_SCAN_TTL_MS = 2000;
 const CHUNK_BYTES = 32 * 1024;
 const SHARED_CHUNK_BUF = Buffer.allocUnsafe(CHUNK_BYTES);
@@ -1069,6 +1070,7 @@ export function summarizeTranscript(appData, conv) {
     rawTail: [],
     tailSteps: [],
     recentTools: [],
+    mediaFrames: [],
     latestThinking: '',
     lastError: null,
     tailCursor: 0,
@@ -1212,6 +1214,29 @@ export function summarizeTranscript(appData, conv) {
     }
     const th = stepType === 'PLANNER_RESPONSE' ? thinkingHeading(step.thinking) : '';
     if (th) a.latestThinking = th;
+    const stepTsMs = stepCreatedAt ? Date.parse(stepCreatedAt) || 0 : 0;
+    const recordMediaFrame = (rawPath, cap = '') => {
+      const clean = String(rawPath || '').replace(/^file:\/\//i, '').trim();
+      if (!clean.startsWith('/') || /[%\0\\]/.test(clean)) return;
+      const extMatch = clean.match(/\.[a-z]+$/i);
+      if (!extMatch || !FRAME_EXT[extMatch[0].toLowerCase()]) return;
+      const idx = a.mediaFrames.findIndex((f) => f.path === clean);
+      if (idx >= 0) a.mediaFrames.splice(idx, 1);
+      a.mediaFrames.push({ path: clean, caption: cap ? oneLine(cap, 80) : '', mtimeMs: stepTsMs });
+      if (a.mediaFrames.length > MAX_POSTED_FRAMES) a.mediaFrames.shift();
+    };
+    if (Array.isArray(step.media)) {
+      for (const m of step.media) {
+        if (m && typeof m.uri === 'string') recordMediaFrame(m.uri, th || a.latestThinking || '');
+      }
+    }
+    if (typeof step.content === 'string' && step.content.length <= 8192 && /(?:screenshot|browser_sandbox|\.png|\.jpe?g|\.webp)/i.test(step.content)) {
+      BRAIN_IMG_RE.lastIndex = 0;
+      let bm;
+      while ((bm = BRAIN_IMG_RE.exec(step.content)) !== null) {
+        recordMediaFrame(bm[1], th || a.latestThinking || '');
+      }
+    }
     const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
     const compactCalls = [];
     for (const tc of calls) {
@@ -1319,6 +1344,7 @@ export function summarizeTranscript(appData, conv) {
       lastStepAt: a.lastStepAt,
       thinkingHeading: a.latestThinking,
       recentTools: a.recentTools.slice().reverse(),
+      mediaFrames: a.mediaFrames.slice(),
       lastContextTokens: a.lastContextTokens,
       usage: {
         inputTokens: a.inputTokens,
@@ -1402,7 +1428,7 @@ function systemAttention(members, now) {
 
 function postedFrames(roster, msgs) {
   const out = new Map();
-  for (const m of msgs) {
+  for (const m of msgs || []) {
     if (!m || typeof m !== 'object') continue;
     const agent = safeStr(m.agent);
     const who = agent && roster?.members && Object.hasOwn(roster.members, agent) ? roster.members[agent] : null;
@@ -1410,11 +1436,169 @@ function postedFrames(roster, msgs) {
     const txt = safeStr(m.text);
     if (!/screenshot:/i.test(txt)) continue;
     for (const g of txt.matchAll(SHOT_RE)) {
-      out.delete(g[1]);
-      out.set(g[1], { path: g[1], seq: safeSeq(m.seq), caption: String(g[2] || '').slice(0, 80) });
+      const path = g[1];
+      const rawCap = g[2] ?? g[3] ?? '';
+      const caption = String(rawCap).trim().slice(0, 80);
+      const st = statOf(path);
+      const boardTs = boardTimeMs(m.time);
+      const mtimeMs = st.mtime > 0 ? st.mtime : (Number.isFinite(boardTs) ? boardTs : 0);
+      out.delete(path);
+      out.set(path, { path, seq: safeSeq(m.seq), caption, agent, mtimeMs, source: 'board' });
     }
   }
   return [...out.values()].slice(-MAX_POSTED_FRAMES);
+}
+
+const LIVE_CAPTURE_SUBDIRS = ['screenshots', 'browser_sandbox'];
+function swarmConvOwners(swarmId, roster) {
+  const owners = [];
+  const seen = new Set();
+  const add = (convId, agent) => {
+    if (typeof convId !== 'string' || !convId || !ID_RE.test(convId) || seen.has(convId)) return;
+    seen.add(convId);
+    owners.push({ convId, agent });
+  };
+  const entries = Object.entries(roster?.members || {});
+  const coordEntry = entries.find(([, m]) => m?.role === 'coordinator');
+  add(swarmId, coordEntry ? coordEntry[0] : 'coordinator');
+  for (const [name, m] of entries) {
+    if (!m || typeof m !== 'object') continue;
+    if (m.conversation_id) add(m.conversation_id, name);
+  }
+  return owners;
+}
+
+function computeLiveFramesKey(appData, swarmId, roster) {
+  if (!appData || !swarmId) return '';
+  const parts = [];
+  for (const { convId } of swarmConvOwners(swarmId, roster)) {
+    const baseDir = join(appData, 'brain', convId);
+    for (const sub of LIVE_CAPTURE_SUBDIRS) {
+      const d = join(baseDir, sub);
+      const st = statOf(d);
+      if (st.size >= 0) parts.push(`${convId}/${sub}:${st.mtime}`);
+    }
+  }
+  return parts.join(',');
+}
+
+function scanCaptureSubdir(dirPath, rootReal, agent, limitPerDir = 16) {
+  const found = [];
+  const walk = (cur, depth) => {
+    for (const entry of safeReaddir(cur)) {
+      if (entry.startsWith('.')) continue;
+      const full = join(cur, entry);
+      let lst;
+      try {
+        lst = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (lst.isDirectory()) {
+        if (depth < 1) walk(full, depth + 1);
+        continue;
+      }
+      if (!lst.isFile()) continue;
+      const extMatch = entry.match(/\.[a-z]+$/i);
+      if (!extMatch || !FRAME_EXT[extMatch[0].toLowerCase()]) continue;
+      const real = canonicalFile(full, rootReal);
+      if (!real) continue;
+      const st = statOf(real);
+      if (st.size <= 0 || st.size > MAX_FRAME_BYTES) continue;
+      found.push({
+        path: full,
+        seq: 0,
+        caption: entry.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 80),
+        agent,
+        mtimeMs: st.mtime || 0,
+        source: 'live',
+      });
+    }
+  };
+  walk(dirPath, 0);
+  found.sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0));
+  return found.slice(0, limitPerDir);
+}
+
+/** Merge board, view.json, transcript media, and live screenshot subdirs chronologically. */
+export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts = null, msgs = null, viewJson = null } = {}) {
+  const merged = new Map();
+  let rootReal = '';
+  try {
+    const brainReal = realpathSync(join(appData, 'brain'));
+    rootReal = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
+  } catch {
+    rootReal = '';
+  }
+
+  const upsert = (frame) => {
+    if (!frame || typeof frame.path !== 'string' || !frame.path) return;
+    const prev = merged.get(frame.path);
+    if (!prev) {
+      merged.set(frame.path, frame);
+      return;
+    }
+    merged.set(frame.path, {
+      path: frame.path,
+      seq: frame.seq || prev.seq || 0,
+      caption: frame.caption || prev.caption || '',
+      agent: frame.agent || prev.agent || '',
+      mtimeMs: Math.max(Number(frame.mtimeMs) || 0, Number(prev.mtimeMs) || 0),
+      source: frame.source === 'board' || frame.source === 'view' ? frame.source : prev.source || frame.source || 'live',
+    });
+  };
+
+  if (rootReal) {
+    for (const { convId, agent } of swarmConvOwners(swarmId, roster)) {
+      const baseDir = join(appData, 'brain', convId);
+      for (const sub of LIVE_CAPTURE_SUBDIRS) {
+        const subDir = join(baseDir, sub);
+        if (statOf(subDir).size >= 0) {
+          for (const f of scanCaptureSubdir(subDir, rootReal, agent)) upsert(f);
+        }
+      }
+    }
+    if (transcripts) {
+      const entries = transcripts instanceof Map ? transcripts.entries() : Object.entries(transcripts);
+      for (const [name, tr] of entries) {
+        const mf = tr?.summary?.mediaFrames || tr?.mediaFrames || [];
+        for (const f of mf) {
+          const real = canonicalFile(f.path, rootReal);
+          if (!real) continue;
+          const st = statOf(real);
+          if (st.size <= 0 || st.size > MAX_FRAME_BYTES) continue;
+          upsert({
+            path: f.path,
+            seq: 0,
+            caption: f.caption || basename(f.path).replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 80),
+            agent: name,
+            mtimeMs: st.mtime || Number(f.mtimeMs) || 0,
+            source: 'live',
+          });
+        }
+      }
+    }
+  }
+
+  for (const f of postedFrames(roster, msgs)) upsert(f);
+  if (Array.isArray(viewJson?.reel?.frames)) {
+    for (const f of viewJson.reel.frames) {
+      if (!f || typeof f.path !== 'string' || !f.path.startsWith('/')) continue;
+      const st = statOf(f.path);
+      upsert({
+        path: f.path,
+        seq: safeSeq(f.seq),
+        caption: typeof f.caption === 'string' ? f.caption.slice(0, 80) : '',
+        agent: typeof f.agent === 'string' ? f.agent : 'narrator',
+        mtimeMs: st.mtime || 0,
+        source: 'view',
+      });
+    }
+  }
+
+  return [...merged.values()]
+    .sort((a, b) => (a.mtimeMs || 0) - (b.mtimeMs || 0) || (a.seq || 0) - (b.seq || 0))
+    .slice(-MAX_POSTED_FRAMES);
 }
 
 const smallFileCache = new Map();
@@ -3369,8 +3553,8 @@ export function getSummaryCacheStats() {
   };
 }
 
-function buildSwarmEtag({ membersKey, boardKey, title, trKeys, viewEtag, planKey, stuckKeys, opsKey, stateKey = '' }) {
-  return `${membersKey}|${boardKey}|${title}|${trKeys}|${viewEtag}|${planKey}|${stuckKeys}|${opsKey}|${stateKey}`;
+function buildSwarmEtag({ membersKey, boardKey, title, trKeys, viewEtag, planKey, stuckKeys, opsKey, stateKey = '', framesKey = '' }) {
+  return `${membersKey}|${boardKey}|${title}|${trKeys}|${viewEtag}|${planKey}|${stuckKeys}|${opsKey}|${stateKey}|${framesKey}`;
 }
 
 /**
@@ -3403,6 +3587,7 @@ export function computeSwarmFingerprint(appData, id) {
     })
     .join(',');
   const { opsKey } = readOpsMeta(dir, now);
+  const framesKey = computeLiveFramesKey(appData, id, roster);
   const etag = buildSwarmEtag({
     membersKey,
     boardKey,
@@ -3413,6 +3598,7 @@ export function computeSwarmFingerprint(appData, id) {
     stuckKeys,
     opsKey,
     stateKey,
+    framesKey,
   });
   const member = roster.members ? Object.entries(roster.members).find(([, m]) => m?.conversation_id === id)?.[0] || null : null;
   return { membersKey, boardKey, stateKey, etag, member };
@@ -3804,6 +3990,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     .join(',');
   const opsMeta = readOpsMeta(dir, now);
   const stateMeta = readFleetStateMeta(dir);
+  const framesKey = computeLiveFramesKey(appData, id, roster);
 
   const etag = buildSwarmEtag({
     membersKey,
@@ -3815,6 +4002,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     stuckKeys,
     opsKey: opsMeta.opsKey,
     stateKey: stateMeta.stateKey,
+    framesKey,
   });
   const member = names.find((n) => roster.members[n]?.conversation_id === id) || null;
   return {
@@ -3838,6 +4026,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     stuckKeys,
     opsMeta,
     stateMeta,
+    framesKey,
     failures,
     etag,
     member,
@@ -4600,10 +4789,10 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false } = {}) {
     return null;
   }
 
-  const { dir, boardPath, boardStat, membersFile, roster, title, names, rosterSig, vf } = meta;
+  const { dir, boardPath, boardStat, membersFile, roster, title, names, rosterSig, transcripts, vf } = meta;
   const allowedFiles = allowedFilesOf(appData, vf.view.json);
   const { res, parsed: msgs } = boardStat.size > 0 ? streamBoardLines(boardPath, null) : { res: { exists: false, meta: null }, parsed: [] };
-  const frames = postedFrames(roster, msgs);
+  const frames = collectLiveBrainFrames(appData, id, roster, { transcripts, msgs, viewJson: vf.view.json });
   const matchMentions = createMentionsMatcher(names);
   const acc = createBoardAcc();
   applyBoardBatch(acc, msgs, roster, names, matchMentions);
@@ -4619,6 +4808,7 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false } = {}) {
     stuckKeys: meta.stuckKeys,
     opsKey,
     stateKey: meta.stateMeta?.stateKey || '',
+    framesKey: meta.framesKey || '',
   });
   meta.etag = etag;
 
@@ -4898,10 +5088,16 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     stuckKeys: meta.stuckKeys,
     opsKey,
     stateKey: meta.stateMeta?.stateKey || '',
+    framesKey: meta.framesKey || '',
   });
   meta.etag = finalEtag;
 
   const telemetry = buildMembersAndTelemetry(appData, swarmId, meta, acc, now);
+  const frames = collectLiveBrainFrames(appData, swarmId, roster, {
+    transcripts: meta.transcripts,
+    msgs: acc.recentMsgs,
+    viewJson: meta.vf.view?.json,
+  });
 
   return {
     ok: true,
@@ -4921,6 +5117,7 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     plan: telemetry.plan,
     ops,
     view: telemetry.view,
+    frames,
     triage: telemetry.triage,
     pinnedSeqs: telemetry.pinnedSeqs,
     ackedTriage: telemetry.ackedTriage,
@@ -5092,7 +5289,14 @@ export function resolveAllowedFrame(appData, swarmId, targetPath) {
   let listed = viewFrames.some((f) => f && f.path === targetPath);
   if (!listed) {
     const msgs = streamAllJsonLines(join(dir, 'board.jsonl'));
-    listed = postedFrames(roster, msgs).some((f) => f && f.path === targetPath);
+    const transcripts = new Map(
+      Object.entries(roster?.members || {})
+        .filter(([, m]) => m && typeof m === 'object' && m.conversation_id)
+        .map(([n, m]) => [n, summarizeTranscript(appData, m.conversation_id)]),
+    );
+    listed = collectLiveBrainFrames(appData, swarmId, roster, { transcripts, msgs, viewJson: vf.view?.json }).some(
+      (f) => f && f.path === targetPath,
+    );
   }
   if (!listed) return null;
 

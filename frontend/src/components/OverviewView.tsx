@@ -10,12 +10,9 @@ import {
   ChevronUp,
   ClipboardCopy,
   Cpu,
-  Crown,
-  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
-  Image as ImageIcon,
   MessageSquare,
   Pause,
   Pin,
@@ -60,13 +57,11 @@ import {
   canLiveNudge,
   cn,
   copyText,
-  fmtElapsed,
   fmtTimeAgo,
   fmtTokens,
   fmtUsd,
   formatBlockerContext,
   maskHome,
-  memberLastTs,
   memberMeta,
   normalizePlan,
   openOrCopyPath,
@@ -76,7 +71,8 @@ import {
   toDispatchedOp,
   useNowMs,
 } from "../ui";
-import { RANK_META, RankAvatar, RankBadge, inferRank } from "./RankAvatar";
+import { ProgressArea } from "./ProgressArea";
+import { PixelCrownLogo, RANK_META, RankAvatar, RankBadge, inferRank } from "./RankAvatar";
 import { NarratorViewSection, SwarmCheckpointsSection, SwarmPlanSection, unstickPresetFor } from "./SwarmPlanSections";
 
 const SEVERITY_BADGE: Record<TriageItem["severity"], { tone: "danger" | "warning" | "info"; label: string; Icon: typeof AlertTriangle }> = {
@@ -142,7 +138,6 @@ export function OverviewView({
   const [peekId, setPeekId] = useState<string | null>(null);
   const [traceTarget, setTraceTarget] = useState<TraceTarget | null>(null);
   const [showAcked, setShowAcked] = useState(false);
-  const [showWaitingStrip, setShowWaitingStrip] = useState(false);
   const [ackBusy, setAckBusy] = useState<{ id: string; action: TriageAckAction } | null>(null);
   const ackLockRef = useRef<string | null>(null);
   const nudgeLockRef = useRef(false);
@@ -156,7 +151,6 @@ export function OverviewView({
   const ackedCount = triage.length - unackedTriage.length;
   const visibleTriage = showAcked ? triage : unackedTriage;
   const plan = normalizePlan(snap.plan);
-  const frames = snap.frames || [];
   const pinnedSet = new Set(pinnedSeqs);
   const pinnedMsgs = (snap.messages || []).filter((m) => !m.control && pinnedSet.has(m.seq));
   const memberByName = new Map((snap.members || []).map((m) => [m.name, m]));
@@ -246,8 +240,6 @@ export function OverviewView({
     unackedTriage.filter((t) => t.severity === "urgent" || t.kind === "blocked" || t.kind === "stuck").map((t) => t.member),
   );
   const blockedCount = Math.max(blockedNames.size, unackedTriage.filter((t) => t.severity === "urgent" || t.kind === "blocked").length);
-  const workingMembers = liveMembers.filter((m) => m.status === "working");
-  const waitingMembers = liveMembers.filter((m) => m.status === "waiting");
   const workingCount = liveMembers.filter((m) => m.status === "working" && !blockedNames.has(m.name)).length;
   const waitingCount = liveMembers.filter((m) => m.status === "waiting" && !blockedNames.has(m.name)).length;
   const heatTotal = Math.max(1, workingCount + waitingCount + blockedCount);
@@ -331,92 +323,14 @@ export function OverviewView({
         </Card>
       )}
 
-      {/* 2. Now doing Live Activity Strip */}
-      {liveMembers.length > 0 && (
-        <section aria-labelledby="now-doing-heading" className="space-y-2" data-testid="overview-now-doing">
-          <div className="row flex-wrap gap-2">
-            <h2 id="now-doing-heading" className="h2">
-              Now doing
-            </h2>
-            <span className="t3 num">
-              {workingMembers.length} active · {waitingMembers.length} waiting
-            </span>
-          </div>
-          <Card className="p-0 overflow-hidden divide-y divide-hairline">
-            {workingMembers.length === 0 ? (
-              <div className="px-3 py-2.5 text-[13px] text-ink-2">
-                No active turns right now. Standing by on board updates.
-              </div>
-            ) : (
-              workingMembers.map((m) => {
-                const { isStalled } = memberMeta(m, nowMs);
-                const lastTs = memberLastTs(m);
-                const elapsed = lastTs > 0 ? fmtElapsed(lastTs, nowMs) : "";
-                const toolHeadline = m.recentTools?.[0]?.summary || m.thinkingHeading || (m.steps > 0 ? `${m.steps} steps completed` : "Executing turn");
-                return (
-                  <button
-                    key={m.name}
-                    type="button"
-                    data-testid={`now-doing-row-${m.name}`}
-                    onClick={() => inspectUnit(m)}
-                    className="w-full min-h-[38px] px-3 py-2 text-left flex items-center justify-between gap-2.5 hover:bg-board fleet-tr cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <StatusDot state={isStalled ? "warn" : "working"} />
-                      <RankAvatar name={m.name} role={m.role} size={18} />
-                      <span className="text-[13px] font-semibold text-ink shrink-0">@{m.name}</span>
-                      <RankBadge name={m.name} role={m.role} />
-                      {m.model && <span className="t3 mono truncate max-w-[140px]">{m.model}</span>}
-                      <span className="text-[13px] text-ink-2 truncate min-w-0">{maskHome(toolHeadline)}</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {elapsed && <span className="t3 mono num">{elapsed}</span>}
-                      <Badge tone={isStalled ? "danger" : "success"}>{isStalled ? "STALLED" : "LIVE"}</Badge>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-
-            {waitingMembers.length > 0 && (
-              <div className="bg-board px-3 py-1 space-y-1.5">
-                <button
-                  type="button"
-                  data-testid="overview-waiting-toggle"
-                  onClick={() => setShowWaitingStrip((v) => !v)}
-                  aria-expanded={showWaitingStrip}
-                  className="row w-full min-h-[34px] py-1.5 text-left text-[12px] text-ink-2 hover:text-ink cursor-pointer"
-                >
-                  <span>
-                    {waitingMembers.length} waiting:{" "}
-                    <span className="mono text-ink-3">
-                      {waitingMembers.slice(0, 5).map((m) => `@${m.name}`).join(", ")}
-                      {waitingMembers.length > 5 ? ` +${waitingMembers.length - 5}` : ""}
-                    </span>
-                  </span>
-                  {showWaitingStrip ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                </button>
-                {showWaitingStrip && (
-                  <div className="wrap gap-1.5 pb-1.5">
-                    {waitingMembers.map((m) => (
-                      <button
-                        key={m.name}
-                        type="button"
-                        onClick={() => inspectUnit(m)}
-                        className="inline-flex items-center gap-1.5 min-h-[32px] rounded-chip border border-hairline bg-surface px-2.5 py-1 text-[12px] text-ink hover:border-blue cursor-pointer"
-                      >
-                        <RankAvatar name={m.name} role={m.role} size={18} />
-                        <span className="font-medium">@{m.name}</span>
-                        {m.wake_mode && <span className="t3">{m.wake_mode}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </Card>
-        </section>
-      )}
+      {/* 2. Realtime Progress Area (Task Ring, Agent Task Progress & Screenshots Timeline) */}
+      <ProgressArea
+        snap={snap}
+        plan={plan}
+        nowMs={nowMs}
+        onInspectUnit={inspectUnit}
+        onJumpToBoardSeq={onJumpToBoardSeq}
+      />
 
       {/* 3. Completion + Cross-Harness SOTA & Harness² Status Bar */}
       <Card className="p-3 space-y-2" data-testid="overview-harness-summary">
@@ -512,7 +426,7 @@ export function OverviewView({
         <section aria-labelledby="garrison-heading" className="space-y-2" data-testid="overview-garrison">
           <div className="row flex-wrap gap-2">
             <div className="f1 gap-2">
-              <Crown className="h-4 w-4 text-warn" />
+              <PixelCrownLogo size={18} bare />
               <h2 id="garrison-heading" className="h2">
                 The unit ({liveMembers.length} active{killedCount > 0 ? `, ${killedCount} stopped` : ""})
               </h2>
@@ -680,7 +594,7 @@ export function OverviewView({
               <div className="wrap gap-2 text-ink-2">
                 {buckets.map((b) => (
                   <span key={b.label} className="inline-flex items-center gap-1">
-                    <span className={cn("h-2 w-2 rounded-full", b.cls)} aria-hidden="true" />
+                    <span className={cn("h-2 w-2 rounded-[2px]", b.cls)} aria-hidden="true" />
                     <span className="num">{b.count}</span> {b.label}
                   </span>
                 ))}
@@ -988,42 +902,6 @@ export function OverviewView({
         onRefresh={onRefresh}
         onOpDispatched={onOpDispatched}
       />
-
-      {/* 10. Verified Captures Reel */}
-      {frames.length > 0 && (
-        <section aria-labelledby="reel-heading" className="space-y-2">
-          <div className="f1">
-            <ImageIcon className="text-ink-3" />
-            <h2 id="reel-heading" className="h2">Verified captures ({frames.length})</h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {frames.map((frame, idx) => (
-              <Card key={frame.path} className="overflow-hidden">
-                <div className="bg-board border-b border-hairline aspect-video flex items-center justify-center overflow-hidden">
-                  <img
-                    src={`/api/frame?conversationId=${encodeURIComponent(snap.swarm || snap.conversationId || "")}&path=${encodeURIComponent(frame.path)}`}
-                    alt={frame.caption || `Screenshot from #${frame.seq}`}
-                    fetchPriority={idx === 0 ? "high" : undefined}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="row flex-wrap gap-1.5 px-2 py-2">
-                  <span className="text-[12px] text-ink-2 truncate">{frame.caption || frame.path.split("/").pop()}</span>
-                  <div className="f1 shrink-0">
-                    <Button aria-label={`Open ${frame.caption || "capture"} file`} onClick={() => openOrCopyPath(frame.path, frame.path)}>
-                      <ExternalLink />
-                      Open file
-                    </Button>
-                    <Button variant="ghost" className="num" onClick={() => onJumpToBoardSeq(frame.seq)}>
-                      #{frame.seq}
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </section>
-      )}
 
       <ForensicTranscriptDrawer
         open={Boolean(traceTarget)}

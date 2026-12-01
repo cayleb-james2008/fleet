@@ -28,6 +28,7 @@ import {
   getSummaryCacheStats,
   getSwarmOpContext,
   listCheckpoints,
+  resolveAllowedFrame,
   listSwarms,
   normalizePlan,
   readFleetState,
@@ -2887,6 +2888,83 @@ test('brief messages and backtick-quoted tags do not trigger false blocked alert
     const blockedPortfolio = getPortfolio([dir]).swarms.find((s) => s.id === coord);
     assert.equal(blockedPortfolio.gateState, 'blocked');
     assert.equal(blockedPortfolio.blockedCount, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('collectLiveBrainFrames merges parenthesized/piped board shots, transcript media, and live screenshots subdirs cleanly', () => {
+  const dir = makeScratchDir('live-frames-');
+  try {
+    const coord = '99990000-1111-2222-3333-444455556666';
+    const worker = '99990000-aaaa-bbbb-cccc-ddddeeeeffff';
+    const swDir = join(dir, 'brain', coord, '.system_generated', 'swarm');
+    const shotsDir = join(dir, 'brain', worker, 'screenshots');
+    const sandboxDir = join(dir, 'brain', coord, 'browser_sandbox');
+    const logDir = join(dir, 'brain', worker, '.system_generated', 'logs');
+    mkdirSync(swDir, { recursive: true });
+    mkdirSync(shotsDir, { recursive: true });
+    mkdirSync(sandboxDir, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const boardParenPng = join(dir, 'brain', coord, 'overview-paren.png');
+    const liveShotPng = join(shotsDir, 'worker-live-step.png');
+    const sandboxPng = join(sandboxDir, 'browser-check.png');
+    const outsidePng = join(dir, 'outside-secret.png');
+    const symShot = join(shotsDir, 'escape-sym.png');
+    writeFileSync(boardParenPng, pngBytes);
+    writeFileSync(liveShotPng, pngBytes);
+    writeFileSync(sandboxPng, pngBytes);
+    writeFileSync(outsidePng, pngBytes);
+    symlinkSync(outsidePng, symShot);
+
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Live Frames Swarm',
+        members: {
+          coordinator: { role: 'coordinator', status: 'working', conversation_id: coord },
+          builder: { role: 'worker', status: 'working', conversation_id: worker },
+        },
+      }),
+    );
+    writeFileSync(
+      join(swDir, 'board.jsonl'),
+      JSON.stringify({
+        seq: 1,
+        agent: 'builder',
+        time: '2026-12-01 12:00:00',
+        text: `Screenshot: ${boardParenPng} (Overview paren caption)`,
+      }) + '\n',
+    );
+    writeFileSync(
+      join(logDir, 'transcript.jsonl'),
+      JSON.stringify({
+        step_index: 0,
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-01T17:01:00Z',
+        thinking: 'Checking live screenshot',
+        media: [{ mime_type: 'image/png', uri: `file://${liveShotPng}` }],
+        tool_calls: [],
+      }) + '\n',
+    );
+
+    const snap = buildSwarmSnapshot(dir, coord);
+    assert.ok(snap);
+    const paths = (snap.frames || []).map((f) => f.path);
+    assert.ok(paths.includes(boardParenPng), 'expected parenthesized Screenshot line');
+    assert.ok(paths.includes(liveShotPng), 'expected live worker screenshots/ + transcript media frame');
+    assert.ok(paths.includes(sandboxPng), 'expected browser_sandbox/ live frame');
+    assert.equal(paths.includes(symShot), false, 'symlink escape must never be collected');
+
+    const parenFrame = snap.frames.find((f) => f.path === boardParenPng);
+    assert.equal(parenFrame?.caption, 'Overview paren caption');
+    assert.equal(parenFrame?.agent, 'builder');
+
+    assert.ok(resolveAllowedFrame(dir, coord, liveShotPng));
+    assert.ok(resolveAllowedFrame(dir, coord, sandboxPng));
+    assert.equal(resolveAllowedFrame(dir, coord, symShot), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

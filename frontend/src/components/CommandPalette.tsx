@@ -17,6 +17,7 @@ export function CommandPalette({
   onOpenChange,
   snap,
   swarms,
+  sidebarLocked = false,
   worktrees,
   checkpoints = [],
   onSelectTab,
@@ -36,6 +37,7 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
   snap: SwarmSnapshot | null;
   swarms: SwarmSummary[];
+  sidebarLocked?: boolean;
   worktrees?: WorktreesPayload | null;
   checkpoints?: SwarmCheckpoint[];
   onSelectTab: (tab: TabId) => void;
@@ -90,9 +92,11 @@ export function CommandPalette({
         ["a-settings", "Settings", onOpenSettings],
         ["a-keys", "Keyboard shortcuts", onOpenShortcuts, "?"],
       ] as const).map(([id, label, onSelect, meta]) => ({ id, group: "Views", label, meta, onSelect })),
-      ...(onOpenPortfolio || onOpenLauncher || (snap?.swarm && (onOpenBoardPost || onOpenSpawnWorker || onCreateCheckpoint))
+      ...(onOpenPortfolio && !sidebarLocked
+        ? [{ id: "act-portfolio", group: "Actions", label: "Portfolio command drawer", meta: "Portfolio", onSelect: onOpenPortfolio }]
+        : []),
+      ...((!sidebarLocked ? onOpenLauncher : null) || onOpenLauncher || (snap?.swarm && (onOpenBoardPost || onOpenSpawnWorker || onCreateCheckpoint))
         ? [
-            ...(onOpenPortfolio ? [{ id: "act-portfolio", group: "Actions", label: "Portfolio command drawer", meta: "Portfolio", onSelect: onOpenPortfolio }] : []),
             ...(onOpenLauncher ? [{ id: "act-new-swarm", group: "Actions", label: "New swarm", meta: "Launcher", onSelect: onOpenLauncher }] : []),
             ...(snap?.swarm && onCreateCheckpoint ? [{ id: "act-checkpoint", group: "Actions", label: "Create checkpoint", meta: "Overview", onSelect: onCreateCheckpoint }] : []),
             ...(snap?.swarm && onOpenBoardPost ? [{ id: "act-board-post", group: "Actions", label: "Board post", meta: "Compose", onSelect: onOpenBoardPost }] : []),
@@ -187,13 +191,15 @@ export function CommandPalette({
         meta: maskHome(wt.path),
         onSelect: () => onSelectTab("git"),
       })),
-      ...swarms.map((sw) => ({
-        id: `sw-${sw.id}`,
-        group: "Swarms",
-        label: sw.title || sw.id,
-        meta: `${sw.activeCount}/${sw.memberCount} · #${sw.head}${typeof sw.costUsd === "number" ? ` · ${fmtUsd(sw.costUsd)}` : ""}${sw.archived ? " · archived" : ""}`,
-        onSelect: () => onSelectSwarm(sw.id),
-      })),
+      ...(!sidebarLocked
+        ? swarms.map((sw) => ({
+            id: `sw-${sw.id}`,
+            group: "Swarms",
+            label: sw.title || sw.id,
+            meta: `${sw.activeCount}/${sw.memberCount} · #${sw.head}${typeof sw.costUsd === "number" ? ` · ${fmtUsd(sw.costUsd)}` : ""}${sw.archived ? " · archived" : ""}`,
+            onSelect: () => onSelectSwarm(sw.id),
+          }))
+        : []),
     ];
     const q = query.trim().toLowerCase();
     if (!q) return list;
@@ -202,7 +208,7 @@ export function CommandPalette({
       const hay = `${it.group} ${it.label} ${it.meta || ""}`.toLowerCase();
       return terms.every((t) => hay.includes(t));
     });
-  }, [query, snap, swarms, worktrees, checkpoints, onSelectTab, onJumpToBoard, onCopyDigest, onOpenSettings, onOpenShortcuts, onSelectSwarm, onOpenLauncher, onOpenPortfolio, onCreateCheckpoint, onAckTriage, onOpenBoardPost, onOpenSpawnWorker]);
+  }, [query, snap, swarms, sidebarLocked, worktrees, checkpoints, onSelectTab, onJumpToBoard, onCopyDigest, onOpenSettings, onOpenShortcuts, onSelectSwarm, onOpenLauncher, onOpenPortfolio, onCreateCheckpoint, onAckTriage, onOpenBoardPost, onOpenSpawnWorker]);
 
   useEffect(() => {
     setActiveIdx((i) => (items.length ? Math.min(i, items.length - 1) : 0));

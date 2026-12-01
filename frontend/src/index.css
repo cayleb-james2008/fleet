@@ -31,8 +31,108 @@ p {
   }
 }
 
-.fleet-live-shimmer {
+.fleet-live-shimmer,
+.fleet-shimmer-text {
   animation: fleet-live-shimmer 2s linear infinite;
+}
+
+/* Native accessible range slider (Modern Web Guidance slider pattern) */
+input[type="range"].fleet-range {
+  --slider-track-size: 0.375rem;
+  --slider-thumb-size: 0.9375rem;
+  --slider-track-color: var(--track);
+  --slider-fill-color: var(--blue);
+  --slider-thumb-color: var(--ink);
+  --control-value: 0;
+  --attr-min: 0;
+  --attr-max: 100;
+  --slider-progress: clamp(
+    0%,
+    calc((var(--control-value) - var(--attr-min)) / max(1, (var(--attr-max) - var(--attr-min))) * 100%),
+    100%
+  );
+  appearance: none;
+  inline-size: 100%;
+  block-size: 1.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--slider-fill-color);
+  cursor: pointer;
+}
+
+input[type="range"].fleet-range::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+input[type="range"].fleet-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+input[type="range"].fleet-range::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: var(--slider-track-color);
+}
+
+input[type="range"].fleet-range::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: 999px;
+  background: var(--slider-fill-color);
+}
+
+input[type="range"].fleet-range::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+}
+
+input[type="range"].fleet-range:focus-visible {
+  outline: 2px solid var(--slider-fill-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Native top-layer modal lightbox dialog (Modern Web Guidance dialog pattern) */
+dialog.fleet-reel-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 960px);
+  max-width: 960px;
+  max-height: 92vh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--hairline-s);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.fleet-reel-dialog::backdrop {
+  background: rgba(9, 11, 16, 0.78);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 @keyframes fleet-edge-dash {
@@ -137,6 +237,7 @@ p {
 
 @media (prefers-reduced-motion: reduce) {
   .fleet-live-shimmer,
+  .fleet-shimmer-text,
   .fleet-edge-flow {
     animation: none !important;
     opacity: 1 !important;

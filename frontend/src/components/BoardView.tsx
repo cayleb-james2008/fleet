@@ -465,7 +465,7 @@ export function BoardView({
           >
             <Filter className="h-4 w-4" />
             {hasActiveFilter && (
-              <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue" aria-hidden="true" />
+              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-[2px] bg-blue" aria-hidden="true" />
             )}
           </Button>
 

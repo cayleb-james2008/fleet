@@ -43,10 +43,19 @@ await runChecks("gate", async (check) => {
   await page.goto(BASE, { waitUntil: "networkidle" });
   await page.waitForSelector('h1:has-text("Release 1.0 Sidebar")');
 
-  // 1-4: Initial Triage view at 380px sidebar width
-  await check("header swarm switcher shows active swarm", async () => {
-    const val = await page.locator('select[aria-label="Active swarm"]').inputValue();
-    return val === "11111111-1111-1111-1111-111111111111";
+  const selectSwarmViaPortfolio = async (targetPage, id) => {
+    await targetPage.locator('[data-testid="portfolio-pill-btn"]').click();
+    await targetPage.waitForSelector(`[data-testid="portfolio-open-swarm-${id}"]`);
+    await targetPage.locator(`[data-testid="portfolio-open-swarm-${id}"]`).click();
+    await targetPage.waitForFunction(() => !document.querySelector('[data-testid="portfolio-drawer"]'));
+  };
+
+  // 1-4: Initial Overview view at 380px sidebar width
+  await check("header renders pixel crown logo, active session title, and no session select dropdown", async () => {
+    const selectCount = await page.locator('select[aria-label="Active swarm"]').count();
+    const crownCount = await page.locator('[data-testid="fleet-crown-logo"]').count();
+    const title = (await page.locator("header h1").textContent()) || "";
+    return selectCount === 0 && crownCount === 1 && title.includes("Release 1.0 Sidebar");
   });
 
   await check("triage inbox renders Needs You items", async () => {
@@ -1396,10 +1405,10 @@ await runChecks("gate", async (check) => {
     return true;
   });
 
-  // 22-23: Multi-Swarm Switcher & Command Palette
-  await page.selectOption('select[aria-label="Active swarm"]', "55555555-5555-5555-5555-555555555555");
+  // 22-23: Portfolio Swarm Switcher & Command Palette
+  await selectSwarmViaPortfolio(page, "55555555-5555-5555-5555-555555555555");
   await page.locator("#tab-overview").click();
-  await check("multi-swarm switcher loads secondary swarm board", async () => {
+  await check("portfolio swarm switcher loads secondary swarm board", async () => {
     await page.locator("#tab-board").click();
     await page.waitForSelector('#panel-board :text("Updated README for v1.0.0 plugin")');
     return true;
@@ -1427,7 +1436,7 @@ await runChecks("gate", async (check) => {
   });
 
   await check("pinned post also surfaces cleanly on Triage tab", async () => {
-    await page.selectOption('select[aria-label="Active swarm"]', "11111111-1111-1111-1111-111111111111");
+    await selectSwarmViaPortfolio(page, "11111111-1111-1111-1111-111111111111");
     await page.locator("#tab-overview").click();
     return await page
       .waitForFunction(() => (document.querySelector("#panel-overview")?.textContent || "").includes("Pinned posts (1)"))
@@ -3122,7 +3131,7 @@ await runChecks("gate", async (check) => {
 
     // Trigger rapid swarm switch A -> B while A refresh is slow to confirm clean abort & no stale overwrite
     await h1Page.locator('button[aria-label="Refresh swarm"]').click();
-    await h1Page.selectOption('select[aria-label="Active swarm"]', "h1-sw-b");
+    await selectSwarmViaPortfolio(h1Page, "h1-sw-b");
     await h1Page.waitForFunction(() => (document.querySelector("#panel-board")?.textContent || "").includes("Swarm B active cleanly"));
     await h1Page.waitForTimeout(550);
     const boardAfterSwitch = await h1Page.locator("#panel-board").textContent();
@@ -3902,8 +3911,8 @@ await runChecks("gate", async (check) => {
 
     await pPage.locator('[data-testid="portfolio-jump-urgent-u-beta-1"]').click();
     await pPage.waitForFunction(() => !document.querySelector('[data-testid="portfolio-drawer"]'));
-    await pPage.waitForFunction(() => (document.querySelector('select[aria-label="Active swarm"]')?.value || "") === "p-sw-2");
-    const jumpedVal = await pPage.locator('select[aria-label="Active swarm"]').inputValue();
+    await pPage.waitForFunction(() => (document.querySelector("header h1")?.textContent || "").includes("Beta Audit"));
+    const jumpedVal = (await pPage.locator("header h1").textContent()) || "";
 
     await pPage.locator('button[aria-label="Open settings"]').click();
     await pPage.locator('div[role="dialog"] button[role="radio"]:has-text("Dark")').click();
@@ -3917,7 +3926,7 @@ await runChecks("gate", async (check) => {
       Boolean(pillTxt?.includes("2 swarms · 1 urgent · $0.75")) &&
       Boolean(drawerTxt?.includes("~/beta") && !drawerTxt.includes("/home/") && drawerTxt.includes("Gate: Blocked")) &&
       archiveCalls.some((c) => c.confirm === true && c.conversationId === "p-sw-2" && c.archived === true) &&
-      jumpedVal === "p-sw-2" &&
+      jumpedVal.includes("Beta Audit") &&
       ovPill340 <= 0 &&
       ovLight340 <= 0 &&
       ovDark340 <= 0 &&
@@ -4636,6 +4645,56 @@ await runChecks("gate", async (check) => {
       ov380 <= 0 &&
       hErrors.length === 0
     );
+  });
+
+  await check("Progress area renders task ring, disclosure, scrubber reel, compare slider, and native modal dialog", async () => {
+    await page.setViewportSize({ width: 380, height: 900 });
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector('[data-testid="overview-progress-area"]');
+    const ringTxt = (await page.locator('[data-testid="progress-summary-card"]').textContent()) || "";
+    await page.locator('[data-testid="progress-tasks-toggle"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="progress-tasks-toggle"]')?.getAttribute("aria-expanded") === "true");
+    await page.waitForSelector('[data-testid="progress-reel"]');
+    await page.locator('[data-testid="progress-compare-toggle"]').click();
+    await page.waitForSelector('[data-testid="progress-compare-slider"]');
+    await page.locator('[data-testid="progress-compare-toggle"]').click();
+    await page.locator('[data-testid="progress-reel-scrubber"]').fill("0");
+    await page.locator('[data-testid="progress-reel-expand"]').click();
+    await page.waitForSelector('[data-testid="progress-reel-dialog"][open]');
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector('[data-testid="progress-reel-dialog"][open]'));
+    return ringTxt.includes("1 of 2 tasks done");
+  });
+
+  await check("Sidebar session-locked mode tracks window.sidecar.conversationId and hides multi-swarm chrome", async () => {
+    const sPage = await ctx.newPage();
+    await sPage.setViewportSize({ width: 380, height: 900 });
+    await sPage.route("**/preload.js", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/javascript; charset=utf-8",
+        body: 'window.sidecar = { conversationId: "11111111-1111-1111-1111-111111111111" };',
+      });
+    });
+    await sPage.goto(BASE, { waitUntil: "networkidle" });
+    await sPage.waitForSelector('h1:has-text("Release 1.0 Sidebar")');
+    const selectZero = (await sPage.locator('select[aria-label="Active swarm"]').count()) === 0;
+    const pillHiddenA = (await sPage.locator('[data-testid="portfolio-pill-btn"]').count()) === 0;
+
+    // Simulate user switching active conversation in Antigravity sidebar -> secondary swarm
+    await sPage.evaluate(() => {
+      window.sidecar.conversationId = "55555555-5555-5555-5555-555555555555";
+    });
+    await sPage.waitForFunction(() => (document.querySelector("header h1")?.textContent || "").includes("Docs & Changelog Polish"));
+
+    // Simulate switching to a fresh session with no swarm -> clean session-scoped empty state (zero Recent swarms list)
+    await sPage.evaluate(() => {
+      window.sidecar.conversationId = "99999999-9999-4999-8999-999999999999";
+    });
+    await sPage.waitForFunction(() => (document.body.textContent || "").includes("Swarms started in this conversation appear here automatically"));
+    const recentHidden = (await sPage.locator("#recent-swarms-heading").count()) === 0;
+    await sPage.close();
+    return selectZero && pillHiddenA && recentHidden;
   });
 
   // 26-28: Clean runtime guarantees

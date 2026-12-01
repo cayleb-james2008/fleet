@@ -268,3 +268,66 @@ export function BastionGate({ className }: { className?: string }) {
     </svg>
   );
 }
+
+// 14x12 crisp-edge pixel crown brand mark (used in header, favicon, and Garrison headings)
+const PIXEL_CROWN_ROWS = [
+  "......hh......",
+  ".hh...gg...hh.",
+  ".gg..gggg..gg.",
+  ".ggg.gggg.ggg.",
+  ".gggggggggggg.",
+  ".gGrrrGGbbGgg.",
+  ".gggggggggggg.",
+  ".mmmmmmmmmmmm.",
+  "..dddddddddd..",
+];
+
+export function PixelCrownLogo({
+  size = 28,
+  bare = false,
+  className,
+}: {
+  size?: number;
+  bare?: boolean;
+  className?: string;
+}) {
+  const palette: Record<string, string> = {
+    h: "#fef08a",
+    g: "#facc15",
+    G: "#eab308",
+    m: "#ca8a04",
+    d: "#92400e",
+    r: "#ef4444",
+    b: "#60a5fa",
+  };
+  const svg = (
+    <svg
+      width={bare ? size : Math.max(16, Math.round(size * 0.72))}
+      height={bare ? size : Math.max(16, Math.round(size * 0.72))}
+      viewBox="0 -1 14 12"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className={bare ? className : undefined}
+    >
+      {PIXEL_CROWN_ROWS.flatMap((row, y) =>
+        [...row].map((cell, x) =>
+          cell === "." ? null : <rect key={`${x}:${y}`} x={x} y={y} width="1" height="1" fill={palette[cell]} />,
+        ),
+      )}
+    </svg>
+  );
+  if (bare) return svg;
+  return (
+    <span
+      data-testid="fleet-crown-logo"
+      aria-hidden="true"
+      style={{ width: size, height: size }}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center rounded-chip bg-[var(--ink-button)] border border-[var(--edge)]",
+        className,
+      )}
+    >
+      {svg}
+    </span>
+  );
+}

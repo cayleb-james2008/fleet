@@ -101,7 +101,11 @@ export function seed({ fresh = true } = {}) {
   }
 
   const shotPath = path.join(appDataDir, "brain", builderA, "triage-shot.png");
+  const liveShotDir = path.join(appDataDir, "brain", builderA, "screenshots");
+  fs.mkdirSync(liveShotDir, { recursive: true });
+  const liveShotPath = path.join(liveShotDir, "live-progress-step.png");
   fs.writeFileSync(shotPath, makePngBytes());
+  fs.writeFileSync(liveShotPath, makePngBytes());
 
   fs.writeFileSync(
     path.join(swDirA, "members.json"),

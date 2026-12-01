@@ -407,7 +407,7 @@ export function createFleetHandlers({
     let conv = requestedConv || fallbackConv;
     let resolvedFrom = 'conversation';
 
-    if (!conv) {
+    if (!conv && !isSidecar) {
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) {
         conv = swarmsData[0].id;
@@ -422,7 +422,7 @@ export function createFleetHandlers({
         member: null,
         resolvedFrom,
         capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
-        swarms: getSwarmsEntry().swarms,
+        swarms: isSidecar ? [] : getSwarmsEntry().swarms,
       });
     }
 
@@ -452,7 +452,7 @@ export function createFleetHandlers({
         member: null,
         resolvedFrom,
         capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
-        swarms: getSwarmsEntry().swarms,
+        swarms: isSidecar ? [] : getSwarmsEntry().swarms,
       });
     }
 
@@ -730,7 +730,7 @@ export function createFleetHandlers({
     }
     const appDataDirs = getAppDirs();
     let conv = parsed.requestedConv || defaultConversationId;
-    if (!conv) {
+    if (!conv && !isSidecar) {
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) conv = swarmsData[0].id;
     }
@@ -956,7 +956,7 @@ export function createFleetHandlers({
   function getFrame(query = {}) {
     const appDataDirs = getAppDirs();
     let conv = typeof query.conversationId === 'string' && query.conversationId.trim() ? query.conversationId.trim() : defaultConversationId;
-    if (!conv) {
+    if (!conv && !isSidecar) {
       const available = listSwarms(appDataDirs);
       if (available.length) conv = available[0].id;
     }

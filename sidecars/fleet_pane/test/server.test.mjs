@@ -3209,3 +3209,35 @@ test('H1 hardening (E3 & security): git_probe timeouts, unborn repo, detached HE
     rmSync(fx.dir, { recursive: true, force: true });
   }
 });
+
+test('sidecar mode strictly isolates active conversation without falling back to other swarms', async () => {
+  const fx = setupFixtureAppData();
+  const emptyConv = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+  mkdirSync(join(fx.appData, 'brain', emptyConv), { recursive: true });
+  try {
+    const handlers = createFleetHandlers({
+      store,
+      distDir: fx.distDir,
+      appDataDir: fx.appData,
+      defaultConversationId: emptyConv,
+      isSidecar: true,
+    });
+
+    const emptyRes = JSON.parse(handlers.getSwarmPacked({}).raw.toString('utf8'));
+    assert.equal(emptyRes.swarm, null);
+    assert.equal(emptyRes.conversationId, emptyConv);
+    assert.deepEqual(emptyRes.swarms, []);
+
+    const otherEmpty = JSON.parse(handlers.getSwarmPacked({ conversationId: emptyConv }).raw.toString('utf8'));
+    assert.equal(otherEmpty.swarm, null);
+
+    const delta404 = await handlers.getSwarmDelta({ conversationId: emptyConv, since: '0' });
+    assert.equal(delta404.status, 404);
+
+    // Explicit active swarm conversation still resolves when queried directly
+    const activeRes = JSON.parse(handlers.getSwarmPacked({ conversationId: fx.coord }).raw.toString('utf8'));
+    assert.equal(activeRes.swarm, fx.coord);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});

@@ -230,6 +230,9 @@ export interface FrameAsset {
   path: string;
   seq: number;
   caption: string;
+  agent?: string;
+  mtimeMs?: number;
+  source?: "board" | "view" | "live";
 }
 
 export interface SwarmSummary {

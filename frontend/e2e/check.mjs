@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { BASE, E2E, OUT, build, results, start, stop } from "./fixture.mjs";
 
-const EXPECT = { gate: 76, replay: 9 };
+const EXPECT = { gate: 78, replay: 9 };
 const args = new Set(process.argv.slice(2));
 
 await stop();

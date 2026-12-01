@@ -885,7 +885,7 @@ export function StatusDot({
         : state === "warn"
           ? "bg-[var(--dot-amber)]"
           : "bg-[var(--edge)]";
-  return <span aria-hidden="true" className={cn("inline-block h-2 w-2 rounded-full shrink-0", cls, state === "working" && "motion-safe:animate-pulse", className)} />;
+  return <span aria-hidden="true" className={cn("inline-block h-2 w-2 rounded-[2px] shrink-0", cls, className)} />;
 }
 
 export function Card({
@@ -1317,7 +1317,7 @@ export function TokenBurnStrip({ snap }: { snap: SwarmSnapshot }) {
           const wCost = finiteOptNonNeg(w.costUsd);
           return (
             <span key={w.name} className="inline-flex items-center gap-1">
-              <span className={cn("h-2 w-2 rounded-full shrink-0", BURN_COLS[i % 4])} aria-hidden="true" />
+              <span className={cn("h-2 w-2 rounded-[2px] shrink-0", BURN_COLS[i % 4])} aria-hidden="true" />
               <span className="text-ink font-medium">{w.name}</span>
               <span className="tabular-nums">
                 {w.pricingKnown && wCost !== undefined ? `${fmtUsd(wCost)} · ` : ""}
