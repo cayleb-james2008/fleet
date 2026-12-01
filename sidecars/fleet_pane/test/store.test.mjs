@@ -2818,3 +2818,76 @@ test('git_probe E3: resolveGitRepoRoot, swarmOwner discovery, conflict diff hunk
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('brief messages and backtick-quoted tags do not trigger false blocked alerts or gate blockers', () => {
+  const dir = makeScratchDir('brief-backtick-tags-');
+  try {
+    const coord = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const worker = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const swarmPath = join(dir, 'brain', coord, '.system_generated', 'swarm');
+    mkdirSync(swarmPath, { recursive: true });
+    writeFileSync(
+      join(swarmPath, 'members.json'),
+      JSON.stringify({
+        title: 'Tag isolation test',
+        members: {
+          coordinator: { role: 'coordinator', status: 'waiting', conversation_id: coord },
+          builder: { role: 'worker', status: 'waiting', conversation_id: worker },
+        },
+      }),
+    );
+
+    const boardLines = [
+      JSON.stringify({
+        seq: 1,
+        agent: 'coordinator',
+        kind: 'brief',
+        time: '12:00:00',
+        text: '@builder Implement `[done]`/`[verified]`/`[blocked]` status tags; post [verified] or [blocked] only on real handoffs.',
+      }),
+      JSON.stringify({
+        seq: 2,
+        agent: 'builder',
+        time: '12:01:00',
+        text: '@coordinator [done] Filtered `[blocked]` and `[verified]` inside prose\n```\n[blocked] sample code\n```',
+      }),
+    ];
+    const boardFile = join(swarmPath, 'board.jsonl');
+    writeFileSync(boardFile, `${boardLines.join('\n')}\n`);
+
+    const snap = buildSwarmSnapshot(dir, coord);
+    assert.ok(snap);
+    assert.equal(snap.triage.filter((item) => item.kind === 'blocked').length, 0);
+    const verifyItem = snap.triage.find((item) => item.kind === 'verify');
+    assert.ok(verifyItem, 'worker [done] should still produce a verify triage item');
+    assert.equal(verifyItem.seq, 2);
+    assert.equal(snap.gateReadiness?.state, 'verifying');
+    assert.equal(snap.gateReadiness?.pendingSeq, 2);
+
+    const portfolio = getPortfolio([dir]);
+    const entry = portfolio.swarms.find((s) => s.id === coord);
+    assert.ok(entry);
+    assert.equal(entry.gateState, 'verifying');
+    assert.equal(entry.blockedCount, 0);
+    assert.equal(entry.topUrgent, null);
+
+    // Real unquoted non-brief [blocked] post still raises an urgent blocker and blocks gate readiness
+    appendFileSync(
+      boardFile,
+      `${JSON.stringify({
+        seq: 3,
+        agent: 'builder',
+        time: '12:02:00',
+        text: '@coordinator [blocked] Missing fixture token in CI env.',
+      })}\n`,
+    );
+    const blockedSnap = buildSwarmSnapshot(dir, coord);
+    assert.equal(blockedSnap.triage.filter((item) => item.kind === 'blocked' && item.seq === 3).length, 1);
+    assert.equal(blockedSnap.gateReadiness?.state, 'blocked');
+    const blockedPortfolio = getPortfolio([dir]).swarms.find((s) => s.id === coord);
+    assert.equal(blockedPortfolio.gateState, 'blocked');
+    assert.equal(blockedPortfolio.blockedCount, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

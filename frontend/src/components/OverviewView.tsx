@@ -270,8 +270,10 @@ export function OverviewView({
   const squadMembers = allMembers.filter((m) => m.name !== commander?.name);
   const killedCount = allMembers.filter((m) => m.killed).length;
 
+  const urgentTriage = unackedTriage.filter((it) => it.severity === "urgent" || it.kind === "blocked");
   const doneWorkstreams = (plan?.workstreams || []).filter((w) => w.status === "done" || w.status === "verified").length;
   const totalWorkstreams = (plan?.workstreams || []).length;
+  const totalTasks = Object.keys(plan?.tasks || {}).length;
   const syncedHarnesses = harnessState?.sync?.harnesses || [];
   const syncedCount = syncedHarnesses.filter((h) => h.installed && h.synced).length;
   const installedCount = syncedHarnesses.filter((h) => h.installed).length;
@@ -300,7 +302,322 @@ export function OverviewView({
 
   return (
     <div className="space-y-4">
-      {/* 1. Needs-You Blocker Inbox Hero */}
+      {/* 1. Compact 1-Line Urgent Blocker Strip (only when real urgent blockers exist) */}
+      {urgentTriage.length > 0 && (
+        <Card
+          role="status"
+          data-testid="overview-urgent-banner"
+          className="px-3 py-2 border-danger/40 flex items-center justify-between gap-2 flex-wrap"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <StatusDot state="danger" />
+            <Badge tone="danger">Urgent ({urgentTriage.length})</Badge>
+            <span className="text-[13px] font-medium text-ink truncate">{urgentTriage[0].title}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {urgentTriage[0].seq > 0 && (
+              <Button variant="ghost" onClick={() => onJumpToBoardSeq(urgentTriage[0].seq)} className="num">
+                #{urgentTriage[0].seq}
+                <ArrowUpRight />
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => document.getElementById("triage-heading")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            >
+              Jump to blockers
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {/* 2. Now doing Live Activity Strip */}
+      {liveMembers.length > 0 && (
+        <section aria-labelledby="now-doing-heading" className="space-y-2" data-testid="overview-now-doing">
+          <div className="row flex-wrap gap-2">
+            <h2 id="now-doing-heading" className="h2">
+              Now doing
+            </h2>
+            <span className="t3 num">
+              {workingMembers.length} active · {waitingMembers.length} waiting
+            </span>
+          </div>
+          <Card className="p-0 overflow-hidden divide-y divide-hairline">
+            {workingMembers.length === 0 ? (
+              <div className="px-3 py-2.5 text-[13px] text-ink-2">
+                No active turns right now. Standing by on board updates.
+              </div>
+            ) : (
+              workingMembers.map((m) => {
+                const { isStalled } = memberMeta(m, nowMs);
+                const lastTs = memberLastTs(m);
+                const elapsed = lastTs > 0 ? fmtElapsed(lastTs, nowMs) : "";
+                const toolHeadline = m.recentTools?.[0]?.summary || m.thinkingHeading || (m.steps > 0 ? `${m.steps} steps completed` : "Executing turn");
+                return (
+                  <button
+                    key={m.name}
+                    type="button"
+                    data-testid={`now-doing-row-${m.name}`}
+                    onClick={() => inspectUnit(m)}
+                    className="w-full min-h-[38px] px-3 py-2 text-left flex items-center justify-between gap-2.5 hover:bg-board fleet-tr cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <StatusDot state={isStalled ? "warn" : "working"} />
+                      <RankAvatar name={m.name} role={m.role} size={18} />
+                      <span className="text-[13px] font-semibold text-ink shrink-0">@{m.name}</span>
+                      <RankBadge name={m.name} role={m.role} />
+                      {m.model && <span className="t3 mono truncate max-w-[140px]">{m.model}</span>}
+                      <span className="text-[13px] text-ink-2 truncate min-w-0">{maskHome(toolHeadline)}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {elapsed && <span className="t3 mono num">{elapsed}</span>}
+                      <Badge tone={isStalled ? "danger" : "success"}>{isStalled ? "STALLED" : "LIVE"}</Badge>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+
+            {waitingMembers.length > 0 && (
+              <div className="bg-board px-3 py-1 space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="overview-waiting-toggle"
+                  onClick={() => setShowWaitingStrip((v) => !v)}
+                  aria-expanded={showWaitingStrip}
+                  className="row w-full min-h-[34px] py-1.5 text-left text-[12px] text-ink-2 hover:text-ink cursor-pointer"
+                >
+                  <span>
+                    {waitingMembers.length} waiting:{" "}
+                    <span className="mono text-ink-3">
+                      {waitingMembers.slice(0, 5).map((m) => `@${m.name}`).join(", ")}
+                      {waitingMembers.length > 5 ? ` +${waitingMembers.length - 5}` : ""}
+                    </span>
+                  </span>
+                  {showWaitingStrip ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+                {showWaitingStrip && (
+                  <div className="wrap gap-1.5 pb-1.5">
+                    {waitingMembers.map((m) => (
+                      <button
+                        key={m.name}
+                        type="button"
+                        onClick={() => inspectUnit(m)}
+                        className="inline-flex items-center gap-1.5 min-h-[32px] rounded-chip border border-hairline bg-surface px-2.5 py-1 text-[12px] text-ink hover:border-blue cursor-pointer"
+                      >
+                        <RankAvatar name={m.name} role={m.role} size={18} />
+                        <span className="font-medium">@{m.name}</span>
+                        {m.wake_mode && <span className="t3">{m.wake_mode}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+        </section>
+      )}
+
+      {/* 3. Completion + Cross-Harness SOTA & Harness² Status Bar */}
+      <Card className="p-3 space-y-2" data-testid="overview-harness-summary">
+        <div className="flex items-start sm:items-center justify-between gap-2.5 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center flex-wrap gap-2 min-w-0 flex-1">
+            <BookOpen className="h-4 w-4 text-info shrink-0" />
+            <span className="text-[13px] font-semibold text-ink shrink-0">Execution &amp; Harness Baseline</span>
+            {totalWorkstreams > 0 ? (
+              <Badge tone={doneWorkstreams === totalWorkstreams ? "success" : "info"} className="num">
+                {doneWorkstreams}/{totalWorkstreams} workstreams done
+              </Badge>
+            ) : totalTasks > 0 ? (
+              <Badge tone="info" className="num">
+                {totalTasks} plan tasks
+              </Badge>
+            ) : null}
+            <Badge tone={installedCount > 0 && syncedCount === installedCount ? "success" : "neutral"} className="num">
+              {installedCount > 0 ? `${syncedCount}/${installedCount} harnesses synced` : "Cross-harness ready"}
+            </Badge>
+            <Badge tone="violet" className="num">
+              {lessonCount} Harness² lessons
+            </Badge>
+            {pendingProposalCount > 0 && (
+              <Badge tone="warning" className="num">
+                {pendingProposalCount} proposals
+              </Badge>
+            )}
+            {radarTs && <span className="t3 mono num shrink-0">Radar {radarTs}</span>}
+          </div>
+          {onOpenHarness && (
+            <Button variant="outline" data-testid="overview-open-harness" onClick={onOpenHarness} className="shrink-0">
+              Open Harness
+              <ArrowUpRight />
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      {/* 4. Workstream Ownership Cards */}
+      {plan && plan.workstreams.length > 0 && (
+        <section aria-labelledby="ownership-heading" className="space-y-2" data-testid="overview-ownership">
+          <div className="row">
+            <h2 id="ownership-heading" className="h2">
+              Workstream ownership ({plan.workstreams.length})
+            </h2>
+            <span className="t3 num">
+              {doneWorkstreams}/{totalWorkstreams} completed
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {plan.workstreams.map((ws) => {
+              const ownerMember = ws.owner ? memberByName.get(ws.owner) : undefined;
+              const ownerRank = ws.owner ? inferRank(ws.owner, ownerMember?.role) : "knight";
+              return (
+                <Card key={ws.id} data-testid={`ownership-card-${ws.id}`} className="p-2.5 space-y-1.5">
+                  <div className="row gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <RankAvatar name={ws.owner || ws.id} role={ownerMember?.role} rank={ownerRank} size={26} />
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-semibold text-ink truncate">{ws.title || ws.id}</p>
+                        <p className="t3 truncate">
+                          @{ws.owner || "unassigned"} · {RANK_META[ownerRank].label}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="f1 shrink-0">
+                      <Badge tone={WORKSTREAM_TONE[ws.status] || "neutral"}>{ws.status}</Badge>
+                      {(ownerMember || ws.owner) && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Inspect ${ws.owner || ws.id}`}
+                          onClick={() => {
+                            if (ownerMember) inspectUnit(ownerMember);
+                            else if (ws.owner) onJumpToBoardSeq(0, ws.owner);
+                          }}
+                        >
+                          <ArrowUpRight />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {ws.note && <p className="text-[12px] text-ink-2 line-clamp-2">{maskHome(ws.note)}</p>}
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 5. Command Garrison ("The unit") — Commander Hero + Squad Strip */}
+      {allMembers.length > 0 && (
+        <section aria-labelledby="garrison-heading" className="space-y-2" data-testid="overview-garrison">
+          <div className="row flex-wrap gap-2">
+            <div className="f1 gap-2">
+              <Crown className="h-4 w-4 text-warn" />
+              <h2 id="garrison-heading" className="h2">
+                The unit ({liveMembers.length} active{killedCount > 0 ? `, ${killedCount} stopped` : ""})
+              </h2>
+            </div>
+            {onOpenRanks && (
+              <Button variant="ghost" data-testid="overview-open-ranks" onClick={onOpenRanks}>
+                <Shield />
+                Manage ranks
+              </Button>
+            )}
+          </div>
+
+          {commander && (
+            <Card className="p-3" data-testid={`garrison-commander-${commander.name}`}>
+              <div className="row flex-wrap gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <RankAvatar name={commander.name} role={commander.role} rank="commander" size={40} />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="wrap gap-1.5">
+                      <StatusDot state={commander.failure ? "danger" : commander.status} />
+                      <span className="h2 truncate">@{commander.name}</span>
+                      <RankBadge name={commander.name} role={commander.role} rank="commander" />
+                      {snap.member === commander.name && <Badge tone="info">you</Badge>}
+                    </div>
+                    <div className="wrap gap-2 text-[12px] text-ink-2 tabular-nums">
+                      {commander.model && (
+                        <span className="inline-flex items-center gap-1 mono">
+                          <Cpu className="h-3 w-3 text-ink-3" />
+                          {commander.model}
+                        </span>
+                      )}
+                      <span>{commander.steps} steps</span>
+                      <span>{commander.posts} posts</span>
+                      <span>{fmtTokens(safeFiniteNonNeg(commander.usage?.totalTokens))} tok</span>
+                      {commander.cost?.pricingKnown && <span>{fmtUsd(commander.cost.totalUsd)}</span>}
+                    </div>
+                  </div>
+                </div>
+                <div className="f1 shrink-0">
+                  {commander.conversation_id && window.sidecar?.ui?.toggleConversation && (
+                    <Button variant="outline" onClick={() => openWorkerConversation(commander.conversation_id)}>
+                      <MessageSquare />
+                      Chat
+                    </Button>
+                  )}
+                  {commander.conversation_id && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => inspectUnit(commander)}
+                      data-testid={`garrison-inspect-${commander.name}`}
+                    >
+                      <FileCode2 />
+                      Trace
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {squadMembers.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {squadMembers.map((m) => {
+                const { isStalled } = memberMeta(m, nowMs);
+                const rank = inferRank(m.name, m.role);
+                return (
+                  <Card
+                    key={m.name}
+                    className={cn("p-2.5 flex items-center justify-between gap-2 min-w-0", m.killed && "opacity-60")}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <RankAvatar name={m.name} role={m.role} rank={rank} size={30} />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <StatusDot state={m.failure ? "danger" : isStalled ? "warn" : m.status} />
+                          <span className={cn("text-[13px] font-semibold text-ink truncate", m.killed && "line-through")}>
+                            @{m.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[12px] text-ink-3 num min-w-0">
+                          <span className="text-ink-2 font-medium shrink-0">{RANK_META[rank].label}</span>
+                          <span className="shrink-0 whitespace-nowrap">{m.posts} posts</span>
+                          {m.model && <span className="mono truncate min-w-0">{m.model}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      data-testid={`garrison-unit-${m.name}`}
+                      aria-label={`Inspect @${m.name}`}
+                      onClick={() => inspectUnit(m)}
+                      className="shrink-0"
+                    >
+                      <FileCode2 />
+                    </Button>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 6. Needs-You Blocker Inbox, Gate Readiness, Telemetry & Exports */}
       <section aria-labelledby="triage-heading" className="space-y-2">
         <div className="space-y-1.5">
           <div className="row flex-wrap gap-2">
@@ -354,6 +671,8 @@ export function OverviewView({
             </div>
           )}
         </div>
+
+        <GateReadinessCard snap={snap} onJump={onJumpToBoardSeq} onRefresh={onRefresh} onOpDispatched={onOpDispatched} />
 
         {(liveMembers.length > 0 || triage.length > 0) && (
           <Card className="p-2 space-y-1" data-testid="bottleneck-heat-bar">
@@ -434,8 +753,6 @@ export function OverviewView({
             {nudgeTarget?.kind === "recover" && renderComposer()}
           </Card>
         )}
-
-        <GateReadinessCard snap={snap} onJump={onJumpToBoardSeq} onRefresh={onRefresh} onOpDispatched={onOpDispatched} />
 
         {visibleTriage.length === 0 ? (
           <Card className="p-3 bg-board space-y-2">
@@ -641,289 +958,7 @@ export function OverviewView({
         )}
       </section>
 
-      {/* 2. Now doing Live Activity Strip */}
-      {liveMembers.length > 0 && (
-        <section aria-labelledby="now-doing-heading" className="space-y-2" data-testid="overview-now-doing">
-          <div className="row flex-wrap gap-2">
-            <h2 id="now-doing-heading" className="h2">
-              Now doing
-            </h2>
-            <span className="t3 num">
-              {workingMembers.length} active · {waitingMembers.length} waiting
-            </span>
-          </div>
-          <Card className="p-0 overflow-hidden divide-y divide-hairline">
-            {workingMembers.length === 0 ? (
-              <div className="px-3 py-2.5 text-[13px] text-ink-2">
-                No active turns right now. Standing by on board updates.
-              </div>
-            ) : (
-              workingMembers.map((m) => {
-                const { isStalled } = memberMeta(m, nowMs);
-                const lastTs = memberLastTs(m);
-                const elapsed = lastTs > 0 ? fmtElapsed(lastTs, nowMs) : "";
-                const toolHeadline = m.recentTools?.[0]?.summary || m.thinkingHeading || (m.steps > 0 ? `${m.steps} steps completed` : "Executing turn");
-                return (
-                  <button
-                    key={m.name}
-                    type="button"
-                    data-testid={`now-doing-row-${m.name}`}
-                    onClick={() => inspectUnit(m)}
-                    className="w-full min-h-[38px] px-3 py-2 text-left flex items-center justify-between gap-2.5 hover:bg-board fleet-tr cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <StatusDot state={isStalled ? "warn" : "working"} />
-                      <RankAvatar name={m.name} role={m.role} size={18} />
-                      <span className="text-[13px] font-semibold text-ink shrink-0">@{m.name}</span>
-                      <RankBadge name={m.name} role={m.role} />
-                      {m.model && <span className="t3 mono truncate max-w-[140px]">{m.model}</span>}
-                      <span className="text-[13px] text-ink-2 truncate min-w-0">{maskHome(toolHeadline)}</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {elapsed && <span className="t3 mono num">{elapsed}</span>}
-                      <Badge tone={isStalled ? "danger" : "success"}>{isStalled ? "STALLED" : "LIVE"}</Badge>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-
-            {waitingMembers.length > 0 && (
-              <div className="bg-board px-3 py-1 space-y-1.5">
-                <button
-                  type="button"
-                  data-testid="overview-waiting-toggle"
-                  onClick={() => setShowWaitingStrip((v) => !v)}
-                  aria-expanded={showWaitingStrip}
-                  className="row w-full min-h-[34px] py-1.5 text-left text-[12px] text-ink-2 hover:text-ink cursor-pointer"
-                >
-                  <span>
-                    {waitingMembers.length} waiting:{" "}
-                    <span className="mono text-ink-3">
-                      {waitingMembers.slice(0, 5).map((m) => `@${m.name}`).join(", ")}
-                      {waitingMembers.length > 5 ? ` +${waitingMembers.length - 5}` : ""}
-                    </span>
-                  </span>
-                  {showWaitingStrip ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                </button>
-                {showWaitingStrip && (
-                  <div className="wrap gap-1.5 pb-1.5">
-                    {waitingMembers.map((m) => (
-                      <button
-                        key={m.name}
-                        type="button"
-                        onClick={() => inspectUnit(m)}
-                        className="inline-flex items-center gap-1.5 min-h-[32px] rounded-chip border border-hairline bg-surface px-2.5 py-1 text-[12px] text-ink hover:border-blue cursor-pointer"
-                      >
-                        <RankAvatar name={m.name} role={m.role} size={18} />
-                        <span className="font-medium">@{m.name}</span>
-                        {m.wake_mode && <span className="t3">{m.wake_mode}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </Card>
-        </section>
-      )}
-
-      {/* 3. Completion + Cross-Harness SOTA & Harness² Status Bar */}
-      <Card className="p-3 space-y-2" data-testid="overview-harness-summary">
-        <div className="row flex-wrap gap-2">
-          <div className="f1 flex-wrap gap-2 min-w-0">
-            <BookOpen className="h-4 w-4 text-info shrink-0" />
-            <span className="text-[13px] font-semibold text-ink">Execution &amp; Harness Baseline</span>
-            {totalWorkstreams > 0 && (
-              <Badge tone={doneWorkstreams === totalWorkstreams ? "success" : "info"} className="num">
-                {doneWorkstreams}/{totalWorkstreams} workstreams done
-              </Badge>
-            )}
-            <Badge tone={installedCount > 0 && syncedCount === installedCount ? "success" : "neutral"} className="num">
-              {installedCount > 0 ? `${syncedCount}/${installedCount} harnesses synced` : "Cross-harness ready"}
-            </Badge>
-            <Badge tone="violet" className="num">
-              {lessonCount} Harness² lessons
-            </Badge>
-            {pendingProposalCount > 0 && (
-              <Badge tone="warning" className="num">
-                {pendingProposalCount} proposals
-              </Badge>
-            )}
-            {radarTs && <span className="t3 mono num">Radar {radarTs}</span>}
-          </div>
-          {onOpenHarness && (
-            <Button variant="outline" data-testid="overview-open-harness" onClick={onOpenHarness}>
-              Open Harness
-              <ArrowUpRight />
-            </Button>
-          )}
-        </div>
-      </Card>
-
-      {/* 4. Workstream Ownership Cards */}
-      {plan && plan.workstreams.length > 0 && (
-        <section aria-labelledby="ownership-heading" className="space-y-2" data-testid="overview-ownership">
-          <div className="row">
-            <h2 id="ownership-heading" className="h2">
-              Workstream ownership ({plan.workstreams.length})
-            </h2>
-            <span className="t3 num">
-              {doneWorkstreams}/{totalWorkstreams} completed
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {plan.workstreams.map((ws) => {
-              const ownerMember = ws.owner ? memberByName.get(ws.owner) : undefined;
-              const ownerRank = ws.owner ? inferRank(ws.owner, ownerMember?.role) : "knight";
-              return (
-                <Card key={ws.id} data-testid={`ownership-card-${ws.id}`} className="p-2.5 space-y-1.5">
-                  <div className="row gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <RankAvatar name={ws.owner || ws.id} role={ownerMember?.role} rank={ownerRank} size={26} />
-                      <div className="min-w-0">
-                        <p className="text-[13px] font-semibold text-ink truncate">{ws.title || ws.id}</p>
-                        <p className="t3 truncate">
-                          @{ws.owner || "unassigned"} · {RANK_META[ownerRank].label}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="f1 shrink-0">
-                      <Badge tone={WORKSTREAM_TONE[ws.status] || "neutral"}>{ws.status}</Badge>
-                      {(ownerMember || ws.owner) && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Inspect ${ws.owner || ws.id}`}
-                          onClick={() => {
-                            if (ownerMember) inspectUnit(ownerMember);
-                            else if (ws.owner) onJumpToBoardSeq(0, ws.owner);
-                          }}
-                        >
-                          <ArrowUpRight />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  {ws.note && <p className="text-[12px] text-ink-2 line-clamp-2">{maskHome(ws.note)}</p>}
-                </Card>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 5. Command Garrison ("The unit") — Commander Hero + Squad Strip */}
-      {allMembers.length > 0 && (
-        <section aria-labelledby="garrison-heading" className="space-y-2" data-testid="overview-garrison">
-          <div className="row flex-wrap gap-2">
-            <div className="f1 gap-2">
-              <Crown className="h-4 w-4 text-warn" />
-              <h2 id="garrison-heading" className="h2">
-                The unit ({liveMembers.length} active{killedCount > 0 ? `, ${killedCount} stopped` : ""})
-              </h2>
-            </div>
-            {onOpenRanks && (
-              <Button variant="ghost" data-testid="overview-open-ranks" onClick={onOpenRanks}>
-                <Shield />
-                Manage ranks
-              </Button>
-            )}
-          </div>
-
-          {commander && (
-            <Card className="p-3" data-testid={`garrison-commander-${commander.name}`}>
-              <div className="row flex-wrap gap-3">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <RankAvatar name={commander.name} role={commander.role} rank="commander" size={40} />
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="wrap gap-1.5">
-                      <StatusDot state={commander.failure ? "danger" : commander.status} />
-                      <span className="h2 truncate">@{commander.name}</span>
-                      <RankBadge name={commander.name} role={commander.role} rank="commander" />
-                      {snap.member === commander.name && <Badge tone="info">you</Badge>}
-                    </div>
-                    <div className="wrap gap-2 text-[12px] text-ink-2 tabular-nums">
-                      {commander.model && (
-                        <span className="inline-flex items-center gap-1 mono">
-                          <Cpu className="h-3 w-3 text-ink-3" />
-                          {commander.model}
-                        </span>
-                      )}
-                      <span>{commander.steps} steps</span>
-                      <span>{commander.posts} posts</span>
-                      <span>{fmtTokens(safeFiniteNonNeg(commander.usage?.totalTokens))} tok</span>
-                      {commander.cost?.pricingKnown && <span>{fmtUsd(commander.cost.totalUsd)}</span>}
-                    </div>
-                  </div>
-                </div>
-                <div className="f1 shrink-0">
-                  {commander.conversation_id && window.sidecar?.ui?.toggleConversation && (
-                    <Button variant="outline" onClick={() => openWorkerConversation(commander.conversation_id)}>
-                      <MessageSquare />
-                      Chat
-                    </Button>
-                  )}
-                  {commander.conversation_id && (
-                    <Button
-                      variant="ghost"
-                      onClick={() => inspectUnit(commander)}
-                      data-testid={`garrison-inspect-${commander.name}`}
-                    >
-                      <FileCode2 />
-                      Trace
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {squadMembers.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {squadMembers.map((m) => {
-                const { isStalled } = memberMeta(m, nowMs);
-                const rank = inferRank(m.name, m.role);
-                return (
-                  <Card
-                    key={m.name}
-                    className={cn("p-2.5 flex items-center justify-between gap-2 min-w-0", m.killed && "opacity-60")}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <RankAvatar name={m.name} role={m.role} rank={rank} size={30} />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <StatusDot state={m.failure ? "danger" : isStalled ? "warn" : m.status} />
-                          <span className={cn("text-[13px] font-semibold text-ink truncate", m.killed && "line-through")}>
-                            @{m.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[12px] text-ink-3 num">
-                          <span className="text-ink-2 font-medium">{RANK_META[rank].label}</span>
-                          <span>{m.posts} posts</span>
-                          {m.model && <span className="mono truncate">{m.model}</span>}
-                        </div>
-                      </div>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid={`garrison-unit-${m.name}`}
-                      aria-label={`Inspect @${m.name}`}
-                      onClick={() => inspectUnit(m)}
-                      className="shrink-0"
-                    >
-                      <FileCode2 />
-                    </Button>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 6. Narrator View Summary */}
+      {/* 7. Narrator View Summary */}
       <NarratorViewSection snap={snap} />
 
       {/* 7. Pinned Board Posts */}

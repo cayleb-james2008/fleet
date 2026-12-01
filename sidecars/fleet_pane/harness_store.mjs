@@ -296,6 +296,20 @@ async function runDoctorSnapshot(paths) {
   return payload;
 }
 
+function stripInlineMarkdown(text) {
+  return String(text || '')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^)]*\))+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_(?=[^A-Za-z0-9_]|$)/g, '$1$2')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/[*`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function parseSotaArchitecture(markdown, home = '') {
   if (!markdown) return { present: false, updatedAt: '', pillars: [], summary: '' };
   const sections = [];
@@ -306,7 +320,7 @@ function parseSotaArchitecture(markdown, home = '') {
     const h2 = /^##\s+(?:\d+\.\s*)?(.+)$/.exec(line);
     if (h2) {
       if (current) sections.push(current);
-      const title = maskHome(h2[1].trim(), home);
+      const title = stripInlineMarkdown(maskHome(h2[1].trim(), home));
       current = {
         id: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         title,
@@ -316,15 +330,15 @@ function parseSotaArchitecture(markdown, home = '') {
     }
     if (!current) {
       if (line && !line.startsWith('#') && !intro) {
-        intro = maskHome(line, home);
+        intro = stripInlineMarkdown(maskHome(line, home));
       }
       continue;
     }
     const bullet = /^(?:\d+\.|-)\s+\*\*(.+?)\*\*:?\s*(.*)$/.exec(line);
     if (bullet && current.bullets.length < 6) {
       current.bullets.push({
-        title: maskHome(bullet[1].replace(/[:*]+$/, '').trim(), home),
-        detail: oneLine(maskHome(bullet[2].trim(), home), 220),
+        title: stripInlineMarkdown(maskHome(bullet[1].replace(/[:*]+$/, '').trim(), home)),
+        detail: oneLine(stripInlineMarkdown(maskHome(bullet[2].trim(), home)), 220),
       });
     }
   }

@@ -3287,15 +3287,15 @@ function buildTriageItems({ members, messages, sysAttention, ackedTriage = {}, h
   let lastVerifiedSeq = 0;
   for (const msg of messages) {
     if (msg.control) continue;
-    const trimmed = msg.text.trim();
+    const tags = parseBoardStatusTags(msg);
+    if (tags.isBrief) continue;
     const sender = memberMap.get(msg.agent);
-    const lower = trimmed.toLowerCase();
-    if (lower.includes('[verified]')) {
+    if (tags.verified) {
       lastVerifiedSeq = Math.max(lastVerifiedSeq, msg.seq);
     }
-    if (/\[blocked\]/i.test(trimmed)) {
+    if (tags.blocked) {
       latestByWorker.set(`blocked:${msg.agent}`, msg);
-    } else if (/^@\S+\s+\[done\]|\[done\]/i.test(trimmed) && sender && sender.role !== 'coordinator' && !sender.roleWorker) {
+    } else if (tags.done && sender && sender.role !== 'coordinator' && !sender.roleWorker) {
       latestByWorker.set(`done:${msg.agent}`, msg);
     }
   }
@@ -3433,32 +3433,95 @@ export function getSwarmMetaKeys(appData, id) {
   };
 }
 
+function stripTagCodeSpans(text) {
+  if (!text || (!text.includes('`') && !text.includes('~'))) return text || '';
+  return String(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/`+[^`\n]*`+/g, ' ');
+}
+
+function parseBoardStatusTags(msg, rawText = msg?.text) {
+  const empty = {
+    isBrief: false,
+    scaleVerified: false,
+    verified: false,
+    done: false,
+    blocked: false,
+    shipped: false,
+  };
+  if (!msg || msg.control) return empty;
+  const kind = typeof msg.kind === 'string' ? msg.kind.trim().toLowerCase() : '';
+  if (kind === 'brief') return { ...empty, isBrief: true };
+  const text = typeof rawText === 'string' ? rawText : '';
+  if (!text) return empty;
+  const clean = stripTagCodeSpans(text);
+  const hasBrk = clean.indexOf('[') >= 0;
+  const hasShip = clean.indexOf('shipped') >= 0 || clean.indexOf('Shipped') >= 0 || clean.indexOf('SHIPPED') >= 0;
+  if (!hasBrk && !hasShip) return empty;
+  return {
+    isBrief: false,
+    scaleVerified: hasBrk && /\[scale-verified\]/i.test(clean),
+    verified: hasBrk && /\[verified\]/i.test(clean),
+    done: hasBrk && /\[done\]/i.test(clean),
+    blocked: hasBrk && /\[blocked\]/i.test(clean),
+    shipped: hasShip && /\bshipped\b/i.test(clean),
+  };
+}
+
+function recordGateTags(g, tags, { seq = 0, agent = '', text = '', ts = 0, textCap = 0 } = {}) {
+  if (!tags || tags.isBrief) return;
+  const clip = (val) => (textCap > 0 ? val.slice(0, textCap) : val);
+  let hit = false;
+  if (tags.scaleVerified) {
+    g.scaleC++;
+    if (seq >= g.scaleSeq) {
+      g.scaleSeq = seq;
+      g.scaleText = clip(text);
+    }
+    hit = true;
+  } else if (tags.verified) {
+    g.verC++;
+    if (seq >= g.verSeq) {
+      g.verSeq = seq;
+      g.verText = clip(text);
+    }
+    hit = true;
+  } else if (tags.done) {
+    g.doneC++;
+    if (seq >= g.doneSeq) {
+      g.doneSeq = seq;
+      g.doneText = clip(text);
+    }
+    hit = true;
+  }
+  if (tags.blocked) {
+    g.blkC++;
+    if (seq >= g.blkSeq) {
+      g.blkSeq = seq;
+      g.blkAgent = agent;
+    }
+    hit = true;
+  }
+  if (tags.shipped) {
+    g.shipC++;
+    if (seq >= g.shipSeq) g.shipSeq = seq;
+    hit = true;
+  }
+  if (hit && ts > 0) {
+    if (!g.firstTs || ts < g.firstTs) g.firstTs = ts;
+    if (ts > g.lastTs) g.lastTs = ts;
+  }
+}
+
 function scanGateTags(messages) {
   const g = { doneC: 0, doneSeq: 0, doneText: '', verC: 0, verSeq: 0, verText: '', scaleC: 0, scaleSeq: 0, scaleText: '', blkC: 0, blkSeq: 0, blkAgent: '', shipC: 0, shipSeq: 0, firstTs: 0, lastTs: 0 };
   for (const m of messages || []) {
     if (!m || m.control || !m.text) continue;
-    const t = m.text;
-    const hasBrk = t.indexOf('[') >= 0;
-    const hasShip = t.indexOf('shipped') >= 0 || t.indexOf('Shipped') >= 0 || t.indexOf('SHIPPED') >= 0;
-    if (!hasBrk && !hasShip) continue;
     const seq = Number(m.seq) || 0;
     const ts = Number(m.ts) || boardTimeMs(m.time || '') || 0;
-    let hit = false;
-    if (hasBrk) {
-      if (/\[scale-verified\]/i.test(t)) { g.scaleC++; if (seq >= g.scaleSeq) { g.scaleSeq = seq; g.scaleText = t; } hit = true; }
-      else if (/\[verified\]/i.test(t)) { g.verC++; if (seq >= g.verSeq) { g.verSeq = seq; g.verText = t; } hit = true; }
-      else if (/\[done\]/i.test(t)) { g.doneC++; if (seq >= g.doneSeq) { g.doneSeq = seq; g.doneText = t; } hit = true; }
-      if (/\[blocked\]/i.test(t)) { g.blkC++; if (seq >= g.blkSeq) { g.blkSeq = seq; g.blkAgent = m.agent || ''; } hit = true; }
-    }
-    if (hasShip && /\bshipped\b/i.test(t)) {
-      g.shipC++;
-      if (seq >= g.shipSeq) g.shipSeq = seq;
-      hit = true;
-    }
-    if (hit && ts > 0) {
-      if (!g.firstTs || ts < g.firstTs) g.firstTs = ts;
-      if (ts > g.lastTs) g.lastTs = ts;
-    }
+    const tags = parseBoardStatusTags(m, m.text);
+    recordGateTags(g, tags, { seq, agent: m.agent || '', text: m.text, ts });
   }
   return g;
 }
@@ -3912,36 +3975,18 @@ function applyBoardBatch(acc, rawObjs, roster, names, matchMentions) {
       }
     }
 
-    const hasBrk = text.indexOf('[') >= 0;
-    const hasShip = text.indexOf('shipped') >= 0 || text.indexOf('Shipped') >= 0 || text.indexOf('SHIPPED') >= 0;
-    if (hasBrk || hasShip) {
-      let hit = false;
-      const g = acc.gateAcc;
-      if (hasBrk) {
-        if (/\[scale-verified\]/i.test(text)) { g.scaleC++; if (seq >= g.scaleSeq) { g.scaleSeq = seq; g.scaleText = text; } hit = true; }
-        else if (/\[verified\]/i.test(text)) { g.verC++; if (seq >= g.verSeq) { g.verSeq = seq; g.verText = text; } hit = true; }
-        else if (/\[done\]/i.test(text)) { g.doneC++; if (seq >= g.doneSeq) { g.doneSeq = seq; g.doneText = text; } hit = true; }
-        if (/\[blocked\]/i.test(text)) { g.blkC++; if (seq >= g.blkSeq) { g.blkSeq = seq; g.blkAgent = agent; } hit = true; }
+    const tags = parseBoardStatusTags(m, text);
+    if (!tags.isBrief) {
+      recordGateTags(acc.gateAcc, tags, { seq, agent, text, ts });
+      const trimmed = text.trim();
+      if (tags.verified) {
+        acc.lastVerifiedSeq = Math.max(acc.lastVerifiedSeq, seq);
       }
-      if (hasShip && /\bshipped\b/i.test(text)) {
-        g.shipC++;
-        if (seq >= g.shipSeq) g.shipSeq = seq;
-        hit = true;
+      if (tags.blocked) {
+        acc.latestBlockedByAgent.set(agent, { seq, agent, text: trimmed, ts, control: null });
+      } else if (tags.done) {
+        acc.latestDoneByAgent.set(agent, { seq, agent, text: trimmed, ts, control: null });
       }
-      if (hit && ts > 0) {
-        if (!g.firstTs || ts < g.firstTs) g.firstTs = ts;
-        if (ts > g.lastTs) g.lastTs = ts;
-      }
-    }
-
-    const trimmed = text.trim();
-    if (trimmed.toLowerCase().includes('[verified]')) {
-      acc.lastVerifiedSeq = Math.max(acc.lastVerifiedSeq, seq);
-    }
-    if (/\[blocked\]/i.test(trimmed)) {
-      acc.latestBlockedByAgent.set(agent, { seq, agent, text: trimmed, ts, control: null });
-    } else if (/^@\S+\s+\[done\]|\[done\]/i.test(trimmed)) {
-      acc.latestDoneByAgent.set(agent, { seq, agent, text: trimmed, ts, control: null });
     }
 
     const { mentions, all } = matchMentions(text);
@@ -4380,35 +4425,18 @@ function buildSwarmSummaryOnly(appData, id, now = Date.now()) {
           p.lastPostTs = ts;
         }
 
-        const hasBrk = text.indexOf('[') >= 0;
-        const hasShip = text.indexOf('shipped') >= 0 || text.indexOf('Shipped') >= 0 || text.indexOf('SHIPPED') >= 0;
-        if (hasBrk || hasShip) {
-          let hit = false;
-          if (hasBrk) {
-            if (/\[scale-verified\]/i.test(text)) { gateAcc.scaleC++; if (seq >= gateAcc.scaleSeq) { gateAcc.scaleSeq = seq; gateAcc.scaleText = text.slice(0, 512); } hit = true; }
-            else if (/\[verified\]/i.test(text)) { gateAcc.verC++; if (seq >= gateAcc.verSeq) { gateAcc.verSeq = seq; gateAcc.verText = text.slice(0, 512); } hit = true; }
-            else if (/\[done\]/i.test(text)) { gateAcc.doneC++; if (seq >= gateAcc.doneSeq) { gateAcc.doneSeq = seq; gateAcc.doneText = text.slice(0, 512); } hit = true; }
-            if (/\[blocked\]/i.test(text)) { gateAcc.blkC++; if (seq >= gateAcc.blkSeq) { gateAcc.blkSeq = seq; gateAcc.blkAgent = agent; } hit = true; }
+        const tags = parseBoardStatusTags(m, text);
+        if (!tags.isBrief) {
+          recordGateTags(gateAcc, tags, { seq, agent, text, ts, textCap: 512 });
+          const trimmed = text.trim();
+          if (tags.verified) {
+            lastVerifiedSeq = Math.max(lastVerifiedSeq, seq);
           }
-          if (hasShip && /\bshipped\b/i.test(text)) {
-            gateAcc.shipC++;
-            if (seq >= gateAcc.shipSeq) gateAcc.shipSeq = seq;
-            hit = true;
+          if (tags.blocked) {
+            latestBlockedByAgent.set(agent, { seq, agent, text: trimmed.slice(0, 1024), ts, control: null });
+          } else if (tags.done) {
+            latestDoneByAgent.set(agent, { seq, agent, text: trimmed.slice(0, 1024), ts, control: null });
           }
-          if (hit && ts > 0) {
-            if (!gateAcc.firstTs || ts < gateAcc.firstTs) gateAcc.firstTs = ts;
-            if (ts > gateAcc.lastTs) gateAcc.lastTs = ts;
-          }
-        }
-
-        const trimmed = text.trim();
-        if (trimmed.toLowerCase().includes('[verified]')) {
-          lastVerifiedSeq = Math.max(lastVerifiedSeq, seq);
-        }
-        if (/\[blocked\]/i.test(trimmed)) {
-          latestBlockedByAgent.set(agent, { seq, agent, text: trimmed.slice(0, 1024), ts, control: null });
-        } else if (/^@\S+\s+\[done\]|\[done\]/i.test(trimmed)) {
-          latestDoneByAgent.set(agent, { seq, agent, text: trimmed.slice(0, 1024), ts, control: null });
         }
       },
     );

@@ -75,12 +75,12 @@ function setupHarnessFixture() {
     [
       '# SOTA Agent Harness Architecture',
       '',
-      'Synthesis of Anthropic and Google DeepMind execution practices.',
+      'Synthesis of Anthropic (*Building Effective Agents*) and [Google DeepMind](https://example.com/deepmind) execution practices.',
       '',
-      '## 1. Anthropic Engineering Architecture',
+      '## 1. Anthropic `Engineering` (*Architecture*)',
       '',
-      '1. **Default-FAIL JSON Contracts**: Acceptance checks default to failing until live artifacts pass.',
-      '2. **Planner -> Builder -> Cold Evaluator**: Separate planning, implementation, and verification.',
+      '1. **Default-FAIL JSON Contracts (`radar.json`)**: Acceptance checks default to failing until `TRENDING-RADAR.md` passes.',
+      '2. **Planner -> Builder -> Cold Evaluator**: Separate *planning*, implementation, and [verification](https://example.com/verify).',
       '',
       '## 2. Google DeepMind Architecture',
       '',
@@ -207,6 +207,20 @@ test('GET /api/harness and POST /api/harness/recall return SOTA baseline, Harnes
     assert.ok(data.sync.harnesses.every((h) => h.installed === true));
     assert.equal(data.sota.present, true);
     assert.equal(data.sota.architecture.pillars.length, 2);
+    assert.equal(
+      data.sota.architecture.summary,
+      'Synthesis of Anthropic (Building Effective Agents) and Google DeepMind execution practices.',
+    );
+    assert.equal(data.sota.architecture.pillars[0].title, 'Anthropic Engineering (Architecture)');
+    assert.equal(data.sota.architecture.pillars[0].bullets[0].title, 'Default-FAIL JSON Contracts (radar.json)');
+    assert.equal(
+      data.sota.architecture.pillars[0].bullets[0].detail,
+      'Acceptance checks default to failing until TRENDING-RADAR.md passes.',
+    );
+    assert.equal(
+      data.sota.architecture.pillars[0].bullets[1].detail,
+      'Separate planning, implementation, and verification.',
+    );
     assert.equal(data.sota.radar.domains[0].repos[0].fullName, 'anthropics/skills');
     assert.equal(data.harnessSquared.totalEntries, 1);
     assert.equal(data.harnessSquared.recentEntries[0].slug, '2026-11-30-sidecar-memory-cap');
