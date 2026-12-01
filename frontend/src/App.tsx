@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "./hooks";
 import {
   Activity,
+  BookOpen,
   ClipboardCopy,
   Command as CommandIcon,
   GitBranch,
@@ -12,19 +13,21 @@ import {
   Rocket,
   Search,
   Settings,
-  Users,
+  Shield,
 } from "./icons";
 import { BoardView, type BoardQuickFilter } from "./components/BoardView";
 import { CommandPalette } from "./components/CommandPalette";
 import { GraphView } from "./components/GraphView";
-import { RosterView } from "./components/RosterView";
-import { TriageView } from "./components/TriageView";
+import { HarnessView } from "./components/HarnessView";
+import { OverviewView } from "./components/OverviewView";
+import { RanksView } from "./components/RanksView";
 import { WorktreesView } from "./components/WorktreesView";
 import {
   ackTriageItem,
   applyTheme,
   archiveSwarm,
   fetchCheckpoints,
+  fetchHarnessState,
   fetchPortfolio,
   fetchSwarmDelta,
   fetchSwarmSnapshot,
@@ -40,7 +43,7 @@ import {
   readStoredTheme,
   startSwarmPreset,
 } from "./sidecar";
-import type { OperatorCommand, PortfolioResponse, SwarmCheckpoint, SwarmSnapshot, SwarmSummary, TabId, ThemeMode, TriageAckAction, TriageItem, WorktreesPayload } from "./types";
+import type { HarnessStateResponse, OperatorCommand, PortfolioResponse, SwarmCheckpoint, SwarmSnapshot, SwarmSummary, TabId, ThemeMode, TriageAckAction, TriageItem, WorktreesPayload } from "./types";
 import {
   Badge,
   Button,
@@ -71,17 +74,20 @@ const SWARM_PRESETS = [
 ].map(([id, title, summary, prompt]) => ({ id, title, summary, prompt }));
 
 const TABS: Array<{ id: TabId; label: string; Icon: typeof Inbox }> = [
-  ["triage", "Triage", Inbox],
+  ["overview", "Overview", Inbox],
   ["board", "Board", Activity],
-  ["roster", "Roster", Users],
+  ["ranks", "Ranks", Shield],
   ["graph", "Graph", Network],
-  ["worktrees", "Git", GitBranch],
+  ["harness", "Harness", BookOpen],
+  ["git", "Git", GitBranch],
 ].map(([id, label, Icon]) => ({ id: id as TabId, label: label as string, Icon: Icon as typeof Inbox }));
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
   const [hostSynced, setHostSynced] = useState(false);
-  const [tab, setTab] = useState<TabId>("triage");
+  const [tab, setTab] = useState<TabId>("overview");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [harnessState, setHarnessState] = useState<HarnessStateResponse | null>(null);
   const [pollMs, setPollMs] = useState<"2000" | "5000" | "0">("2000");
 
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(() => {
@@ -176,6 +182,16 @@ export function App() {
       unsub?.();
     };
   }, []);
+
+  const swarmScopeId = selectedSwarmId || snap?.swarm || "";
+  useEffect(() => {
+    if (loading && !swarmScopeId) return;
+    const ac = new AbortController();
+    fetchHarnessState(swarmScopeId || null, ac.signal)
+      .then((res) => setHarnessState(res))
+      .catch(() => {});
+    return () => ac.abort();
+  }, [swarmScopeId, loading]);
 
   const membersSigOf = (s: SwarmSnapshot | null) =>
     (s?.members || []).map((m) => `${m.name}:${m.status}:${m.killed ? 1 : 0}`).join(",");
@@ -856,7 +872,7 @@ export function App() {
         return;
       }
       if (shortcutsOpen) return;
-      if (e.key >= "1" && e.key <= "5") {
+      if (e.key >= "1" && e.key <= "6") {
         const nextTab = TABS[Number(e.key) - 1];
         if (nextTab) { e.preventDefault(); setTab(nextTab.id); }
         return;
@@ -867,7 +883,7 @@ export function App() {
         setBoardQuickFilter((cur) => order[(order.indexOf(cur) + 1) % order.length]);
         return;
       }
-      if (tab !== "triage" || unackedTriageItems.length === 0) return;
+      if (tab !== "overview" || unackedTriageItems.length === 0) return;
       const item = unackedTriageItems[selectedTriageIdx];
       if (e.key === "j" || e.key === "k") {
         e.preventDefault();
@@ -941,6 +957,11 @@ export function App() {
     if (next >= 0) {
       e.preventDefault();
       setTab(TABS[next].id);
+      requestAnimationFrame(() => {
+        const el = tabRefs.current[next];
+        el?.focus();
+        el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
     }
   };
 
@@ -1003,10 +1024,9 @@ export function App() {
   const showPortfolioPill = Boolean(hasSwarm || portfolio || swarms.length > 0);
 
   const tabCounts: Partial<Record<TabId, number>> = {
-    triage: triageCount,
-    board: snap?.head || 0,
-    roster: activeCount,
-    worktrees: worktrees?.worktrees?.length || 0,
+    overview: triageCount,
+    ranks: activeCount,
+    git: worktrees?.worktrees?.length || 0,
   };
 
   return (
@@ -1077,7 +1097,7 @@ export function App() {
                       setPortfolioOpen(true);
                       void refreshPortfolio();
                     }}
-                    className="inline-flex items-center gap-1 rounded-chip border border-hairline bg-board px-2 py-0.5 text-[12px] font-medium text-ink hover:bg-track cursor-pointer transition num max-w-full"
+                    className="inline-flex items-center gap-1 rounded-chip border border-hairline bg-board px-2 py-0.5 text-[12px] font-medium text-ink hover:bg-track cursor-pointer fleet-tr num max-w-full"
                   >
                     <Layers className="h-3 w-3 text-info shrink-0" />
                     <span className="truncate">
@@ -1096,15 +1116,22 @@ export function App() {
             </div>
           )}
 
-          {/* Row 3: Zero-Clip 340px-380px Underline Tabs */}
+          {/* Row 3: Accessible Underline Tabs */}
           <nav aria-label="Primary views" className="-mb-px">
-            <div role="tablist" aria-label="Fleet views" className="flex items-center justify-between sm:justify-start sm:gap-2 w-full">
+            <div
+              role="tablist"
+              aria-label="Fleet views"
+              className="fleet-tabs flex items-center justify-between sm:justify-start sm:gap-1.5 w-full overflow-x-auto"
+            >
               {TABS.map(({ id, label, Icon }, idx) => {
                 const selected = tab === id;
                 const count = tabCounts[id];
                 return (
                   <button
                     key={id}
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
                     id={`tab-${id}`}
                     role="tab"
                     type="button"
@@ -1113,14 +1140,18 @@ export function App() {
                     tabIndex={selected ? 0 : -1}
                     onClick={() => setTab(id)}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={cn("relative inline-flex items-center justify-center gap-1 whitespace-nowrap px-2 py-2 text-[12px] sm:text-[13px] font-medium cursor-pointer transition shrink-0", selected ? "text-ink" : "text-ink-2 hover:text-ink")}
+                    className={cn(
+                      "fleet-tab fleet-tr relative inline-flex items-center justify-center gap-0.5 sm:gap-1 whitespace-nowrap px-1 sm:px-2 py-2 text-[12px] sm:text-[13px] font-medium cursor-pointer shrink-0",
+                      selected ? "text-ink" : "text-ink-2 hover:text-ink",
+                    )}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0 hidden min-[440px]:inline-block" />
+                    <Icon className="h-3.5 w-3.5 shrink-0 hidden sm:inline-block" />
                     {label}
                     {typeof count === "number" && count > 0 && (
-                      <span className={cn("rounded-full px-2 text-[12px] leading-4 num", id === "triage" ? "bg-bad-soft text-danger" : "bg-track text-ink-2")}>{count}</span>
+                      <span className={cn("rounded-full px-1 text-[12px] leading-4 num", id === "overview" ? "bg-bad-soft text-danger" : "bg-track text-ink-2")}>
+                        {count}
+                      </span>
                     )}
-                    {selected && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-blue" />}
                   </button>
                 );
               })}
@@ -1157,8 +1188,8 @@ export function App() {
           </Card>
         )}
 
-        {tab === "worktrees" ? (
-          <div id="panel-worktrees" role="tabpanel" aria-labelledby="tab-worktrees">
+        {tab === "git" ? (
+          <div id="panel-git" role="tabpanel" aria-labelledby="tab-git">
             <WorktreesView
               workspaceUris={workspaceUris}
               swarmRoots={swarmMemberRoots}
@@ -1173,6 +1204,16 @@ export function App() {
               onRefresh={refreshWorktrees}
               onSwarmRefresh={() => refreshSwarm(true)}
               onOpDispatched={handleOpDispatched}
+            />
+          </div>
+        ) : tab === "harness" ? (
+          <div id="panel-harness" role="tabpanel" aria-labelledby="tab-harness">
+            <HarnessView
+              snap={snap}
+              harnessStateProp={harnessState}
+              onHarnessStateChange={setHarnessState}
+              onJumpToBoardSeq={handleJumpToBoard}
+              onRefreshSwarm={() => refreshSwarm(true)}
             />
           </div>
         ) : !hasSwarm ? (
@@ -1216,9 +1257,10 @@ export function App() {
           </div>
         ) : (
           <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
-            {tab === "triage" && (
-              <TriageView
+            {tab === "overview" && (
+              <OverviewView
                 snap={snap!}
+                harnessState={harnessState}
                 pinnedSeqs={pinnedSeqs}
                 worktrees={worktrees}
                 checkpoints={checkpoints}
@@ -1230,6 +1272,8 @@ export function App() {
                 onAckTriage={handleAckTriage}
                 onCheckpointsChange={setCheckpoints}
                 onJumpToBoardSeq={handleJumpToBoard}
+                onOpenHarness={() => setTab("harness")}
+                onOpenRanks={() => setTab("ranks")}
                 onCopyHandoffDigest={handleCopyDigest}
                 onExportArchive={handleExportArchive}
                 onRefresh={() => refreshSwarm(true)}
@@ -1255,8 +1299,8 @@ export function App() {
                 onRefreshOps={refreshOps}
               />
             )}
-            {tab === "roster" && (
-              <RosterView
+            {tab === "ranks" && (
+              <RanksView
                 snap={snap!}
                 spawnNonce={rosterSpawnNonce}
                 onJumpToBoardSeq={handleJumpToBoard}
@@ -1266,7 +1310,7 @@ export function App() {
                 onRefreshOps={refreshOps}
               />
             )}
-            {tab === "graph" && <GraphView snap={snap!} />}
+            {tab === "graph" && <GraphView snap={snap!} onJumpToBoardSeq={handleJumpToBoard} />}
           </div>
         )}
       </main>
@@ -1290,7 +1334,7 @@ export function App() {
           void refreshPortfolio();
         }}
         onCreateCheckpoint={() => {
-          setTab("triage");
+          setTab("overview");
           setCheckpointCreateNonce((n) => n + 1);
         }}
         onAckTriage={handleAckTriage}
@@ -1299,7 +1343,7 @@ export function App() {
           setBoardComposeNonce((n) => n + 1);
         }}
         onOpenSpawnWorker={() => {
-          setTab("roster");
+          setTab("ranks");
           setRosterSpawnNonce((n) => n + 1);
         }}
       />
@@ -1361,7 +1405,7 @@ export function App() {
               data-testid="launcher-prompt-input"
               rows={3}
               maxLength={4000}
-              placeholder="/fleet Describe the goal, workers, and verification gate"
+              placeholder="/fleet Describe the goal, units, and verification gate"
               value={launchPrompt}
               onChange={(e) => setLaunchPrompt(e.target.value)}
             />
@@ -1387,7 +1431,7 @@ export function App() {
       {/* Keyboard Shortcuts Cheatsheet (?) */}
       <Modal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} title="Keyboard shortcuts">
         <dl className="divide-y divide-hairline text-[13px]">
-          {"j / k:Triage,o / Enter:Chat,p:Pin,r:Reply,f:Filter,1 - 5:Tab,Ctrl/Cmd+K:Palette,?:Help".split(",").map((row) => {
+          {"j / k:Overview cards,o / Enter:Chat,p:Pin,r:Reply,f:Filter,1 - 6:Tab,Ctrl/Cmd+K:Palette,?:Help".split(",").map((row) => {
             const [key, desc] = row.split(":");
             return (
               <div key={key} className="row py-2 first:pt-0 last:pb-0">
@@ -1399,13 +1443,13 @@ export function App() {
         </dl>
       </Modal>
 
-      {/* Settings Dialog (Guardrail #67: Theme switch lives strictly inside Settings) */}
+      {/* Settings Dialog (Theme switch lives strictly inside Settings) */}
       <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
         <div className="space-y-4">
           <div className="space-y-1">
             <div className="row">
               <span className="text-[13px] font-medium text-ink">Appearance</span>
-              {embedded && hostSynced && <Badge tone="info">Synced to Antigravity</Badge>}
+              {embedded && hostSynced && <Badge tone="info">Synced to host</Badge>}
             </div>
             <SegmentControl
               label="Appearance theme"
@@ -1426,9 +1470,9 @@ export function App() {
           <div className="rounded-card bg-board p-3 text-[12px] text-ink-2 space-y-1">
             <div className="f1 font-medium text-ink">
               <CommandIcon />
-              <span>Fleet Antigravity Plugin v1.31.0</span>
+              <span>Fleet Multi-Agent Command v2.0.0</span>
             </div>
-            <p>Reads local swarm files over loopback with no telemetry.</p>
+            <p>Reads local swarm, git worktree, and harness files over loopback with zero telemetry.</p>
           </div>
         </div>
       </Modal>

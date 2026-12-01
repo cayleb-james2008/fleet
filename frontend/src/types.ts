@@ -1,5 +1,5 @@
 export type ThemeMode = "light" | "dark";
-export type TabId = "triage" | "board" | "roster" | "graph" | "worktrees";
+export type TabId = "overview" | "board" | "ranks" | "graph" | "harness" | "git";
 
 export interface TokenUsage {
   inputTokens: number;
@@ -846,3 +846,169 @@ export interface TranscriptResponse {
   steps: TranscriptStep[];
   error?: string;
 }
+
+export interface HarnessInstallItem {
+  id: "antigravity" | "opencode" | "claude" | "hermes" | string;
+  label: string;
+  installed: boolean;
+  synced: boolean;
+  skillCount: number;
+  symlinkCount: number;
+  dirCount: number;
+  brokenCount: number;
+  missingCount: number;
+  adapterInSync: boolean;
+  fleetSkillLinked: boolean;
+  skillDir: string;
+}
+
+export interface HarnessSyncState {
+  available: boolean;
+  ok: boolean;
+  error?: string;
+  canonicalSkillsCount: number;
+  brokenSymlinksTotal: number;
+  fleetUiInstalled: boolean;
+  agentsSharedSkillLinked: boolean;
+  antigravityBudget?: {
+    ok: boolean;
+    enabledPlugins: string[];
+    totalSkillChars: number;
+    rulesBytes: number;
+  } | null;
+  harnesses: HarnessInstallItem[];
+  checkedAt: string;
+}
+
+export interface HarnessRadarRepo {
+  fullName: string;
+  url: string;
+  stars: number;
+  pushedAt: string;
+  language: string;
+  description: string;
+}
+
+export interface HarnessRadarDomain {
+  id: string;
+  label: string;
+  refreshedAt: string;
+  repos: HarnessRadarRepo[];
+}
+
+export interface HarnessTrackedRepo {
+  repo: string;
+  kind: string;
+  localExists: boolean;
+  upstreamPushedAt: string;
+  stars: number | null;
+  stale: boolean;
+}
+
+export interface HarnessArchitecturePillar {
+  id: string;
+  title: string;
+  bullets: Array<{ title: string; detail: string }>;
+}
+
+export interface HarnessSotaBaseline {
+  present: boolean;
+  generatedAt: string;
+  architecture: {
+    present: boolean;
+    summary: string;
+    pillars: HarnessArchitecturePillar[];
+  };
+  radar: {
+    present: boolean;
+    generatedAt: string;
+    domains: HarnessRadarDomain[];
+    tracked: HarnessTrackedRepo[];
+  };
+  trending: {
+    present: boolean;
+    generatedAt: string;
+    trackedCount: number;
+    sections: string[];
+  };
+  baselinePrompt: string;
+}
+
+export interface HarnessExperienceEntry {
+  domain: string;
+  slug: string;
+  date: string;
+  title: string;
+  verdict?: string;
+  confidence: string;
+  cue: string;
+  lesson: string;
+  path: string;
+  score?: number;
+}
+
+export interface HarnessProposalItem {
+  id: string;
+  title: string;
+  target: string;
+  change: string;
+  supportingEntry: string;
+  status: string;
+}
+
+export interface HarnessSwarmTraceLine {
+  source: "board" | "transcript" | string;
+  author: string;
+  seq: number;
+  time: string;
+  text: string;
+  recalled: string;
+  reflect: string;
+}
+
+export interface HarnessStateResponse {
+  ok: boolean;
+  sync: HarnessSyncState;
+  sota: HarnessSotaBaseline;
+  harnessSquared: {
+    present: boolean;
+    totalEntries: number;
+    domains: Array<{ domain: string; count: number }>;
+    recentEntries: HarnessExperienceEntry[];
+    proposals: HarnessProposalItem[];
+    swarmTrace: {
+      swarmId: string | null;
+      lines: HarnessSwarmTraceLine[];
+    };
+  };
+  error?: string;
+}
+
+export interface HarnessSyncActionResponse {
+  ok: boolean;
+  report?: {
+    canonicalSkillCount: number;
+    createdCount: number;
+    updatedCount: number;
+    adaptersUpdated: number;
+  } | null;
+  sync: HarnessSyncState;
+  error?: string;
+}
+
+export interface HarnessRadarActionResponse {
+  ok: boolean;
+  topic?: string;
+  sota: HarnessSotaBaseline;
+  error?: string;
+}
+
+export interface HarnessRecallResponse {
+  ok: boolean;
+  query: string;
+  top: number;
+  source: string;
+  results: HarnessExperienceEntry[];
+  error?: string;
+}
+

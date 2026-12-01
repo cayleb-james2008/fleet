@@ -1,6 +1,20 @@
-/* Fleet v0.9.0 Material World: Codex Desktop + Linear DNA (data-world="codex").
-   Tonal surface layering with monochrome ink primary actions (#111318 light / #F3F4F6 dark).
-   Indigo accent (--blue / --ring) is reserved strictly for focus rings, active selection tints, links, and running indicators. */
+/* Fleet v2.0.0 Design Tokens (Codex-Neutral Light Default + Full Dark Parity).
+   Monochrome ink primary actions (#111318 light / #F3F4F6 dark).
+   Indigo accent (--blue) is reserved strictly for focus rings, active selection tints, links, and live indicators. */
+:root {
+  color-scheme: light dark;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --radius-card: 8px;
+  --radius-chip: 6px;
+  --display-weight: 600;
+  --tracking-display: -0.02em;
+  --ease-house: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-press: 150ms;
+  --dur-reveal: 180ms;
+  --dur-enter: 220ms;
+}
+
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
@@ -32,6 +46,8 @@
   --warn-soft: #fef5e6;
   --violet: #5830b5;
   --violet-soft: #f1ecfe;
+  --scrollbar-track: #eff1f5;
+  --scrollbar-thumb: #7b8394;
   --elev-raised: 0 1px 2px rgba(17, 19, 24, 0.06);
   --elev-lift: 0 10px 28px rgba(17, 19, 24, 0.12);
   --elev-primary: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(17, 19, 24, 0.18);
@@ -68,20 +84,35 @@
   --warn-soft: #2a1f0c;
   --violet: #b69cff;
   --violet-soft: #22193b;
+  --scrollbar-track: #111317;
+  --scrollbar-thumb: #687389;
   --elev-raised: 0 1px 2px rgba(0, 0, 0, 0.38);
   --elev-lift: 0 14px 32px rgba(0, 0, 0, 0.55);
   --elev-primary: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 :root {
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
-  --radius-card: 8px;
-  --radius-chip: 6px;
-  --display-weight: 600;
-  --tracking-display: -0.02em;
-  --ease-house: cubic-bezier(0.23, 1, 0.32, 1);
-  --dur-press: 150ms;
+  accent-color: var(--blue);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 
 body {
@@ -115,11 +146,6 @@ input, textarea, [contenteditable] {
 :focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
-}
-
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--hairline-s) transparent;
 }
 
 @theme inline {

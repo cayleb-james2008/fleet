@@ -42,7 +42,10 @@ async function runCli() {
   let standalone = process.env.FLEET_STANDALONE === '1' || !process.env.ANTIGRAVITY_SIDECAR_WEB_PORT;
 
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--port' && args[i + 1]) {
+    if (args[i] === '-h' || args[i] === '--help') {
+      console.log('Usage: fleet-ui [--port <n>] [--app-data-dir <dir>] [--standalone]');
+      process.exit(0);
+    } else if (args[i] === '--port' && args[i + 1]) {
       port = Number(args[++i]);
       standalone = true;
     } else if (args[i] === '--app-data-dir' && args[i + 1]) {
@@ -79,7 +82,7 @@ async function runCli() {
         bootHealthBuf = Buffer.from(JSON.stringify({
           ok: true,
           name: 'fleet',
-          version: '1.31.0',
+          version: '2.0.0',
           mode: 'standalone',
           canSendMessage: false,
           sseStream: true,

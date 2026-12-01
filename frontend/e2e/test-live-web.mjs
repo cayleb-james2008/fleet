@@ -52,14 +52,14 @@ await page.goto(BASE, { waitUntil: "networkidle" });
 await page.waitForSelector('h1:has-text("Fleet v1.0 Antigravity Sidecar")');
 
 await check("loads simulated Antigravity swarm, Token Burn, and Gate Readiness Next-Gate Action in 380px sidebar", async () => {
-  const txt = await page.locator("#panel-triage").textContent();
-  const burn = await page.locator('#panel-triage [data-testid="token-burn-strip"]').textContent();
-  const burnUsd = await page.locator('#panel-triage [data-testid="burn-total-usd"]').textContent();
-  const burnCache = await page.locator('#panel-triage [data-testid="burn-cache-hit"]').textContent();
-  const card = page.locator('#panel-triage [data-testid="gate-readiness-card"]');
+  const txt = await page.locator("#panel-overview").textContent();
+  const burn = await page.locator('#panel-overview [data-testid="token-burn-strip"]').textContent();
+  const burnUsd = await page.locator('#panel-overview [data-testid="burn-total-usd"]').textContent();
+  const burnCache = await page.locator('#panel-overview [data-testid="burn-cache-hit"]').textContent();
+  const card = page.locator('#panel-overview [data-testid="gate-readiness-card"]');
   const gateTxt = await card.textContent();
   const velTxt = await card.locator('[data-testid="wave-velocity-pill"]').textContent();
-  const recTxt = await page.locator('#panel-triage [data-testid="worker-recovery-strip"]').textContent();
+  const recTxt = await page.locator('#panel-overview [data-testid="worker-recovery-strip"]').textContent();
   await card.locator('[data-testid="gate-next-action"]').click();
   const prefilled = await card.locator("#gate-next-nudge").inputValue();
   await card.locator('button:has-text("Cancel")').click();
@@ -67,17 +67,17 @@ await check("loads simulated Antigravity swarm, Token Burn, and Gate Readiness N
 });
 
 await check("plan.json goal & humanized workstreams visible", async () => {
-  const txt = await page.locator("#panel-triage").textContent();
+  const txt = await page.locator("#panel-overview").textContent();
   return txt.includes("Deliver native aux-pane Swarm Command Center") && txt.includes("In progress");
 });
 
 await check("Roster & Triage show masked 1-line activityPeek for working and waiting workers", async () => {
   await page.waitForSelector('[data-testid="triage-activity-peek-verifier"]');
   const tPeek = await page.locator('[data-testid="triage-activity-peek-verifier"]').textContent();
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   const rBuilder = await page.locator('[data-testid="roster-activity-peek-builder"]').textContent();
   const rUi = await page.locator('[data-testid="roster-activity-peek-ui-dev"]').textContent();
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   return (
     tPeek.includes("waiting:") &&
     tPeek.includes("~/workspace/fleet-ui") &&
@@ -95,8 +95,8 @@ await check("Geist woff2 fonts embedded & loaded with zero network font requests
 });
 
 // Send confirmed nudge to builder right inside Triage
-await page.locator('#panel-triage button:text-is("Nudge")').first().click();
-await page.locator('#panel-triage button:has-text("Confirm & send")').click();
+await page.locator('#panel-overview button:text-is("Nudge")').first().click();
+await page.locator('#panel-overview button:has-text("Confirm & send")').click();
 await page.waitForTimeout(150);
 
 await check("confirmed nudge posts live message to Board feed", async () => {
@@ -115,8 +115,8 @@ await check("Board #seq pill, Pin #seq, & agent filter work", async () => {
 });
 
 await check("Roster shows live token totals, shimmering activity, and confirmed Broadcast", async () => {
-  await page.locator("#tab-roster").click();
-  const txt = await page.locator("#panel-roster").textContent();
+  await page.locator("#tab-ranks").click();
+  const txt = await page.locator("#panel-ranks").textContent();
   if (!txt.includes("Polishing 380px sidebar responsive grid") || !txt.includes("46.5k tok")) return false;
   await page.locator('[data-testid="toggle-broadcast"]').click();
   const box = page.locator('[data-testid="broadcast-composer"]');
@@ -128,16 +128,21 @@ await check("Roster shows live token totals, shimmering activity, and confirmed 
   return boardTxt.includes("Wave sync check");
 });
 
-await check("Graph renders nodes/edges and toggles", async () => {
+await check("Graph renders BastionGate Command Hierarchy and @Mention flow", async () => {
   await page.locator("#tab-graph").click();
-  return (await page.locator("#panel-graph svg g").count()) >= 4;
+  await page.waitForSelector('[data-testid="graph-hierarchy-view"]');
+  const svgCount = await page.locator("#panel-graph svg").count();
+  await page.locator('[data-testid="graph-mode-mentions"]').click();
+  await page.waitForSelector('[data-testid="graph-mentions-view"]');
+  await page.locator('[data-testid="graph-mode-hierarchy"]').click();
+  return svgCount >= 4;
 });
 
 await check("Worktrees shows simulated branch dirtiness, collisions banner, mergeability, and commits", async () => {
   await page.setViewportSize({ width: 340, height: 900 });
-  await page.locator("#tab-worktrees").click();
+  await page.locator("#tab-git").click();
   await page.waitForSelector('[data-testid="worktree-collisions-banner"]');
-  const txt = await page.locator("#panel-worktrees").textContent();
+  const txt = await page.locator("#panel-git").textContent();
   const bannerTxt = await page.locator('[data-testid="worktree-collisions-banner"]').textContent();
   const ov340 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   await page.setViewportSize({ width: 380, height: 900 });
@@ -223,7 +228,7 @@ await check("Worktrees Dry-Run Merge, live conflict hunks + 32 KiB pagination, S
 
   await page.locator("#tab-board").click();
   const boardTxt = await page.locator("#panel-board").textContent();
-  await page.locator("#tab-worktrees").click();
+  await page.locator("#tab-git").click();
 
   return (
     ownerUi === "@ui-dev · working · share" &&
@@ -245,7 +250,7 @@ await check("Multi-Swarm Switcher switches to secondary audit swarm", async () =
 });
 
 await check("Triage Copy Handoff Digest & SSE Resync banner work cleanly offline", async () => {
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   await page.evaluate(() => {
     window.__lwHandoff = "";
     try {
@@ -290,9 +295,9 @@ await check("Full Swarm Archive Export (.md and .json) works offline without /ho
 
 await check("Native plan.json {goal:{title,line},tasks,threads} and narrator view.json render without crash or /home/ leaks", async () => {
   await page.selectOption('select[aria-label="Active swarm"]', "demo-native-0011");
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   await page.waitForSelector('[data-testid="narrator-view-card"]');
-  const txt = await page.locator("#panel-triage").textContent();
+  const txt = await page.locator("#panel-overview").textContent();
   await page.evaluate(() => {
     window.__nativeClip = "";
     try {
@@ -362,12 +367,12 @@ await check("Live Plan Editor handles 409 conflict reload and persists goal, wor
   await page.waitForFunction(
     () => (document.querySelector('[data-testid="swarm-plan-card"]')?.textContent || "").includes("Persisted live plan edit"),
   );
-  const triageTxt = await page.locator("#panel-triage").textContent();
+  const triageTxt = await page.locator("#panel-overview").textContent();
   const overflow380 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
   await page.locator("#tab-board").click();
   const boardTxt = await page.locator("#panel-board").textContent();
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
 
   return (
     triageTxt.includes("Persisted live plan edit") &&
@@ -412,7 +417,7 @@ await check("New Swarm Launcher & Command Palette actions work at 360px with 0px
 
   await page.locator('button[aria-label="Open command palette"]').click();
   await page.waitForSelector("[cmdk-input]");
-  await page.fill("[cmdk-input]", "Spawn worker");
+  await page.fill("[cmdk-input]", "Spawn unit");
   await page.keyboard.press("Enter");
   await page.waitForSelector('[data-testid="spawn-worker-drawer"]');
 
@@ -421,7 +426,7 @@ await check("New Swarm Launcher & Command Palette actions work at 360px with 0px
   await page.selectOption('[data-testid="spawn-worker-channel"]', "backend");
   await page.fill('[data-testid="spawn-worker-brief"]', "Run live-web parity checks");
   await page.locator('[data-testid="spawn-worker-submit"]').click();
-  await page.waitForFunction(() => (document.querySelector("#panel-roster")?.textContent || "").includes("qa-check"));
+  await page.waitForFunction(() => (document.querySelector("#panel-ranks")?.textContent || "").includes("qa-check"));
 
   await page.locator('[data-testid="kill-worker-btn-ui-dev"]').click();
   await page.locator('[data-testid="kill-worker-submit-ui-dev"]').click();
@@ -437,7 +442,7 @@ await check("New Swarm Launcher & Command Palette actions work at 360px with 0px
 await check("Forensic trace drawer opens from Roster & Triage, filters Errors, inspects args/stderr, paginates Load older steps at 380px Light & Dark with 0px overflow", async () => {
   await page.setViewportSize({ width: 380, height: 900 });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-coord-0001");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="inspect-trace-btn"][data-member="builder"]');
   await page.locator('[data-testid="inspect-trace-btn"][data-member="builder"]').click();
   await page.waitForSelector('[data-testid="forensic-trace-drawer"]');
@@ -465,7 +470,7 @@ await check("Forensic trace drawer opens from Roster & Triage, filters Errors, i
   await page.locator('button[aria-label="Close dialog"]').click();
 
   await page.selectOption('select[aria-label="Active swarm"]', "demo-audit-0009");
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   await page.waitForSelector('[data-testid="inspect-trace-btn"][data-member="scanner"]');
   await page.locator('[data-testid="inspect-trace-btn"][data-member="scanner"]').first().click();
   await page.waitForSelector('[data-testid="forensic-trace-drawer"]');
@@ -503,12 +508,12 @@ await check("Forensic trace drawer opens from Roster & Triage, filters Errors, i
 
 await check("Quota card 1-click Switch Model clears failure on audit swarm", async () => {
   await page.selectOption('select[aria-label="Active swarm"]', "demo-audit-0009");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="switch-model-btn-scanner"]');
   await page.locator('[data-testid="switch-model-btn-scanner"]').click();
   await page.locator('[data-testid="switch-model-submit-scanner"]').click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="switch-model-drawer-scanner"]'));
-  const txt = await page.locator("#panel-roster").textContent();
+  const txt = await page.locator("#panel-ranks").textContent();
   return txt.includes("gemini-3-flash") && !txt.includes("429 RESOURCE_EXHAUSTED");
 });
 
@@ -541,7 +546,7 @@ await check("Empty channel state, #seq backlink filter recovery, and 340px layou
   await page.waitForSelector('[data-seq="2"][data-highlighted="true"]');
   const ovBoard = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-  await page.locator("#tab-worktrees").click();
+  await page.locator("#tab-git").click();
   const ovWt = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   return Boolean(emptyTxt?.includes("No posts in #qa-empty yet.") && emptyTxt.includes("Empty QA lane")) && ovBoard <= 0 && ovWt <= 0;
 });
@@ -589,10 +594,10 @@ await check("1M Gemini context ceiling (300k = 30%, NOT 100% danger), 200k Claud
   await page.locator('button[aria-label="Close dialog"]').click();
 
   await page.selectOption('select[aria-label="Active swarm"]', "demo-native-0011");
-  await page.locator("#tab-triage").click();
-  await page.waitForSelector('#panel-triage [data-testid="token-burn-strip"]');
-  const burnUsd = await page.locator('#panel-triage [data-testid="burn-total-usd"]').textContent();
-  const burnCache = await page.locator('#panel-triage [data-testid="burn-cache-hit"]').textContent();
+  await page.locator("#tab-overview").click();
+  await page.waitForSelector('#panel-overview [data-testid="token-burn-strip"]');
+  const burnUsd = await page.locator('#panel-overview [data-testid="burn-total-usd"]').textContent();
+  const burnCache = await page.locator('#panel-overview [data-testid="burn-cache-hit"]').textContent();
 
   await page.evaluate(() => {
     window.__costNativeClip = "";
@@ -607,7 +612,7 @@ await check("1M Gemini context ceiling (300k = 30%, NOT 100% danger), 200k Claud
   await page.waitForFunction(() => Boolean(window.__costNativeClip));
   const digest = await page.evaluate(() => window.__costNativeClip);
 
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="roster-ctx-badge-ui-worker"]');
   const gemBadge = await page.locator('[data-testid="roster-ctx-badge-ui-worker"]').textContent();
   const gemClass = await page.locator('[data-testid="roster-ctx-badge-ui-worker"]').getAttribute("class");
@@ -655,14 +660,14 @@ await check("1M Gemini context ceiling (300k = 30%, NOT 100% danger), 200k Claud
 await check("0-token worker and empty 0-step trace render cleanly at 380px Light & Dark with 0px overflow", async () => {
   await page.setViewportSize({ width: 380, height: 900 });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-audit-0009");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="roster-ctx-badge-scanner"]');
   const scannerText = await page.locator('[data-testid="roster-ctx-badge-scanner"]').textContent();
-  const rosterTxt = await page.locator("#panel-roster").textContent();
+  const rosterTxt = await page.locator("#panel-ranks").textContent();
 
   // Filter Tools on a zero-step / empty filter or check trace-empty state cleanly
   await page.selectOption('select[aria-label="Active swarm"]', "demo-coord-0001");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="inspect-trace-btn"][data-member="verifier"]');
   await page.locator('[data-testid="inspect-trace-btn"][data-member="verifier"]').click();
   await page.waitForSelector('[data-testid="forensic-trace-drawer"]');
@@ -689,7 +694,7 @@ await check("0-token worker and empty 0-step trace render cleanly at 380px Light
     });
   });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-audit-0009");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="inspect-trace-btn"][data-member="zero-trace"]');
   await page.locator('[data-testid="inspect-trace-btn"][data-member="zero-trace"]').click();
   await page.waitForSelector('[data-testid="trace-empty"]');
@@ -731,7 +736,7 @@ await check("0-token worker and empty 0-step trace render cleanly at 380px Light
 await check("OperatorOpsStrip shows timed-out op on audit swarm and Retry/Dismiss reconcile via /api/ops & /api/ops/action at 340px", async () => {
   await page.setViewportSize({ width: 340, height: 900 });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-audit-0009");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="operator-ops-strip"]');
   await page.waitForSelector('[data-testid="op-row-op-seed-timeout-1"]');
   const initialStatus = await page.locator('[data-testid="op-status-op-seed-timeout-1"]').textContent();
@@ -761,7 +766,7 @@ await check("OperatorOpsStrip shows timed-out op on audit swarm and Retry/Dismis
 await check("Working-worker Switch Model guard, 409 worker_not_waiting, honest dispatch toast, and Roster/Board OperatorOpsStrip sync live", async () => {
   await page.setViewportSize({ width: 380, height: 900 });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-coord-0001");
-  await page.locator("#tab-roster").click();
+  await page.locator("#tab-ranks").click();
   await page.waitForSelector('[data-testid="switch-model-btn-qa-check"]');
 
   const direct409 = await page.evaluate(async () => {
@@ -789,12 +794,12 @@ await check("Working-worker Switch Model guard, 409 worker_not_waiting, honest d
   await page.waitForSelector('[role="status"]');
   const toastTxt = await page.locator('[role="status"]').last().textContent();
 
-  await page.waitForSelector('#panel-roster [data-testid="operator-ops-strip"]');
+  await page.waitForSelector('#panel-ranks [data-testid="operator-ops-strip"]');
   await page.waitForFunction(() => {
-    const rows = [...document.querySelectorAll('#panel-roster [data-testid^="op-row-"]')];
+    const rows = [...document.querySelectorAll('#panel-ranks [data-testid^="op-row-"]')];
     return rows.some((r) => r.getAttribute("data-op-status") === "verified" && (r.textContent || "").includes("@qa-check"));
   });
-  const verifiedSeqBtn = page.locator('#panel-roster [data-testid^="op-row-"][data-op-status="verified"] [data-testid^="op-seq-"]').first();
+  const verifiedSeqBtn = page.locator('#panel-ranks [data-testid^="op-row-"][data-op-status="verified"] [data-testid^="op-seq-"]').first();
   await verifiedSeqBtn.click();
   await page.waitForSelector('#panel-board [data-testid="operator-ops-strip"]');
 
@@ -890,7 +895,7 @@ await check("Portfolio pill & Command Drawer show aggregated spend, urgent queue
 await check("Triage Ack/Snooze/Show acked, persistent /api/pins, and Checkpoints create/compare/restore/resume work at 380px", async () => {
   await page.setViewportSize({ width: 380, height: 900 });
   await page.selectOption('select[aria-label="Active swarm"]', "demo-coord-0001");
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   await page.waitForSelector('[data-testid="checkpoints-section"]');
 
   // Verify persistent /api/pins across swarm switch
@@ -950,6 +955,28 @@ await check("Triage Ack/Snooze/Show acked, persistent /api/pins, and Checkpoints
     Boolean(resumeClip?.includes("Initial sidecar baseline")) &&
     ov380 <= 0
   );
+});
+
+await check("Overview Command Garrison sprites & Harness Sync / Radar / Recall + Board post work offline", async () => {
+  await page.selectOption('select[aria-label="Active swarm"]', "demo-coord-0001");
+  await page.locator("#tab-overview").click();
+  await page.waitForSelector('[data-testid="overview-garrison"]');
+  const rankSvgs = await page.locator('[data-testid="overview-garrison"] svg').count();
+
+  await page.locator('[data-testid="overview-open-harness"]').click();
+  await page.waitForSelector('[data-testid="harness-sync-section"]');
+  await page.locator('[data-testid="harness-sync-btn"]').click();
+  await page.waitForSelector('[data-testid="harness-sync-report"]');
+  await page.locator('[data-testid="harness-radar-btn"]').click();
+  await page.fill('[data-testid="harness-recall-input"]', "sidecar");
+  await page.locator('[data-testid="harness-recall-btn"]').click();
+  await page.waitForSelector('[data-testid="harness-post-lesson-0"]');
+  await page.locator('[data-testid="harness-post-lesson-0"]').click();
+  await page.waitForTimeout(150);
+
+  await page.locator("#tab-board").click();
+  const boardTxt = await page.locator("#panel-board").textContent();
+  return rankSvgs >= 3 && Boolean(boardTxt?.includes("Harness²: Recall [sidecar/loopback-origin-guard]"));
 });
 
 await check("zero external calls, console errors, or page errors", () => externalReqs.length === 0 && consoleErrs.length === 0 && pageErrs.length === 0);

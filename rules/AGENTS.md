@@ -1,8 +1,12 @@
-# Fleet Swarm Plugin Rules
+# Fleet Multi-Agent Orchestration Rules
 
-- Keep `plan.json` under `<appData>/brain/<coordinatorConv>/.system_generated/swarm/plan.json` accurate when coordinating multi-worker tasks so the Fleet sidecar Triage view reflects live workstreams and verification gates.
-- Writers modifying files in parallel must run in `workspace: "share"` or `workspace: "branch"`; land or merge their changes before killing them.
-- Start final worker deliverable posts with `[done]` after `@mention` and cold verification signoffs with `[verified]` or `[blocked]`.
-- When capturing UI screenshots for verification, post `Screenshot: /abs/path/under/appData/brain/file.png | caption` on its own line so Fleet surfaces it in the media strip cleanly.
-- Never poll `read_board` in a tight loop; always park with `swarm_wait` using the highest sequence number read.
-- Handle `[fleet-operator:<op>]` messages sent to the coordinator right away using native `swarm` and `post_message` tools (`board_post`, `spawn_worker`, `switch_model`, `kill_worker`, `channel_op`, and `gate_verdict`). Include the header's `[opId=<opId>]` tag in confirmation board posts so Fleet's `fleet_ops.json` command ledger marks the op verified instead of timing out after 45s. Verify work is landed or `forceUnmerged=true` is set before killing a `share` or `branch` worker.
+When executing swarms with Fleet v2.0.0:
+
+1. **SOTA & Harness² First**: Read `GET /api/harness` or run `Harness²` recall before non-trivial implementation so known failure modes and SOTA patterns guide the workplan.
+2. **Clear Rank Ownership**:
+   - Assign distinct file ownership and isolated worktrees (`share` / `branch`) to Knights.
+   - Keep Scouts read-only (`inherit`) and route independent end-state verification through Sentinels.
+   - Post actionable `@mention` handoffs (`[done]`, `[verified]`, `[blocked]`) rather than empty acknowledgments.
+3. **Checkpoint & Plan Discipline**: Track workstreams and gates in `plan.json` with ETag conflict protection and capture checkpoints before risky refactors or merges.
+4. **Loopback & Input Safety**: Never disable `Host`/`Origin` loopback validation, use array-arg process invocation (`execFile`), and never store secrets or unredacted user home paths in repo code or board digests.
+5. **Cross-Harness Parity**: Keep skills and instructions portable across Antigravity, OpenCode, Claude Code, and Hermes using `./install.sh --all-harnesses`.

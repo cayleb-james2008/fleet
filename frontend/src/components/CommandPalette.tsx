@@ -80,11 +80,12 @@ export function CommandPalette({
     const recentMsgs = (snap?.messages || []).filter((m) => !m.control).slice(-20).reverse();
     const list: PaletteItem[] = [
       ...([
-        ["v-triage", "Needs you", () => onSelectTab("triage")],
+        ["v-overview", "Overview", () => onSelectTab("overview")],
         ["v-board", "Board", () => onSelectTab("board")],
-        ["v-roster", "Roster", () => onSelectTab("roster")],
-        ["v-graph", "Mention graph", () => onSelectTab("graph")],
-        ["v-worktrees", "Git worktrees", () => onSelectTab("worktrees")],
+        ["v-ranks", "Ranks & roster", () => onSelectTab("ranks")],
+        ["v-graph", "Command graph", () => onSelectTab("graph")],
+        ["v-harness", "Harness · SOTA & RSI", () => onSelectTab("harness")],
+        ["v-git", "Git worktrees", () => onSelectTab("git")],
         ...(snap?.swarm ? [["a-digest", "Wave digest", onCopyDigest] as const] : []),
         ["a-settings", "Settings", onOpenSettings],
         ["a-keys", "Keyboard shortcuts", onOpenShortcuts, "?"],
@@ -93,32 +94,32 @@ export function CommandPalette({
         ? [
             ...(onOpenPortfolio ? [{ id: "act-portfolio", group: "Actions", label: "Portfolio command drawer", meta: "Portfolio", onSelect: onOpenPortfolio }] : []),
             ...(onOpenLauncher ? [{ id: "act-new-swarm", group: "Actions", label: "New swarm", meta: "Launcher", onSelect: onOpenLauncher }] : []),
-            ...(snap?.swarm && onCreateCheckpoint ? [{ id: "act-checkpoint", group: "Actions", label: "Create checkpoint", meta: "Triage", onSelect: onCreateCheckpoint }] : []),
+            ...(snap?.swarm && onCreateCheckpoint ? [{ id: "act-checkpoint", group: "Actions", label: "Create checkpoint", meta: "Overview", onSelect: onCreateCheckpoint }] : []),
             ...(snap?.swarm && onOpenBoardPost ? [{ id: "act-board-post", group: "Actions", label: "Board post", meta: "Compose", onSelect: onOpenBoardPost }] : []),
-            ...(snap?.swarm && onOpenSpawnWorker ? [{ id: "act-spawn-worker", group: "Actions", label: "Spawn worker", meta: "Roster", onSelect: onOpenSpawnWorker }] : []),
+            ...(snap?.swarm && onOpenSpawnWorker ? [{ id: "act-spawn-worker", group: "Actions", label: "Spawn unit", meta: "Ranks", onSelect: onOpenSpawnWorker }] : []),
           ]
         : []),
       ...members.flatMap((m) => {
         const rows: PaletteItem[] = [
           {
             id: `wf-${m.name}`,
-            group: "Workers",
+            group: "Units",
             label: `Filter Board: @${m.name}`,
             meta: `${m.posts} posts`,
             onSelect: () => onJumpToBoard(m.lastPostSeq || 0, m.name),
           },
           {
             id: `wr-${m.name}`,
-            group: "Workers",
-            label: `Roster: @${m.name}`,
+            group: "Units",
+            label: `Ranks: @${m.name}`,
             meta: m.status,
-            onSelect: () => onSelectTab("roster"),
+            onSelect: () => onSelectTab("ranks"),
           },
         ];
         if (m.conversation_id && window.sidecar?.ui?.toggleConversation) {
           rows.push({
             id: `ch-${m.name}`,
-            group: "Workers",
+            group: "Units",
             label: `Open chat: @${m.name}`,
             meta: m.status,
             onSelect: () => openWorkerConversation(m.conversation_id),
@@ -129,7 +130,7 @@ export function CommandPalette({
       ...(snap?.gateReadiness?.nextAction
         ? [{
             id: "tg-next",
-            group: "Triage & gates",
+            group: "Overview & gates",
             label: `Next gate: ${snap.gateReadiness.nextAction.label}`,
             meta: snap.gateReadiness.nextAction.seq ? `#${snap.gateReadiness.nextAction.seq}` : undefined,
             onSelect: () => onJumpToBoard(snap.gateReadiness?.nextAction?.seq || snap.gateReadiness?.pendingSeq || 0),
@@ -140,26 +141,26 @@ export function CommandPalette({
         const rows: PaletteItem[] = [
           {
             id: `tg-${it.id}`,
-            group: "Triage & gates",
+            group: "Overview & gates",
             label: it.title,
             meta: acked ? "acked" : it.seq > 0 ? `#${it.seq}` : it.severity,
-            onSelect: () => (it.seq > 0 ? onJumpToBoard(it.seq) : onSelectTab("triage")),
+            onSelect: () => (it.seq > 0 ? onJumpToBoard(it.seq) : onSelectTab("overview")),
           },
         ];
         if (onAckTriage && !acked) {
           rows.push(
             {
               id: `tg-ack-${it.id}`,
-              group: "Triage & gates",
+              group: "Overview & gates",
               label: `Ack: ${it.title}`,
-              meta: "Triage",
+              meta: "Overview",
               onSelect: () => void onAckTriage(it, "ack"),
             },
             {
               id: `tg-snooze-${it.id}`,
-              group: "Triage & gates",
+              group: "Overview & gates",
               label: `Snooze: ${it.title}`,
-              meta: "Triage",
+              meta: "Overview",
               onSelect: () => void onAckTriage(it, "snooze"),
             },
           );
@@ -171,7 +172,7 @@ export function CommandPalette({
         group: "Checkpoints",
         label: `Checkpoint: ${maskHome(cp.label)}`,
         meta: `#${cp.head}`,
-        onSelect: () => onSelectTab("triage"),
+        onSelect: () => onSelectTab("overview"),
       })),
       ...recentMsgs.map((m) => ({
         id: `bm-${m.seq}`,
@@ -181,10 +182,10 @@ export function CommandPalette({
       })),
       ...(worktrees?.worktrees || []).map((wt) => ({
         id: `wt-${wt.id}`,
-        group: "Worktrees",
+        group: "Git worktrees",
         label: `${wt.branch}${wt.landStatus && wt.landStatus !== "main" ? ` (${wt.landStatus})` : ""}`,
         meta: maskHome(wt.path),
-        onSelect: () => onSelectTab("worktrees"),
+        onSelect: () => onSelectTab("git"),
       })),
       ...swarms.map((sw) => ({
         id: `sw-${sw.id}`,
@@ -216,16 +217,20 @@ export function CommandPalette({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Fleet command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--scrim)] p-3 pt-[12vh]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onOpenChange(false);
-      }}
-    >
-      <div className="w-full max-w-[440px] overflow-hidden rounded-card border border-hairline bg-surface shadow-[var(--elev-lift)]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-3 pt-[12vh]">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close command palette"
+        onClick={() => onOpenChange(false)}
+        className="fixed inset-0 bg-[var(--scrim)] cursor-default"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Fleet command palette"
+        className="relative z-10 w-full max-w-[440px] overflow-hidden rounded-card border border-hairline bg-surface shadow-[var(--elev-lift)]"
+      >
         <div className="flex items-center gap-2 border-b border-hairline px-3">
           <Search className="h-4 w-4 text-ink-3 shrink-0" />
           <input
@@ -253,7 +258,7 @@ export function CommandPalette({
                 runItem(items[activeIdx]);
               }
             }}
-            className="h-11 w-full bg-transparent text-[14px] text-ink placeholder:text-ink-3 focus:outline-none"
+            className="h-11 w-full bg-transparent text-[14px] text-ink placeholder:text-ink-3 rounded-chip focus-visible:outline-2 focus-visible:outline-[var(--blue)]"
           />
         </div>
         <div role="listbox" className="max-h-[320px] overflow-y-auto p-1">

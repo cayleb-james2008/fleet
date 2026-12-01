@@ -30,7 +30,7 @@ await runChecks("gate", async (check) => {
   page.on("pageerror", (err) => pageErrors.push(err.message));
   page.on("requestfailed", (req) => {
     const errText = req.failure()?.errorText || "";
-    if (errText === "net::ERR_ABORTED" && /\/api\/(?:swarm(?:s|\/stream|\/delta)?|worktrees|portfolio|checkpoints)(\?|$)/.test(req.url())) return;
+    if (errText === "net::ERR_ABORTED" && /\/api\/(?:swarm(?:s|\/stream|\/delta)?|worktrees|portfolio|checkpoints|harness)(\?|$)/.test(req.url())) return;
     failedRequests.push(`${req.url()} (${errText})`);
   });
   page.on("request", (req) => {
@@ -50,17 +50,17 @@ await runChecks("gate", async (check) => {
   });
 
   await check("triage inbox renders Needs You items", async () => {
-    const txt = await page.locator("#panel-triage").textContent();
+    const txt = await page.locator("#panel-overview").textContent();
     return txt.includes("Needs you") && txt.includes("builder asked a question") && txt.includes("awaits cold verification");
   });
 
-  await check("all 5 tabs fit within 380px header with zero clipping", async () => {
+  await check("all 6 tabs fit within 380px header with zero clipping", async () => {
     const ok380 = await page.evaluate(() => {
       const hdr = document.querySelector("header")?.getBoundingClientRect();
       if (!hdr) return false;
       const tabs = [...document.querySelectorAll('[role="tab"]')];
       return (
-        tabs.length === 5 &&
+        tabs.length === 6 &&
         tabs.every((t) => {
           const r = t.getBoundingClientRect();
           return r.left >= hdr.left - 1 && r.right <= hdr.right + 1 && t.scrollWidth <= t.clientWidth + 1;
@@ -80,7 +80,7 @@ await runChecks("gate", async (check) => {
   });
 
   await check("plan.json goal, workstreams, and humanized statuses render", async () => {
-    const txt = await page.locator("#panel-triage").textContent();
+    const txt = await page.locator("#panel-overview").textContent();
     if (
       !txt.includes("Verify Antigravity-native sidebar UX") ||
       !txt.includes("Sidecar Node store & routes") ||
@@ -203,7 +203,7 @@ await runChecks("gate", async (check) => {
 
     await nativePage.goto(BASE, { waitUntil: "networkidle" });
     await nativePage.waitForSelector('[data-testid="narrator-view-card"]');
-    const nTxt = await nativePage.locator("#panel-triage").textContent();
+    const nTxt = await nativePage.locator("#panel-overview").textContent();
     const renderOk =
       nTxt.includes("Native Goal Title") &&
       nTxt.includes("Ship zero-crash native plan view") &&
@@ -248,18 +248,18 @@ await runChecks("gate", async (check) => {
   });
 
   await check("Worker Activity Peek expands in Triage and Copy digest button exists", async () => {
-    await page.locator('#panel-triage button:has-text("Peek")').first().click();
-    const txt = await page.locator("#panel-triage").textContent();
+    await page.locator('#panel-overview button:has-text("Peek")').first().click();
+    const txt = await page.locator("#panel-overview").textContent();
     const hasDigestBtn = (await page.locator('button[aria-label="Copy swarm digest"]').count()) === 1;
     return hasDigestBtn && txt.includes("Run sidecar security tests");
   });
 
   await check("screenshot frame loads cleanly with naturalWidth > 0 and Open file action", async () => {
     const okImg = await page.evaluate(() => {
-      const img = document.querySelector("#panel-triage img");
+      const img = document.querySelector("#panel-overview img");
       return Boolean(img && img.complete && img.naturalWidth > 0);
     });
-    const hasOpenBtn = (await page.locator('#panel-triage button:has-text("Open file")').count()) >= 1;
+    const hasOpenBtn = (await page.locator('#panel-overview button:has-text("Open file")').count()) >= 1;
     return okImg && hasOpenBtn;
   });
 
@@ -308,13 +308,13 @@ await runChecks("gate", async (check) => {
     await topJump.click();
     await page.waitForSelector("#panel-board");
     const ok = (await page.locator('#tab-board[aria-selected="true"]').count()) === 1;
-    await page.locator("#tab-triage").click();
-    await page.waitForSelector("#panel-triage");
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector("#panel-overview");
     return ok;
   });
 
   await check("triage Token Burn Guard Strip renders $ spend, cache-hit %, share %, and suppresses High burn below $0.10", async () => {
-    const strip = page.locator('#panel-triage [data-testid="token-burn-strip"]');
+    const strip = page.locator('#panel-overview [data-testid="token-burn-strip"]');
     if ((await strip.count()) !== 1) return false;
     const txt = (await strip.textContent()) || "";
     const burnUsd = await strip.locator('[data-testid="burn-total-usd"]').textContent();
@@ -331,7 +331,7 @@ await runChecks("gate", async (check) => {
   });
 
   await check("triage Gate Readiness Card tracks tags and jumps to pending #seq on Board", async () => {
-    const card = page.locator('#panel-triage [data-testid="gate-readiness-card"]');
+    const card = page.locator('#panel-overview [data-testid="gate-readiness-card"]');
     if ((await card.count()) !== 1) return false;
     const txt = await card.textContent();
     if (!txt.includes("Gate readiness") || !txt.includes("[done]") || !txt.includes("[blocked]")) return false;
@@ -353,26 +353,26 @@ await runChecks("gate", async (check) => {
     await card.locator('[data-testid="gate-pending-jump"]').click();
     await page.waitForSelector("#panel-board");
     const jumped = (await page.locator('#tab-board[aria-selected="true"]').count()) === 1;
-    await page.locator("#tab-triage").click();
-    await page.waitForSelector("#panel-triage");
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector("#panel-overview");
     return jumped;
   });
 
   await check("triage Wave Velocity pill shows pass rate, counts, and jumps to shipped #seq", async () => {
-    const pill = page.locator('#panel-triage [data-testid="wave-velocity-pill"]');
+    const pill = page.locator('#panel-overview [data-testid="wave-velocity-pill"]');
     if ((await pill.count()) !== 1) return false;
     const txt = await pill.textContent();
     if (!txt || !/\d+% pass/.test(txt) || !/1d\s*0v\s*0s\s*0b/.test(txt)) return false;
     await pill.locator('[data-testid="gate-shipped-jump"]').click();
     await page.waitForSelector("#panel-board");
     const jumped = (await page.locator('#tab-board[aria-selected="true"]').count()) === 1;
-    await page.locator("#tab-triage").click();
-    await page.waitForSelector("#panel-triage");
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector("#panel-overview");
     return jumped;
   });
 
   await check("triage Worker attention strip copies recovery prompt and jumps to filtered Board", async () => {
-    const strip = page.locator('#panel-triage [data-testid="worker-recovery-strip"]');
+    const strip = page.locator('#panel-overview [data-testid="worker-recovery-strip"]');
     if ((await strip.count()) !== 1) return false;
     await page.evaluate(() => {
       window.__recCopied = "";
@@ -392,13 +392,13 @@ await runChecks("gate", async (check) => {
     const verChip = page.locator('#panel-board button:has-text("verifier")');
     const hasVerPill = (await verChip.count()) >= 1;
     await page.locator('#panel-board button:has-text("All (4)")').last().click();
-    await page.locator("#tab-triage").click();
-    await page.waitForSelector("#panel-triage");
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector("#panel-overview");
     return hasVerPill;
   });
 
   // 7-9: #seq jump from Triage -> Board tab + Board filters
-  await page.locator('#panel-triage button:has-text("#4")').first().click();
+  await page.locator('#panel-overview button:has-text("#4")').first().click();
   await page.waitForSelector("#panel-board");
 
   await check("clicking #seq pill switches to Board tab", async () => {
@@ -484,32 +484,32 @@ await runChecks("gate", async (check) => {
   });
 
   // 11-14: Roster tab + live telemetry + Show killed toggle
-  await page.locator("#tab-roster").click();
-  await page.waitForSelector("#panel-roster");
+  await page.locator("#tab-ranks").click();
+  await page.waitForSelector("#panel-ranks");
 
   await check("roster shows active shimmering activity, Peek drawer, context pressure, and real tokens", async () => {
-    const txt = await page.locator("#panel-roster").textContent();
+    const txt = await page.locator("#panel-ranks").textContent();
     if (!txt.includes("builder") || !txt.includes("23.4k tok") || !txt.includes("Read main.mjs") || !txt.includes("% ctx")) return false;
     await page.locator('button[aria-label="Peek activity for builder"]').click();
-    const after = await page.locator("#panel-roster").textContent();
+    const after = await page.locator("#panel-ranks").textContent();
     return after.includes("Recent worker activity") && after.includes("Run sidecar security tests");
   });
 
   await check("roster shows live duration badge and Ask status quick-action chip", async () => {
-    const txt = await page.locator("#panel-roster").textContent();
+    const txt = await page.locator("#panel-ranks").textContent();
     const hasElapsed = /Working\s+(<\d+m|\d+[mhd])/.test(txt);
-    const hasChip = (await page.locator('#panel-roster button:has-text("Ask status")').count()) >= 1;
+    const hasChip = (await page.locator('#panel-ranks button:has-text("Ask status")').count()) >= 1;
     if (hasChip) {
-      await page.locator('#panel-roster button:has-text("Ask status")').first().click();
+      await page.locator('#panel-ranks button:has-text("Ask status")').first().click();
     }
     return hasElapsed && hasChip;
   });
 
   await check("killed members hidden by default and revealed by Show killed toggle", async () => {
-    const before = await page.locator("#panel-roster").textContent();
+    const before = await page.locator("#panel-ranks").textContent();
     if (before.includes("old-helper")) return false;
-    await page.locator('#panel-roster button:has-text("Show killed")').click();
-    const after = await page.locator("#panel-roster").textContent();
+    await page.locator('#panel-ranks button:has-text("Show killed")').click();
+    const after = await page.locator("#panel-ranks").textContent();
     return after.includes("old-helper");
   });
 
@@ -527,12 +527,12 @@ await runChecks("gate", async (check) => {
   });
 
   await check("roster Token Burn Guard Strip shows top consumer share, 1M/200k context ceilings, $ spend, and cache-hit efficiency", async () => {
-    const txt = await page.locator('#panel-roster [data-testid="token-burn-strip"]').textContent();
-    const realBurnUsd = await page.locator('#panel-roster [data-testid="burn-total-usd"]').textContent();
-    const realBurnCache = await page.locator('#panel-roster [data-testid="burn-cache-hit"]').textContent();
-    const realBuilderCap = await page.locator('#panel-roster [data-testid="roster-ctx-cap-builder"]').textContent();
-    const realBuilderCost = await page.locator('#panel-roster [data-testid="roster-cost-builder"]').textContent();
-    const realBuilderCache = await page.locator('#panel-roster [data-testid="roster-cache-hit-builder"]').textContent();
+    const txt = await page.locator('#panel-ranks [data-testid="token-burn-strip"]').textContent();
+    const realBurnUsd = await page.locator('#panel-ranks [data-testid="burn-total-usd"]').textContent();
+    const realBurnCache = await page.locator('#panel-ranks [data-testid="burn-cache-hit"]').textContent();
+    const realBuilderCap = await page.locator('#panel-ranks [data-testid="roster-ctx-cap-builder"]').textContent();
+    const realBuilderCost = await page.locator('#panel-ranks [data-testid="roster-cost-builder"]').textContent();
+    const realBuilderCache = await page.locator('#panel-ranks [data-testid="roster-cache-hit-builder"]').textContent();
     const realDelta = await page.evaluate(async () => {
       const r = await fetch("/api/swarm/delta?conversationId=11111111-1111-1111-1111-111111111111&since=0");
       return r.json();
@@ -786,10 +786,10 @@ await runChecks("gate", async (check) => {
 
     await costPage.setViewportSize({ width: 380, height: 900 });
     await costPage.goto(BASE, { waitUntil: "networkidle" });
-    await costPage.waitForSelector('#panel-triage [data-testid="token-burn-strip"]');
-    const burnUsd = await costPage.locator('#panel-triage [data-testid="burn-total-usd"]').textContent();
-    const burnCache = await costPage.locator('#panel-triage [data-testid="burn-cache-hit"]').textContent();
-    const highBadge = await costPage.locator('#panel-triage [data-testid="high-burn-badge"]').textContent();
+    await costPage.waitForSelector('#panel-overview [data-testid="token-burn-strip"]');
+    const burnUsd = await costPage.locator('#panel-overview [data-testid="burn-total-usd"]').textContent();
+    const burnCache = await costPage.locator('#panel-overview [data-testid="burn-cache-hit"]').textContent();
+    const highBadge = await costPage.locator('#panel-overview [data-testid="high-burn-badge"]').textContent();
 
     await costPage.evaluate(() => {
       window.__costDigest = "";
@@ -804,7 +804,7 @@ await runChecks("gate", async (check) => {
     await costPage.waitForFunction(() => Boolean(window.__costDigest));
     const costDigest = await costPage.evaluate(() => window.__costDigest);
 
-    await costPage.locator("#tab-roster").click();
+    await costPage.locator("#tab-ranks").click();
     await costPage.waitForSelector('[data-testid="roster-ctx-badge-gemini-worker"]');
     const gemBadge = await costPage.locator('[data-testid="roster-ctx-badge-gemini-worker"]').textContent();
     const gemClass = await costPage.locator('[data-testid="roster-ctx-badge-gemini-worker"]').getAttribute("class");
@@ -850,19 +850,19 @@ await runChecks("gate", async (check) => {
   });
 
   await check("roster Recover and Board (N) direct jump filter Board to worker", async () => {
-    if ((await page.locator('#panel-roster [data-testid="roster-recover-verifier"]').count()) !== 1) return false;
-    await page.locator('#panel-roster [data-testid="roster-board-builder"]').click();
+    if ((await page.locator('#panel-ranks [data-testid="roster-recover-verifier"]').count()) !== 1) return false;
+    await page.locator('#panel-ranks [data-testid="roster-board-builder"]').click();
     await page.waitForSelector("#panel-board");
     const txt = await page.locator("#panel-board").textContent();
     const ok = txt.includes("Sidecar ready for cold check") && (await page.locator('#panel-board button:has-text("All (4)")').count()) === 2;
     await page.locator('#panel-board button:has-text("All (4)")').last().click();
-    await page.locator("#tab-roster").click();
-    await page.waitForSelector("#panel-roster");
+    await page.locator("#tab-ranks").click();
+    await page.waitForSelector("#panel-ranks");
     return ok;
   });
 
   await check("roster ForensicTranscriptDrawer fetches real sidecar /api/transcript with correlation, tools filter, and ~/ masking", async () => {
-    await page.locator('#panel-roster [data-testid="inspect-trace-btn"][data-member="builder"]').click();
+    await page.locator('#panel-ranks [data-testid="inspect-trace-btn"][data-member="builder"]').click();
     await page.waitForSelector('[data-testid="forensic-trace-drawer"]');
     await page.waitForSelector('[data-testid="trace-step-2"]');
     await page.waitForSelector('[data-testid="trace-step-0"]');
@@ -875,7 +875,7 @@ await runChecks("gate", async (check) => {
     await page.locator('[data-testid="trace-close-btn"]').click();
     await page.waitForFunction(() => !document.querySelector('[data-testid="forensic-trace-drawer"]'));
 
-    await page.locator('#panel-roster [data-testid="inspect-trace-btn"][data-member="verifier"]').click();
+    await page.locator('#panel-ranks [data-testid="inspect-trace-btn"][data-member="verifier"]').click();
     await page.waitForSelector('[data-testid="forensic-trace-drawer"]');
     await page.waitForSelector('[data-testid="trace-step-0"]');
     await page.locator('[data-testid="trace-step-toggle-0"]').click();
@@ -903,19 +903,20 @@ await runChecks("gate", async (check) => {
   await page.locator("#tab-graph").click();
   await page.waitForSelector("#panel-graph");
 
-  await check("graph SVG renders nodes and weighted edges", async () => {
-    const nodes = await page.locator("#panel-graph svg g").count();
-    const edges = await page.locator("#panel-graph svg line").count();
-    return nodes >= 3 && edges >= 2;
+  await check("graph renders Command Hierarchy BastionGate + RankAvatars + Sentinel gate", async () => {
+    await page.waitForSelector('[data-testid="graph-hierarchy-view"]');
+    const svgs = await page.locator("#panel-graph svg").count();
+    const sentinel = await page.locator('[data-testid="graph-sentinel-tier"]').count();
+    return svgs >= 3 && sentinel === 1;
   });
 
-  await page.locator('#panel-graph button:has-text("Hide inactive")').click();
-  await page.locator('#panel-graph button:has-text("Expand @all")').click();
-  await page.locator('#panel-graph button[aria-label="Previous post"]').click();
-  await check("graph replay scrubber steps cleanly and Live restores head", async () => {
-    await page.locator('#panel-graph button:has-text("Live")').click();
+  await page.locator('[data-testid="graph-mode-mentions"]').click();
+  await page.waitForSelector('[data-testid="graph-mentions-view"]');
+  await page.locator('#panel-graph button[aria-label="Previous mention step"]').click();
+  await check("graph @Mention flow replay scrubber steps cleanly and All restores full count", async () => {
+    await page.locator('#panel-graph button:has-text("All (")').first().click();
     const txt = await page.locator("#panel-graph").textContent();
-    return txt.includes("4/4");
+    return /routed posts/.test(txt || "");
   });
 
   await check("zero horizontal overflow on Graph at 380px", async () => {
@@ -924,14 +925,14 @@ await runChecks("gate", async (check) => {
   });
 
   // 17-18: Worktrees tab inspecting temporary git repo
-  await page.locator("#tab-worktrees").click();
-  await page.waitForSelector("#panel-worktrees");
+  await page.locator("#tab-git").click();
+  await page.waitForSelector("#panel-git");
   await page.fill('input[aria-label="Workspace repository path"]', REPO_DIR);
-  await page.locator('#panel-worktrees button:has-text("Inspect")').click();
-  await page.waitForSelector('#panel-worktrees :text("lane/verify")');
+  await page.locator('#panel-git button:has-text("Inspect")').click();
+  await page.waitForSelector('#panel-git :text("lane/verify")');
 
   await check("worktrees probes main and isolated branch cleanly", async () => {
-    const txt = await page.locator("#panel-worktrees").textContent();
+    const txt = await page.locator("#panel-git").textContent();
     return txt.includes("main") && txt.includes("lane/verify") && txt.includes("Initial fixture commit") && txt.includes("untracked.txt");
   });
 
@@ -950,13 +951,13 @@ await runChecks("gate", async (check) => {
     await page.locator('[data-testid="wt-land-cmd-lane/verify"]').click();
     await page.waitForFunction(() => Boolean(window.__wtCopied));
     const cmd = await page.evaluate(() => window.__wtCopied);
-    return cmd.includes("git") && !cmd.includes("/home/cayleb");
+    return cmd.includes("git") && !cmd.includes("/home/");
   });
 
   await check("worktrees Diff peek expands bounded diff hunk cleanly", async () => {
     await page.locator('button[aria-label="Diff peek untracked.txt"]').click();
-    await page.waitForSelector('#panel-worktrees pre');
-    const preTxt = await page.locator("#panel-worktrees pre").textContent();
+    await page.waitForSelector('#panel-git pre');
+    const preTxt = await page.locator("#panel-git pre").textContent();
     if (!preTxt.includes("(untracked)") || !preTxt.includes("+")) return false;
 
     // E2/E3 verification: collisions banner, swarmOwner, branchFiles/working/conflict diff + pagination, squash_merge/merge_commit & @owner routing
@@ -1262,10 +1263,10 @@ await runChecks("gate", async (check) => {
     });
 
     await wtPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await wtPage.locator("#tab-worktrees").click();
-    await wtPage.waitForSelector("#panel-worktrees");
+    await wtPage.locator("#tab-git").click();
+    await wtPage.waitForSelector("#panel-git");
     await wtPage.fill('input[aria-label="Workspace repository path"]', "/mock/repo");
-    await wtPage.locator('#panel-worktrees button:has-text("Inspect")').click();
+    await wtPage.locator('#panel-git button:has-text("Inspect")').click();
     await wtPage.waitForSelector('[data-testid="worktree-collisions-banner"]');
 
     const bannerTxt = await wtPage.locator('[data-testid="worktree-collisions-banner"]').textContent();
@@ -1372,7 +1373,7 @@ await runChecks("gate", async (check) => {
     return overflow <= 0;
   });
 
-  // 19-20: Guardrail #67 Settings-only Dark Theme toggle + 1440px wide desktop check
+  // 19-20: Settings-only Dark Theme toggle + 1440px wide desktop check
   await check("no theme toggle button outside Settings dialog", async () => {
     const outsideBtns = await page.locator('header button:has-text("Dark"), header button:has-text("Light")').count();
     return outsideBtns === 0;
@@ -1397,7 +1398,7 @@ await runChecks("gate", async (check) => {
 
   // 22-23: Multi-Swarm Switcher & Command Palette
   await page.selectOption('select[aria-label="Active swarm"]', "55555555-5555-5555-5555-555555555555");
-  await page.locator("#tab-triage").click();
+  await page.locator("#tab-overview").click();
   await check("multi-swarm switcher loads secondary swarm board", async () => {
     await page.locator("#tab-board").click();
     await page.waitForSelector('#panel-board :text("Updated README for v1.0.0 plugin")');
@@ -1406,10 +1407,10 @@ await runChecks("gate", async (check) => {
 
   await page.locator('button[aria-label="Open command palette"]').click();
   await page.waitForSelector('[cmdk-input]');
-  await page.fill("[cmdk-input]", "Roster");
+  await page.fill("[cmdk-input]", "Ranks");
   await page.keyboard.press("Enter");
   await check("Command Palette jumps cleanly to Roster tab", async () => {
-    return (await page.locator('#tab-roster[aria-selected="true"]').count()) === 1;
+    return (await page.locator('#tab-ranks[aria-selected="true"]').count()) === 1;
   });
 
   // 24-25: 1440x900 desktop viewport check (Light & Dark)
@@ -1419,17 +1420,19 @@ await runChecks("gate", async (check) => {
     return overflow <= 0;
   });
 
-  // 25: Check host-403 & no-Rune / no-RHL copy hygiene
-  await check("zero user-facing Rune or RHL strings in rendered DOM", async () => {
+  // 25: Check clean rendered copy hygiene
+  await check("zero disallowed placeholder strings in rendered DOM", async () => {
     const body = await page.locator("body").textContent();
-    return !/\bRune\b/i.test(body) && !/\bRHL\b/.test(body);
+    return !/\bopen-?ro\b/i.test(body) && !/\blorem ipsum\b/i.test(body);
   });
 
   await check("pinned post also surfaces cleanly on Triage tab", async () => {
     await page.selectOption('select[aria-label="Active swarm"]', "11111111-1111-1111-1111-111111111111");
-    await page.locator("#tab-triage").click();
-    const txt = await page.locator("#panel-triage").textContent();
-    return txt.includes("Pinned posts (1)");
+    await page.locator("#tab-overview").click();
+    return await page
+      .waitForFunction(() => (document.querySelector("#panel-overview")?.textContent || "").includes("Pinned posts (1)"))
+      .then(() => true)
+      .catch(() => false);
   });
 
   await check("Command Palette cross-swarm index filters Board to @builder", async () => {
@@ -1441,7 +1444,7 @@ await runChecks("gate", async (check) => {
     const txt = await page.locator("#panel-board").textContent();
     const ok = (await page.locator('#tab-board[aria-selected="true"]').count()) === 1 && txt.includes("Sidecar ready for cold check");
     await page.locator('#panel-board button:has-text("All (4)")').last().click();
-    await page.locator("#tab-triage").click();
+    await page.locator("#tab-overview").click();
     return ok;
   });
 
@@ -1486,11 +1489,11 @@ await runChecks("gate", async (check) => {
     const tPeek = page.locator('[data-testid="triage-activity-peek-verifier"]');
     await tPeek.waitFor();
     const tTxt = await tPeek.textContent();
-    await page.locator("#tab-roster").click();
-    await page.waitForSelector("#panel-roster");
+    await page.locator("#tab-ranks").click();
+    await page.waitForSelector("#panel-ranks");
     const rBuilder = await page.locator('[data-testid="roster-activity-peek-builder"]').textContent();
     const rVerifier = await page.locator('[data-testid="roster-activity-peek-verifier"]').textContent();
-    await page.locator("#tab-triage").click();
+    await page.locator("#tab-overview").click();
     return (
       tTxt.includes("working: Read main.mjs") &&
       !tTxt.includes("/home/") &&
@@ -1554,12 +1557,12 @@ await runChecks("gate", async (check) => {
 
     await page.locator('button[aria-label="Open command palette"]').click();
     await page.waitForSelector("[cmdk-input]");
-    await page.fill("[cmdk-input]", "Spawn worker");
+    await page.fill("[cmdk-input]", "Spawn unit");
     await page.keyboard.press("Enter");
     await page.waitForSelector('[data-testid="spawn-worker-drawer"]');
     const spawnOpen = (await page.locator('[data-testid="spawn-worker-drawer"]').count()) === 1;
     await page.locator('button[aria-label="Close spawn worker drawer"]').click();
-    await page.locator("#tab-triage").click();
+    await page.locator("#tab-overview").click();
     return boardOpen && spawnOpen;
   });
 
@@ -1899,8 +1902,8 @@ await runChecks("gate", async (check) => {
     await rosterPage.locator('[data-testid="gate-verdict-submit"]').click();
     await rosterPage.waitForFunction(() => !document.querySelector('[data-testid="gate-verdict-drawer"]'));
 
-    await rosterPage.locator("#tab-roster").click();
-    await rosterPage.waitForSelector("#panel-roster");
+    await rosterPage.locator("#tab-ranks").click();
+    await rosterPage.waitForSelector("#panel-ranks");
 
     await rosterPage.locator('[data-testid="inspect-trace-btn"][data-member="scout"]').click();
     await rosterPage.waitForSelector('[data-testid="forensic-trace-drawer"]');
@@ -2087,7 +2090,7 @@ await runChecks("gate", async (check) => {
 
     await pPage.goto(BASE, { waitUntil: "domcontentloaded" });
     await pPage.waitForSelector('[data-testid="narrator-view-card"]');
-    const initTxt = await pPage.locator("#panel-triage").textContent();
+    const initTxt = await pPage.locator("#panel-overview").textContent();
 
     await pPage.locator('[data-testid="edit-plan-btn"]').click();
     await pPage.waitForSelector('[data-testid="plan-editor"]');
@@ -2272,9 +2275,9 @@ await runChecks("gate", async (check) => {
     });
 
     await wtPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await wtPage.locator("#tab-worktrees").click();
+    await wtPage.locator("#tab-git").click();
     await wtPage.fill('input[aria-label="Workspace repository path"]', "/mock/repo");
-    await wtPage.locator('#panel-worktrees button:has-text("Inspect")').click();
+    await wtPage.locator('#panel-git button:has-text("Inspect")').click();
     await wtPage.waitForSelector('[data-testid="worktree-collisions-banner"]');
 
     const branch = "feat/very-long-branch-alpha-lane";
@@ -2505,8 +2508,8 @@ await runChecks("gate", async (check) => {
     });
 
     await rPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await rPage.locator("#tab-roster").click();
-    await rPage.waitForSelector("#panel-roster");
+    await rPage.locator("#tab-ranks").click();
+    await rPage.waitForSelector("#panel-ranks");
 
     await rPage.locator('[data-testid="toggle-spawn-worker"]').click();
     await rPage.waitForSelector('[data-testid="roster-missing-coordinator"]');
@@ -3272,7 +3275,7 @@ await runChecks("gate", async (check) => {
     });
 
     await e2Page.goto(BASE, { waitUntil: "domcontentloaded" });
-    await e2Page.locator("#tab-roster").click();
+    await e2Page.locator("#tab-ranks").click();
     await e2Page.waitForSelector('[data-testid="inspect-trace-btn"][data-member="alpha"]');
 
     // 1) Slow Load older steps cancelled on filter toggle
@@ -3432,9 +3435,9 @@ await runChecks("gate", async (check) => {
     });
 
     await e3Page.goto(BASE, { waitUntil: "domcontentloaded" });
-    await e3Page.waitForSelector("#panel-triage");
-    const zeroBurnHidden = (await e3Page.locator('#panel-triage [data-testid="token-burn-strip"]').count()) === 0;
-    await e3Page.locator("#tab-roster").click();
+    await e3Page.waitForSelector("#panel-overview");
+    const zeroBurnHidden = (await e3Page.locator('#panel-overview [data-testid="token-burn-strip"]').count()) === 0;
+    await e3Page.locator("#tab-ranks").click();
     await e3Page.waitForSelector('[data-testid="roster-ctx-cap-zero-worker"]');
     const zeroBadge = await e3Page.locator('[data-testid="roster-ctx-badge-zero-worker"]').textContent();
     const zeroCap = await e3Page.locator('[data-testid="roster-ctx-cap-zero-worker"]').textContent();
@@ -3445,13 +3448,13 @@ await runChecks("gate", async (check) => {
     activePhase = "weird";
     await e3Page.locator('button[aria-label="Refresh swarm"]').click();
     await e3Page.waitForSelector('[data-testid="token-burn-strip"]');
-    const rosterTxt = await e3Page.locator("#panel-roster").textContent();
+    const rosterTxt = await e3Page.locator("#panel-ranks").textContent();
     const weirdBadge = await e3Page.locator('[data-testid="roster-ctx-badge-weird-worker"]').textContent();
     const weirdCap = await e3Page.locator('[data-testid="roster-ctx-cap-weird-worker"]').textContent();
-    const burnCacheTxt = await e3Page.locator('#panel-roster [data-testid="burn-cache-hit"]').textContent();
+    const burnCacheTxt = await e3Page.locator('#panel-ranks [data-testid="burn-cache-hit"]').textContent();
     const ovLight = await e3Page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-    await e3Page.locator("#tab-triage").click();
+    await e3Page.locator("#tab-overview").click();
     await e3Page.evaluate(() => {
       window.__e3Digest = "";
       try {
@@ -3600,7 +3603,7 @@ await runChecks("gate", async (check) => {
     });
 
     await gPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await gPage.locator("#tab-roster").click();
+    await gPage.locator("#tab-ranks").click();
     await gPage.waitForSelector('[data-testid="switch-model-btn-busy-worker"]');
 
     await gPage.locator('[data-testid="switch-model-btn-busy-worker"]').click();
@@ -3731,7 +3734,7 @@ await runChecks("gate", async (check) => {
     });
 
     await opsPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await opsPage.locator("#tab-roster").click();
+    await opsPage.locator("#tab-ranks").click();
     await opsPage.waitForSelector('[data-testid="operator-ops-strip"]');
     await opsPage.waitForSelector('[data-testid="op-spinner-op-disp-1"]');
 
@@ -4348,11 +4351,11 @@ await runChecks("gate", async (check) => {
     });
 
     await hPage.goto(BASE, { waitUntil: "domcontentloaded" });
-    await hPage.locator("#tab-worktrees").click();
+    await hPage.locator("#tab-git").click();
     await hPage.waitForSelector('[data-testid="wt-card-feat/dirty-lane"]');
     allow500 = true;
     wtListFailOnce = true;
-    await hPage.locator('#panel-worktrees button:has-text("Refresh")').click();
+    await hPage.locator('#panel-git button:has-text("Refresh")').click();
     await hPage.waitForSelector('[data-testid="worktrees-retry-btn"]');
     await hPage.locator('[data-testid="worktrees-retry-btn"]').click();
     await hPage.waitForSelector('[data-testid="wt-card-feat/dirty-lane"]');
@@ -4535,6 +4538,104 @@ await runChecks("gate", async (check) => {
 
     await rPage.close();
     return ov380 <= 0 && ovDark380 <= 0 && rErrors.length === 0;
+  });
+
+  // Fleet v2.0.0: Overview Rank Sprites & Interactive Harness Tab
+  await check("Overview renders Now doing, Harness Summary, and Command Garrison rank sprites", async () => {
+    await page.setViewportSize({ width: 380, height: 900 });
+    await page.locator("#tab-overview").click();
+    await page.waitForSelector("#panel-overview");
+    await page.waitForSelector('[data-testid="overview-garrison"]');
+    const sprites = await page.locator('[data-testid="overview-garrison"] svg').count();
+    const summary = await page.locator('[data-testid="overview-harness-summary"]').textContent();
+    const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    return sprites >= 2 && Boolean(summary?.includes("Harness² lessons")) && ov <= 0;
+  });
+
+  await check("Harness tab syncs, displays SOTA Baseline, and runs interactive Harness² Recall", async () => {
+    const hPage = await newMockPage();
+    const hErrors = [];
+    hPage.on("pageerror", (err) => hErrors.push(err.message));
+    hPage.on("console", (msg) => {
+      if (msg.type() === "error") hErrors.push(msg.text());
+    });
+    await hPage.route("**/api/swarms*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ swarms: [], defaultConversationId: null }) });
+    });
+    await hPage.route("**/api/portfolio*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, totalCostUsd: 0, totalTokens: 0, activeSwarms: 0, urgentCount: 0, urgentTriage: [], swarms: [] }) });
+    });
+    const mockHarness = {
+      ok: true,
+      sync: {
+        available: true,
+        ok: true,
+        canonicalSkillsCount: 12,
+        brokenSymlinksTotal: 0,
+        fleetUiInstalled: true,
+        agentsSharedSkillLinked: true,
+        harnesses: [
+          { id: "antigravity", label: "Antigravity", installed: true, synced: true, skillCount: 12, symlinkCount: 12, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.agents/skills" },
+          { id: "opencode", label: "OpenCode", installed: true, synced: true, skillCount: 12, symlinkCount: 12, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.config/opencode/skills" },
+          { id: "claude", label: "Claude Code", installed: true, synced: true, skillCount: 12, symlinkCount: 12, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.claude/skills" },
+          { id: "hermes", label: "Hermes", installed: true, synced: true, skillCount: 12, symlinkCount: 12, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.hermes/skills" },
+        ],
+        checkedAt: new Date().toISOString(),
+      },
+      sota: {
+        present: true,
+        generatedAt: "2026-12-01T10:00:00Z",
+        architecture: {
+          present: true,
+          summary: "Planner -> Builder -> Evaluator",
+          pillars: [{ id: "eval", title: "Cold Evaluator Separation", bullets: [{ title: "Isolation", detail: "Independent checks on live builds." }] }],
+        },
+        radar: {
+          present: true,
+          generatedAt: "2026-12-01T10:00:00Z",
+          domains: [{ id: "agentic_harnesses", label: "Agentic Harnesses", refreshedAt: "2026-12-01", repos: [{ fullName: "google/adk-python", url: "https://github.com/google/adk-python", stars: 12000, pushedAt: "2026-12-01", language: "Python", description: "Modular multi-agent workflow toolkit." }] }],
+          tracked: [],
+        },
+        trending: { present: true, generatedAt: "2026-12-01", trackedCount: 1, sections: ["Agentic Harnesses"] },
+        baselinePrompt: "## SOTA Research Architecture Baseline",
+      },
+      harnessSquared: {
+        present: true,
+        totalEntries: 3,
+        domains: [{ domain: "sidecar", count: 3 }],
+        recentEntries: [{ domain: "sidecar", slug: "execfile-guard", date: "2026-12-01", title: "Use execFile array args", confidence: "high", cue: "CLI dispatch", lesson: "Avoid shell interpolation.", path: "~/h2/sidecar/EXPERIENCE.md" }],
+        proposals: [{ id: "p1", title: "Strict array args", target: "rules/AGENTS.md", change: "Mandate execFile", supportingEntry: "sidecar/execfile-guard", status: "pending" }],
+        swarmTrace: { swarmId: null, lines: [] },
+      },
+    };
+    await hPage.route(/\/api\/harness(\?.*)?$/, async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mockHarness) });
+    });
+    await hPage.route(/\/api\/harness\/sync$/, async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, report: { canonicalSkillCount: 12, createdCount: 0, updatedCount: 1, adaptersUpdated: 4 }, sync: mockHarness.sync }) });
+    });
+    await hPage.route(/\/api\/harness\/recall$/, async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, query: "execfile", top: 6, source: "mock-h2", results: [{ ...mockHarness.harnessSquared.recentEntries[0], score: 0.96 }] }) });
+    });
+    await hPage.goto(BASE, { waitUntil: "domcontentloaded" });
+    await hPage.locator("#tab-harness").click();
+    await hPage.waitForSelector('[data-testid="harness-sync-section"]');
+    await hPage.locator('[data-testid="harness-sync-btn"]').click();
+    await hPage.waitForSelector('[data-testid="harness-sync-report"]');
+    await hPage.fill('[data-testid="harness-recall-input"]', "execfile");
+    await hPage.locator('[data-testid="harness-recall-btn"]').click();
+    await hPage.waitForSelector('[data-testid="harness-recall-results"]');
+    const txt = await hPage.locator("#panel-harness").textContent();
+    const ov380 = await hPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await hPage.close();
+    return Boolean(
+      txt?.includes("Antigravity") &&
+      txt.includes("Cold Evaluator Separation") &&
+      txt.includes("google/adk-python") &&
+      txt.includes("Avoid shell interpolation.") &&
+      ov380 <= 0 &&
+      hErrors.length === 0
+    );
   });
 
   // 26-28: Clean runtime guarantees

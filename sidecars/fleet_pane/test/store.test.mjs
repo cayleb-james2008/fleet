@@ -1297,7 +1297,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     const bigStderr = 'STDERR_LINE\n' + 'X'.repeat(2800);
     const bigText = 'T'.repeat(1600);
     const secretBlock = [
-      'Path /home/cayleb/Work/repo/file.ts and /Users/alice/.ssh/id_rsa',
+      'Path /home/operator/Work/repo/file.ts and /Users/alice/.ssh/id_rsa',
       'Authorization: Bearer my-super-secret-jwt-token-12345',
       'OPENAI_API_KEY=sk-proj-abc1234567890xyz',
       'ghp_1234567890abcdef1234',
@@ -1331,7 +1331,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
           {
             name: 'run_command',
             args: {
-              CommandLine: `cat /home/cayleb/.env && curl -H "Authorization: Bearer tok_987654321" https://example.com`,
+              CommandLine: `cat /home/operator/.env && curl -H "Authorization: Bearer tok_987654321" https://example.com`,
               extra: bigArgsVal,
             },
           },
@@ -1354,7 +1354,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
         cache_read_tokens: 500,
         output_tokens: 60,
         thinking: `Checking /Users/bob/app/main.ts ${secretBlock}`,
-        tool_calls: [{ name: 'read_file', args: { Path: '/home/cayleb/Work/app.ts' } }],
+        tool_calls: [{ name: 'read_file', args: { Path: '/home/operator/Work/app.ts' } }],
       }),
       JSON.stringify({
         step_index: 4,
@@ -1368,7 +1368,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
         type: 'ERROR_MESSAGE',
         status: 'ERROR',
         created_at: '2026-11-26T10:00:08Z',
-        error: `Model failure: Bearer abcdef123456 sk-live-9876543210 /home/cayleb/secret`,
+        error: `Model failure: Bearer abcdef123456 sk-live-9876543210 /home/operator/secret`,
       }),
       JSON.stringify({
         step_index: 6,
@@ -1398,7 +1398,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.equal(p1.steps[1].type, 'ERROR_MESSAGE');
     assert.ok(!p1.steps[1].error.includes('abcdef123456'));
     assert.ok(!p1.steps[1].error.includes('sk-live-9876543210'));
-    assert.ok(!p1.steps[1].error.includes('/home/cayleb'));
+    assert.ok(!p1.steps[1].error.includes('/home/operator'));
     assert.ok(p1.steps[1].error.includes('~/secret'));
 
     // 2. Page 2 (before=5, limit=2) -> steps [3, 1] (GENERIC 4 & 2 correlated into 3 & 1!)
@@ -1425,7 +1425,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.ok(Buffer.byteLength(JSON.stringify(s1.toolCalls[0].args), 'utf8') <= 2048);
     assert.ok(Buffer.byteLength(s1.toolCalls[0].outputPreview, 'utf8') <= 2048);
     for (const leaked of [
-      '/home/cayleb',
+      '/home/operator',
       '/Users/alice',
       '/Users/bob',
       'my-super-secret-jwt-token-12345',
@@ -1449,7 +1449,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.equal(p3.hasMore, false);
     assert.equal(p3.nextBefore, null);
     assert.deepEqual(p3.steps.map((s) => s.stepIndex), [0]);
-    assert.ok(!p3.steps[0].content.includes('/home/cayleb'));
+    assert.ok(!p3.steps[0].content.includes('/home/operator'));
     assert.ok(!p3.steps[0].content.includes('AKIAIOSFODNN7EXAMPLE'));
 
     // 4. filter=errors -> [5, 1] (both ERROR_MESSAGE and PLANNER_RESPONSE with failed GENERIC tool)

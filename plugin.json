@@ -1,15 +1,15 @@
 {
   "name": "fleet",
   "displayName": "Fleet",
-  "version": "1.31.0",
-  "description": "Antigravity sidecar plugin for multi-agent swarms. Shows triage blockers, worker token usage, board posts, mention graphs, and git worktrees.",
+  "version": "2.0.0",
+  "description": "Multi-agent swarm command center and cross-harness workbench for Antigravity, OpenCode, Claude Code, and Hermes. Features rank-coded pixel avatars, live board triage, hierarchy graphs, SOTA baseline radar, recursive lesson recall, and git worktrees.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",
     "url": "https://github.com/cayleb-james2008/fleet"
   },
   "suggestedPrompts": [
-    "/fleet Run a feature and verifier swarm on my current workspace",
+    "/fleet Run a feature and verifier swarm with SOTA baseline and lesson recall",
     "/fleet Run tests, security checks, and a UI review in a swarm",
     "/fleet Split work across isolated worktrees with a cold verification gate"
   ]

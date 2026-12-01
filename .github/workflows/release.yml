@@ -1,13 +1,14 @@
 name: release
 
-# Every push to main that carries a NEW version in plugin.json (and its CHANGELOG.md
-# entry) runs backend tests + frontend build, packages the Antigravity plugin tarball
-# & zip with SHA256SUMS, and publishes GitHub Release vX.Y.Z. Pushing tag vX.Y.Z
-# does the same.
+# Every push/PR to main runs backend tests, builds the standalone bundle & live-web UI,
+# runs Playwright UI checks, and smoke-tests the cross-harness installer.
+# Tagged pushes (`v*`) additionally publish a verified GitHub Release.
 on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -31,19 +32,23 @@ jobs:
         run: |
           ver="$(node -e "console.log(JSON.parse(require('fs').readFileSync('plugin.json','utf8')).version)")"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$ver" != "$GITHUB_REF_NAME" ]; then
+          if ! [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
             echo "tag $GITHUB_REF_NAME does not match plugin.json version $ver"; exit 1
           fi
           if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release v$ver already exists: nothing to publish"
-            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+            echo "release v$ver already exists: skipping publish"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           grep -qE "^## \[?$ver\]?( |$)" CHANGELOG.md || { echo "CHANGELOG.md has no entry for version $ver"; exit 1; }
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
-    if: ${{ needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,87 +60,63 @@ jobs:
       - name: Build sidecar UI and live-web preview
         run: |
           cd frontend
-          npm ci
+          npm ci --ignore-scripts
           npm run build:live-web
-      - name: Smoke test atomic installer
+      - name: Install headless Chromium for UI verification
         run: |
-          ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke"
+          cd frontend
+          npx playwright-core install chromium
+      - name: Verify UI suite and live-web simulator
+        run: |
+          cd frontend
+          npm run check:ui
+          node e2e/test-live-web.mjs
+      - name: Smoke test cross-harness atomic installer
+        run: |
+          ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --skip-harnesses
           test -f "${{ runner.temp }}/fleet-plugin-smoke/plugin.json"
           test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/server_core.mjs"
+          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/harness_store.mjs"
           test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/dist/index.html"
+          test -x "${{ runner.temp }}/bin/fleet-ui"
       - name: Package plugin archives
+        if: ${{ needs.plan.outputs.publish == 'true' }}
         run: |
           ver="${{ needs.plan.outputs.version }}"
-          stage="fleet-antigravity-plugin-v${ver}"
-          mkdir -p dist "$stage"
-          cp plugin.json install.sh README.md CHANGELOG.md "$stage/"
-          cp -R assets skills rules "$stage/"
-          mkdir -p "$stage/sidecars/fleet_pane"
-          cp sidecars/fleet_pane/package.json sidecars/fleet_pane/sidecar.json \
+          stage="fleet-antigravity-plugin-${ver}"
+          rm -rf "$stage" dist
+          mkdir -p "$stage/sidecars/fleet_pane/dist" "$stage/skills/fleet" "$stage/rules" dist
+          cp plugin.json README.md CHANGELOG.md LICENSE install.sh "$stage/"
+          cp sidecars/fleet_pane/sidecar.json sidecars/fleet_pane/package.json \
              sidecars/fleet_pane/main.mjs sidecars/fleet_pane/server_core.mjs \
-             sidecars/fleet_pane/channels.mjs sidecars/fleet_pane/git_probe.mjs \
-             sidecars/fleet_pane/swarm_store.mjs "$stage/sidecars/fleet_pane/"
-          cp -R sidecars/fleet_pane/dist "$stage/sidecars/fleet_pane/"
-          test -f "$stage/sidecars/fleet_pane/server_core.mjs"
-          node -e '
-            const { spawn } = require("node:child_process");
-            const path = require("node:path");
-            const entry = path.resolve(process.argv[1]);
-            const child = spawn(process.execPath, [entry, "--standalone", "--port", "0"], { stdio: ["ignore", "pipe", "pipe"] });
-            let buf = "", errBuf = "";
-            const timer = setTimeout(() => { child.kill("SIGKILL"); console.error("smoke timeout", errBuf); process.exit(1); }, 10000);
-            child.stderr.on("data", (d) => { errBuf += d; });
-            child.stdout.on("data", async (d) => {
-              buf += d;
-              const m = buf.match(/http:\/\/127\.0\.0\.1:(\d+)/);
-              if (!m) return;
-              try {
-                const base = `http://127.0.0.1:${m[1]}`;
-                const h = await fetch(`${base}/api/health`);
-                const hj = await h.json();
-                const s = await fetch(`${base}/api/swarms`);
-                const sj = await s.json();
-                if (!h.ok || !hj.ok || !s.ok || !Array.isArray(sj.swarms)) {
-                  throw new Error(`bad smoke response: ${h.status} ${s.status}`);
-                }
-                clearTimeout(timer);
-                child.kill("SIGTERM");
-                process.exit(0);
-              } catch (e) {
-                clearTimeout(timer);
-                child.kill("SIGKILL");
-                console.error(e, errBuf);
-                process.exit(1);
-              }
-            });
-            child.on("exit", (code) => {
-              if (code !== null && code !== 0) {
-                clearTimeout(timer);
-                console.error("smoke exited", code, errBuf);
-                process.exit(code);
-              }
-            });
-          ' "$stage/sidecars/fleet_pane/main.mjs"
+             sidecars/fleet_pane/swarm_store.mjs sidecars/fleet_pane/harness_store.mjs \
+             sidecars/fleet_pane/git_probe.mjs sidecars/fleet_pane/channels.mjs \
+             "$stage/sidecars/fleet_pane/"
+          cp -r sidecars/fleet_pane/dist/* "$stage/sidecars/fleet_pane/dist/"
+          cp -r skills/fleet/* "$stage/skills/fleet/"
+          cp rules/AGENTS.md "$stage/rules/AGENTS.md"
+          chmod +x "$stage/install.sh"
           tar -czf "dist/${stage}.tar.gz" "$stage"
           zip -rq "dist/${stage}.zip" "$stage"
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           awk -v v="$ver" '$0 ~ "^## \\[?"v"\\]?( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > dist/notes.md
           test -s dist/notes.md || echo "Release $ver." > dist/notes.md
       - uses: actions/upload-artifact@v4
+        if: ${{ needs.plan.outputs.publish == 'true' }}
         with:
           name: fleet-plugin-dist
           path: dist/*
 
   release:
     needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' }}
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: fleet-plugin-dist
           path: dist
-      - name: Publish
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -11,7 +11,7 @@ import tailwindcss from "@tailwindcss/vite";
 
 const root = import.meta.dirname;
 const STAMP =
-  "/* Hallmark · checked: 2026-11-26 · genre: modern-minimal · app scope · built: the project · House Frontend (light + dark) · v1.31.0 */";
+  "/* Fleet v2.0.0 · light + dark · self-hosted Geist */";
 
 function sidecarSingleFile(): Plugin {
   return {
@@ -40,7 +40,8 @@ function sidecarSingleFile(): Plugin {
           .replace(/ui-monospace, SFMono-Regular,[^;)]+/g, "monospace")
           .replace(/(-webkit-text-decoration:inherit;)+/g, "")
           .replace(/font-(?:feature|variation)-settings:var\(--default-(?:mono-)?font-(?:feature|variation)-settings,normal\);?/g, "")
-          .replace(/--lightningcss-(?:light|dark):[^;]*;/g, "")
+          .replace(/--lightningcss-(?:light|dark):[^;}]*;?/g, "")
+          .replace(/@media \(prefers-color-scheme:dark\)\{:root\{\}\}/g, "")
           .replace(/--tw-shadow:([^;]+);box-shadow:var\(--tw-inset-shadow\)[^;}]+/g, "box-shadow:$1")
           .replace(/--tw-space-y-reverse:0;margin-block-start:calc\([^;]+\);margin-block-end:calc\(([^;}]+)\s*\*\s*calc\(1 - var\(--tw-space-y-reverse\)\)\)/g, "margin-bottom:$1")
           .replace(/--tw-divide-y-reverse:0;border-bottom-style:var\(--tw-border-style\);border-top-style:var\(--tw-border-style\);border-top-width:calc\([^;]+\);border-bottom-width:calc\([^;]+\)/g, "border-bottom:1px solid")
@@ -53,7 +54,7 @@ function sidecarSingleFile(): Plugin {
           .replace(/\.visible\{[^}]+\}|\.isolate\{[^}]+\}|\.filter\{[^}]+\}/g, "")
           .replace(/var\(--tw-outline-style\)/g, "solid")
           .replace(/\[hidden\]:where\([^)]+\)\{[^}]*\}/g, "")
-          .replace(/font-synthesis:none;|text-wrap:(?:balance|pretty);|scrollbar-width:thin;scrollbar-color:[^;}]+;?/g, "")
+          .replace(/font-synthesis:none;|text-wrap:(?:balance|pretty);/g, "")
           .replace(/@media \(hover:hover\)\{([\s\S]*?)\}\}/g, "$1}")
           .replace(/border-style:solid;border-width:1px/g, "border:1px solid")
           .replace(/outline-style:solid;outline-width:1px/g, "outline:1px solid")
@@ -91,7 +92,7 @@ function sidecarSingleFile(): Plugin {
           .replace(/2147483647px/g, "999px")
           .replace(/#ffffff(?![0-9a-f])/gi, "#fff")
           .replace(/#000000(?![0-9a-f])/gi, "#000")
-          .replace(/::backdrop\{[^}]*\}|::file-selector-button\{[^}]*\}|abbr:where\(\[title\]\)\{[^}]*\}|:-moz-[^}]+}|::-(?:webkit|moz)-[^{]+\{[^}]*}|small\{[^}]*\}|sub,sup\{[^}]*\}sub\{[^}]*\}sup\{[^}]*\}|progress\{[^}]*\}|summary\{[^}]*\}|hr\{[^}]*\}|table\{[^}]*\}|\[hidden\]:where\([^)]+\)\{[^}]*\}|@layer components;|\/\*\$vite\$:\d+\*\/|:where\(select:is[\s\S]*?20px\}|@supports \(not \(\(-webkit-appearance:[\s\S]*?\}\}\}/g, "")
+          .replace(/::backdrop\{[^}]*\}|::file-selector-button\{[^}]*\}|abbr:where\(\[title\]\)\{[^}]*\}|:-moz-[^}]+}|small\{[^}]*\}|sub,sup\{[^}]*\}sub\{[^}]*\}sup\{[^}]*\}|progress\{[^}]*\}|summary\{[^}]*\}|hr\{[^}]*\}|table\{[^}]*\}|\[hidden\]:where\([^)]+\)\{[^}]*\}|@layer components;|\/\*\$vite\$:\d+\*\/|:where\(select:is[\s\S]*?20px\}|@supports \(not \(\(-webkit-appearance:[\s\S]*?\}\}\}/g, "")
           .replace(/\*\s*\{\s*\}/g, "")
           .replace(/\b0(\.\d+)/g, "$1");
         let minCss = "";

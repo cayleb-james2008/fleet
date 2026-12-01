@@ -228,6 +228,7 @@ test('install.sh --dest deploys plugin bundle cleanly and installed main.mjs boo
     assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'channels.mjs')));
     assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'git_probe.mjs')));
     assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'swarm_store.mjs')));
+    assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'harness_store.mjs')));
     assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'dist', 'index.html')));
     if (existsSync(join(distDir, 'index.html.gz'))) {
       assert.ok(existsSync(join(dest, 'sidecars', 'fleet_pane', 'dist', 'index.html.gz')));
@@ -265,7 +266,7 @@ test('install.sh --dest deploys plugin bundle cleanly and installed main.mjs boo
     const json = await health.json();
     assert.equal(json.ok, true);
     assert.equal(json.name, 'fleet');
-    assert.equal(json.version, '1.31.0');
+    assert.equal(json.version, '2.0.0');
     assert.equal(json.idleSleep, true);
     assert.equal(json.sseClients, 0);
   } finally {
@@ -1567,7 +1568,7 @@ test('GET /api/transcript works across standalone HTTP and runSidecarApp RPC wit
         type: 'USER_INPUT',
         status: 'DONE',
         created_at: '2026-11-26T11:00:00Z',
-        content: 'Run tests in /home/cayleb/repo with ghp_abcdef1234567890',
+        content: 'Run tests in /home/operator/repo with ghp_abcdef1234567890',
       }),
       JSON.stringify({
         step_index: 1,

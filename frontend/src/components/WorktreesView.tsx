@@ -42,6 +42,7 @@ import {
   toast,
 } from "../ui";
 import type { BadgeTone } from "../ui";
+import { RankAvatar } from "./RankAvatar";
 
 const DIFF_PAGE_BYTES = 32768;
 
@@ -859,9 +860,10 @@ export function WorktreesView({
                         <Badge
                           tone={owner.status === "working" ? "info" : "violet"}
                           data-testid={`wt-owner-${wt.branch}`}
-                          className="max-w-full truncate"
+                          className="max-w-full truncate gap-1.5"
                         >
-                          {ownerBadgeText}
+                          <RankAvatar name={owner.member} size={18} />
+                          <span>{ownerBadgeText}</span>
                         </Badge>
                       )}
                       <Badge tone={wt.clean ? "success" : "warning"}>
@@ -1166,7 +1168,7 @@ export function WorktreesView({
                           data-testid={`wt-diff-mode-working-${wt.branch}`}
                           onClick={() => handleSetDiffMode(wt.path, "working")}
                           className={cn(
-                            "h-6 px-2 text-[12px] font-medium rounded-chip cursor-pointer transition num",
+                            "h-6 px-2 text-[12px] font-medium rounded-chip cursor-pointer fleet-tr num",
                             diffMode === "working"
                               ? "bg-[var(--raised)] text-ink shadow-[var(--elev-raised)]"
                               : "text-ink-2 hover:text-ink",
@@ -1181,7 +1183,7 @@ export function WorktreesView({
                           data-testid={`wt-diff-mode-branch-${wt.branch}`}
                           onClick={() => handleSetDiffMode(wt.path, "branch")}
                           className={cn(
-                            "h-6 px-2 text-[12px] font-medium rounded-chip cursor-pointer transition num",
+                            "h-6 px-2 text-[12px] font-medium rounded-chip cursor-pointer fleet-tr num",
                             diffMode === "branch"
                               ? "bg-[var(--raised)] text-ink shadow-[var(--elev-raised)]"
                               : "text-ink-2 hover:text-ink",

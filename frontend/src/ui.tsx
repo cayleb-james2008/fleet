@@ -55,7 +55,7 @@ export function Pill({
     <button
       type="button"
       className={cn(
-        "pill transition",
+        "pill fleet-tr",
         active ? "bg-[var(--ink-button)] text-[var(--ink-button-fg)]" : "bg-track text-ink-2 hover:text-ink",
         className,
       )}
@@ -935,7 +935,7 @@ export function SegmentControl<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative h-7 px-2 text-[12px] font-medium rounded-chip cursor-pointer transition",
+              "relative h-7 px-2 text-[12px] font-medium rounded-chip cursor-pointer fleet-tr",
               active ? "bg-[var(--raised)] text-ink shadow-[var(--elev-raised)]" : "text-ink-2 hover:text-ink",
             )}
           >
@@ -973,18 +973,20 @@ export function Modal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-3"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close modal"
+        onClick={onClose}
+        className="fixed inset-0 bg-[var(--scrim)] cursor-default"
+      />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="fleet-modal-title"
-        className="w-full max-w-[440px] max-h-[85vh] overflow-y-auto rounded-card border border-hairline bg-surface p-4 shadow-[var(--elev-lift)]"
+        className="relative z-10 w-full max-w-[440px] max-h-[85vh] overflow-y-auto rounded-card border border-hairline bg-surface p-4 shadow-[var(--elev-lift)]"
       >
         <div className="row pb-3 border-b border-hairline">
           <h2 id="fleet-modal-title" className="h2">
@@ -1137,9 +1139,9 @@ export function MediaPathChips({
 }
 
 /** Shared worker activity peek drawer (thinking heading + recent tool calls). */
-export function ActivityPeek({ member, mode = "roster" }: { member: SwarmMember; mode?: "triage" | "roster" }) {
+export function ActivityPeek({ member, mode = "ranks" }: { member: SwarmMember; mode?: "overview" | "ranks" | "triage" | "roster" }) {
   const tools = member.recentTools || [];
-  const roster = mode === "roster";
+  const roster = mode === "ranks" || mode === "roster";
   return (
     <div className="rounded-chip bg-board px-2 py-2 space-y-1 text-[12px]">
       {roster ? (
@@ -1939,7 +1941,7 @@ export function StepInspector({
         aria-expanded={expanded}
         data-testid={`trace-step-toggle-${step.stepIndex}`}
         onClick={onToggle}
-        className="w-full text-left p-2.5 space-y-1 cursor-pointer hover:bg-track transition rounded-chip min-w-0"
+        className="w-full text-left p-2.5 space-y-1 cursor-pointer hover:bg-track fleet-tr rounded-chip min-w-0"
       >
         <div className="row min-w-0">
           <div className="wrap gap-1.5 min-w-0">
@@ -2248,19 +2250,21 @@ export function ForensicTranscriptDrawer({
   if (!open || !target) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close transcript drawer"
+        onClick={onClose}
+        className="fixed inset-0 bg-[var(--scrim)] cursor-default"
+      />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="forensic-trace-title"
         data-testid="forensic-trace-drawer"
-        className="flex h-full w-full max-w-[380px] sm:max-w-[560px] lg:max-w-[680px] flex-col border-l border-hairline bg-surface shadow-[var(--elev-lift)] min-w-0"
+        className="relative z-10 flex h-full w-full max-w-[380px] sm:max-w-[560px] lg:max-w-[680px] flex-col border-l border-hairline bg-surface shadow-[var(--elev-lift)] min-w-0"
       >
         <div className="p-3 border-b border-hairline space-y-2 shrink-0 min-w-0">
           <div className="row min-w-0">
@@ -2459,19 +2463,21 @@ export function PortfolioDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close portfolio drawer"
+        onClick={onClose}
+        className="fixed inset-0 bg-[var(--scrim)] cursor-default"
+      />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="portfolio-drawer-title"
         data-testid="portfolio-drawer"
-        className="flex h-full w-full max-w-[380px] sm:max-w-[520px] flex-col border-l border-hairline bg-surface shadow-[var(--elev-lift)] min-w-0"
+        className="relative z-10 flex h-full w-full max-w-[380px] sm:max-w-[520px] flex-col border-l border-hairline bg-surface shadow-[var(--elev-lift)] min-w-0"
       >
         <div className="p-3 border-b border-hairline row shrink-0 min-w-0">
           <div className="f1 min-w-0">
@@ -2572,7 +2578,7 @@ export function PortfolioDrawer({
                             variant="outline"
                             data-testid={`portfolio-jump-urgent-${item.id}`}
                             onClick={() => {
-                              onSelectSwarm(targetSwarmId, "triage");
+                              onSelectSwarm(targetSwarmId, "overview");
                               onClose();
                             }}
                           >

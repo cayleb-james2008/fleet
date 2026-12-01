@@ -9,11 +9,27 @@ import path from "node:path";
 export const E2E = import.meta.dirname;
 export const ROOT = path.resolve(E2E, "../..");
 export const OUT = path.join(E2E, ".out");
-export const CHROME =
-  process.env.E2E_CHROME ||
-  `${process.env.HOME}/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome`;
+function resolveChromeExecutable() {
+  if (process.env.E2E_CHROME) return process.env.E2E_CHROME;
+  const cacheDir = path.join(process.env.HOME || "", ".cache", "ms-playwright");
+  if (fs.existsSync(cacheDir)) {
+    for (const entry of fs.readdirSync(cacheDir).sort().reverse()) {
+      if (!entry.startsWith("chromium")) continue;
+      for (const rel of ["chrome-linux64/chrome", "chrome-linux/chrome", "chrome-headless-shell-linux64/chrome-headless-shell"]) {
+        const candidate = path.join(cacheDir, entry, rel);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  for (const sys of ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"]) {
+    if (fs.existsSync(sys)) return sys;
+  }
+  return undefined;
+}
+
+export const CHROME = resolveChromeExecutable();
 export const CHROME_LAUNCH_OPTS = {
-  executablePath: CHROME,
+  ...(CHROME ? { executablePath: CHROME } : {}),
   headless: true,
   args: [
     "--disable-gpu",

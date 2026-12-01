@@ -1,23 +1,47 @@
-// shots.mjs: Fleet control room (seeded sessions) at 1440x900 and 390x844, light and dark, viewport + full page, to .out/shots.
-// `npm run check:ui -- --shots` takes them on fresh fixture data.
-import { BASE, OUT as E2E_OUT, launch } from './fixture.mjs'
-import fs from 'node:fs'
-const OUT = `${E2E_OUT}/shots`, TAG = 'ui', URL = BASE
-fs.mkdirSync(OUT, { recursive: true })
-const b = await launch({ args: ['--no-sandbox'] })
-const errs = []
-for (const scheme of ['light', 'dark']) for (const [vn, w, h] of [['1440', 1440, 900], ['390', 390, 844]]) {
-  const ctx = await b.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, deviceScaleFactor: 1 })
-  await ctx.addInitScript((s) => { try { localStorage.setItem('fleet-theme', s) } catch {} }, scheme)
-  const p = await ctx.newPage()
-  p.on('console', m => m.type() === 'error' && errs.push(`${vn}-${scheme}: ${m.text()}`))
-  p.on('pageerror', e => errs.push(`${vn}-${scheme}: ${e.message}`))
-  await p.goto(URL, { waitUntil: 'load' }); await p.waitForTimeout(1500)
-  await p.screenshot({ path: `${OUT}/${TAG}-${vn}-${scheme}.png` })
-  await p.addStyleTag({ content: '.h-dvh{height:auto!important}.overflow-hidden,.overflow-y-auto{overflow:visible!important}.min-h-0{min-height:auto!important}' })
-  await p.waitForTimeout(300)
-  await p.screenshot({ path: `${OUT}/${TAG}-${vn}-${scheme}-full.png`, fullPage: true })
-  await ctx.close()
+// shots.mjs: Captures Overview, Ranks, Graph, and Harness screenshots at 1440x900 and 390x844 (light & dark) to .out/shots and docs/screenshots.
+import { chromium } from "playwright-core";
+import fs from "node:fs";
+import path from "node:path";
+import { BASE, CHROME_LAUNCH_OPTS, OUT, ROOT } from "./fixture.mjs";
+
+const SHOTS_DIR = path.join(OUT, "shots");
+const DOCS_SHOTS = path.join(ROOT, "docs/screenshots");
+fs.mkdirSync(SHOTS_DIR, { recursive: true });
+fs.mkdirSync(DOCS_SHOTS, { recursive: true });
+
+const br = await chromium.launch(CHROME_LAUNCH_OPTS);
+
+for (const [vn, vp] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+  for (const scheme of ["light", "dark"]) {
+    const c = await br.newContext({ viewport: vp, colorScheme: scheme });
+    const p = await c.newPage();
+    await p.goto(BASE, { waitUntil: "networkidle" });
+    await p.waitForSelector("#panel-overview");
+    if (scheme === "dark") {
+      await p.locator('button[aria-label="Open settings"]').click();
+      await p.locator('div[role="dialog"] button[role="radio"]:has-text("Dark")').click();
+      await p.locator('button[aria-label="Close dialog"]').click();
+    }
+    await p.waitForTimeout(150);
+    await p.screenshot({ path: `${SHOTS_DIR}/ui-${vn}-${scheme}.png` });
+    await p.screenshot({ path: `${SHOTS_DIR}/ui-${vn}-${scheme}-full.png`, fullPage: true });
+    if (vn === "desktop") {
+      await p.screenshot({ path: path.join(DOCS_SHOTS, `fleet-v2-overview-${scheme}.png`) });
+    } else {
+      await p.screenshot({ path: path.join(DOCS_SHOTS, `fleet-v2-mobile-overview-${scheme}.png`) });
+    }
+
+    if (vn === "desktop") {
+      for (const tab of ["ranks", "graph", "harness"]) {
+        await p.locator(`#tab-${tab}`).click();
+        await p.waitForSelector(`#panel-${tab}`);
+        await p.waitForTimeout(150);
+        await p.screenshot({ path: `${SHOTS_DIR}/ui-${vn}-${tab}-${scheme}.png` });
+        await p.screenshot({ path: path.join(DOCS_SHOTS, `fleet-v2-${tab}-${scheme}.png`) });
+      }
+    }
+    await c.close();
+  }
 }
-await b.close()
-console.log(errs.length ? errs.join('\n') : 'no console errors')
+
+await br.close();

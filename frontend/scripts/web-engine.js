@@ -30,7 +30,7 @@
           workstreams: [
             { id: "ws-backend", title: "Sidecar Node backend + frame security", owner: "builder", status: "done" },
             { id: "ws-ui", title: "Sidebar-first Aux Pane UI (380px + 1440px)", owner: "ui-dev", status: "running" },
-            { id: "ws-verify", title: "Cold Playwright & sloplint verification", owner: "verifier", status: "pending" },
+            { id: "ws-verify", title: "Cold Playwright & UI lint verification", owner: "verifier", status: "pending" },
           ],
           milestones: [
             { title: "Plugin Manifest & Skill", status: "done" },
@@ -239,7 +239,7 @@
               workstreams: [
                 { id: "ws-backend", title: "Sidecar Node backend + frame security", owner: "builder", status: "done" },
                 { id: "ws-ui", title: "Sidebar-first Aux Pane UI (380px + 1440px)", owner: "ui-dev", status: "running" },
-                { id: "ws-verify", title: "Cold Playwright & sloplint verification", owner: "verifier", status: "pending" },
+                { id: "ws-verify", title: "Cold Playwright & UI lint verification", owner: "verifier", status: "pending" },
               ],
               milestones: [
                 { title: "Plugin Manifest & Skill", status: "done" },
@@ -2500,6 +2500,189 @@
         nextBefore: nextBefore,
         hasMore: hasMore,
         steps: pageSlice,
+      });
+    }
+    if (url.pathname === "/api/harness") {
+      var hSwId = url.searchParams.get("swarm") || url.searchParams.get("conversationId") || COORD_ID;
+      var hSw = state.swarms[hSwId];
+      var traceLines = [];
+      if (hSw && Array.isArray(hSw.messages)) {
+        hSw.messages.forEach(function (m) {
+          if (/Harness\u00B2:|Harness2:|Recall:|Reflect:/i.test(String(m.text || ""))) {
+            traceLines.push({
+              source: "board",
+              author: m.agent || "coordinator",
+              seq: m.seq || 0,
+              time: m.time || "",
+              text: m.text || "",
+              recalled: "sidecar-security, worktree-isolation",
+              reflect: "",
+            });
+          }
+        });
+      }
+      if (!state.harnessState) {
+        state.harnessState = {
+          sync: {
+            available: true,
+            ok: true,
+            canonicalSkillsCount: 18,
+            brokenSymlinksTotal: 0,
+            fleetUiInstalled: true,
+            agentsSharedSkillLinked: true,
+            antigravityBudget: { ok: true, enabledPlugins: ["fleet"], totalSkillChars: 14200, rulesBytes: 3100 },
+            harnesses: [
+              { id: "antigravity", label: "Antigravity", installed: true, synced: true, skillCount: 18, symlinkCount: 18, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.agents/skills" },
+              { id: "opencode", label: "OpenCode", installed: true, synced: true, skillCount: 18, symlinkCount: 18, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.config/opencode/skills" },
+              { id: "claude", label: "Claude Code", installed: true, synced: true, skillCount: 18, symlinkCount: 18, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.claude/skills" },
+              { id: "hermes", label: "Hermes", installed: true, synced: true, skillCount: 18, symlinkCount: 18, dirCount: 0, brokenCount: 0, missingCount: 0, adapterInSync: true, fleetSkillLinked: true, skillDir: "~/.hermes/skills" },
+            ],
+            checkedAt: new Date(now).toISOString(),
+          },
+          sota: {
+            present: true,
+            generatedAt: "2026-12-01T10:00:00Z",
+            architecture: {
+              present: true,
+              summary: "Planner -> Builder -> Cold Verifier execution with strict tool confinement.",
+              pillars: [
+                {
+                  id: "planner-evaluator",
+                  title: "Planner -> Builder -> Evaluator Separation",
+                  bullets: [
+                    { title: "Isolated Verification", detail: "Separate builder execution from cold evaluator verification against deterministic gates." },
+                  ],
+                },
+                {
+                  id: "context-hygiene",
+                  title: "Context & Worktree Hygiene",
+                  bullets: [
+                    { title: "Compact Artifacts", detail: "Pass structured contracts and isolated git worktree diffs rather than dumping noisy logs." },
+                  ],
+                },
+              ],
+            },
+            radar: {
+              present: true,
+              generatedAt: "2026-12-01T10:00:00Z",
+              domains: [
+                {
+                  id: "agentic_harnesses",
+                  label: "Agentic Harnesses",
+                  refreshedAt: "2026-12-01T10:00:00Z",
+                  repos: [
+                    { fullName: "google/adk-python", url: "https://github.com/google/adk-python", stars: 12400, pushedAt: "2026-12-01", language: "Python", description: "Modular multi-agent toolkit for structured workflows and deterministic tool verification." },
+                    { fullName: "anthropics/anthropic-cookbook", url: "https://github.com/anthropics/anthropic-cookbook", stars: 19800, pushedAt: "2026-12-01", language: "Python", description: "Evaluator-optimizer loops, structured outputs, and multi-agent orchestrator recipes." },
+                  ],
+                },
+                {
+                  id: "ui_ux",
+                  label: "UI & Motion Systems",
+                  refreshedAt: "2026-12-01T10:00:00Z",
+                  repos: [
+                    { fullName: "vercel/geist-font", url: "https://github.com/vercel/geist-font", stars: 6400, pushedAt: "2026-11-28", language: "TypeScript", description: "Tabular sans & monospace typography designed for developer telemetry interfaces." },
+                  ],
+                },
+              ],
+              tracked: [
+                { repo: "google/adk-python", kind: "harness", localExists: false, upstreamPushedAt: "2026-12-01", stars: 12400, stale: false },
+              ],
+            },
+            trending: { present: true, generatedAt: "2026-12-01T10:00:00Z", trackedCount: 3, sections: ["Agentic Harnesses", "UI & Motion Systems"] },
+            baselinePrompt: "## SOTA Research Architecture Baseline\n- **Planner -> Builder -> Evaluator Separation**: Cold verifier reviews outputs independently.",
+          },
+          harnessSquared: {
+            present: true,
+            totalEntries: 4,
+            domains: [
+              { domain: "sidecar", count: 2 },
+              { domain: "worktrees", count: 2 },
+            ],
+            recentEntries: [
+              {
+                domain: "sidecar",
+                slug: "loopback-origin-guard",
+                date: "2026-11-30",
+                title: "Loopback + Origin Guards on Control Endpoints",
+                confidence: "high",
+                cue: "Serving state-changing sidecar routes on localhost",
+                lesson: "Enforce explicit Host/Origin validation on every POST route using execFile array arguments rather than shell interpolation.",
+                path: "~/shared-workflows/harness-squared/library/sidecar/EXPERIENCE.md",
+              },
+              {
+                domain: "worktrees",
+                slug: "dry-run-conflict-check",
+                date: "2026-11-29",
+                title: "Pre-Merge Dry Run Collision Checks",
+                confidence: "high",
+                cue: "Parallel lanes touching overlapping files",
+                lesson: "Run git merge-tree dry-run predictions before landing worktrees so conflicts route back to owning agents cleanly.",
+                path: "~/shared-workflows/harness-squared/library/worktrees/EXPERIENCE.md",
+              },
+            ],
+            proposals: [
+              {
+                id: "prop-execfile",
+                title: "Prefer execFile array args across all harness sidecars",
+                target: "rules/AGENTS.md",
+                change: "Mandate execFile without shell=true when invoking CLI helpers.",
+                supportingEntry: "sidecar/loopback-origin-guard",
+                status: "pending",
+              },
+            ],
+            swarmTrace: { swarmId: hSwId, lines: traceLines },
+          },
+        };
+      }
+      state.harnessState.harnessSquared.swarmTrace = { swarmId: hSwId, lines: traceLines };
+      return jsonResp({
+        ok: true,
+        sync: state.harnessState.sync,
+        sota: state.harnessState.sota,
+        harnessSquared: state.harnessState.harnessSquared,
+      });
+    }
+    if (url.pathname === "/api/harness/sync" && init && String(init.method || "").toUpperCase() === "POST") {
+      if (state.harnessState) {
+        state.harnessState.sync.checkedAt = new Date().toISOString();
+        state.harnessState.sync.ok = true;
+      }
+      return jsonResp({
+        ok: true,
+        report: { canonicalSkillCount: 18, createdCount: 0, updatedCount: 1, adaptersUpdated: 4 },
+        sync: state.harnessState && state.harnessState.sync,
+      });
+    }
+    if (url.pathname === "/api/harness/radar" && init && String(init.method || "").toUpperCase() === "POST") {
+      var radarBody = {};
+      try { radarBody = JSON.parse(String(init.body || "{}")); } catch {}
+      var topic = typeof radarBody.topic === "string" ? radarBody.topic : "";
+      if (state.harnessState) {
+        state.harnessState.sota.generatedAt = new Date().toISOString();
+      }
+      return jsonResp({
+        ok: true,
+        topic: topic,
+        sota: state.harnessState && state.harnessState.sota,
+      });
+    }
+    if (url.pathname === "/api/harness/recall" && init && String(init.method || "").toUpperCase() === "POST") {
+      var recBody = {};
+      try { recBody = JSON.parse(String(init.body || "{}")); } catch { return jsonResp({ error: "Invalid JSON" }, 400); }
+      var q = String(recBody.query || "").trim().toLowerCase();
+      var top = Number(recBody.top || 6);
+      var pool = (state.harnessState && state.harnessState.harnessSquared && state.harnessState.harnessSquared.recentEntries) || [];
+      var matched = pool.filter(function (item) {
+        return !q || (item.domain + " " + item.slug + " " + item.cue + " " + item.lesson).toLowerCase().includes(q);
+      }).slice(0, top).map(function (item, idx) {
+        return Object.assign({}, item, { score: 0.92 - idx * 0.08 });
+      });
+      return jsonResp({
+        ok: true,
+        query: q,
+        top: top,
+        source: "live-web-sim",
+        results: matched,
       });
     }
     return origFetch(input, init);

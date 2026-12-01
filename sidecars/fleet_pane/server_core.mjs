@@ -28,6 +28,9 @@ const getGitProbe = () => (gitProbeMod ||= import('./git_probe.mjs'));
 let storeMod = null;
 const getStore = () => (storeMod ||= import('./swarm_store.mjs'));
 
+let harnessMod = null;
+const getHarnessStore = () => (harnessMod ||= import('./harness_store.mjs'));
+
 const __dirname = import.meta.dirname || dirname(new URL(import.meta.url).pathname);
 const SIDE_ID_RE = /^[a-z0-9._-]{3,128}$/i;
 const BIND_HOST = '127.0.0.1';
@@ -311,7 +314,7 @@ export function createFleetHandlers({
       healthPacked = pack({
         ok: true,
         name: 'fleet',
-        version: '1.31.0',
+        version: '2.0.0',
         mode: isSidecar ? 'sidecar' : 'standalone',
         canSendMessage: Boolean(sendMessageFn),
         sseStream: !isSidecar,
@@ -2065,6 +2068,58 @@ export function createFleetHandlers({
     };
   }
 
+  async function getHarness(query = {}) {
+    const q = query && typeof query === 'object' && !Array.isArray(query) ? query : {};
+    let swarmId = '';
+    const rawSwarm = q.swarm !== undefined ? q.swarm : q.conversationId;
+    if (rawSwarm !== undefined && rawSwarm !== '') {
+      if (typeof rawSwarm !== 'string') {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
+      }
+      swarmId = rawSwarm.trim();
+      if (!ID_RE.test(swarmId)) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
+      }
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.getHarnessState({
+      swarmId,
+      appDataDirs: getAppDirs(),
+      resolveConversationSwarm,
+    });
+    return { status: 200, packed: pack(out) };
+  }
+
+  async function postHarnessSync(body = {}) {
+    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) {
+      return { status: 400, json: { ok: false, error: 'JSON object body required' } };
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.syncHarnesses();
+    return { status: out.status || (out.ok ? 200 : 502), json: out };
+  }
+
+  async function postHarnessRadar(body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { status: 400, json: { ok: false, error: 'JSON object body required' } };
+    }
+    if (body.topic !== undefined && body.topic !== null && typeof body.topic !== 'string') {
+      return { status: 400, json: { ok: false, error: 'topic must be a string' } };
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.refreshRadar(typeof body.topic === 'string' ? body.topic : '');
+    return { status: out.status || (out.ok ? 200 : 502), json: out };
+  }
+
+  async function postHarnessRecall(body = {}) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { status: 400, json: { ok: false, error: 'JSON object body required' } };
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.recallLessons(body.query, body.top);
+    return { status: out.status || (out.ok ? 200 : 400), json: out };
+  }
+
   return {
     assets,
     computeSwarmFingerprint,
@@ -2082,6 +2137,7 @@ export function createFleetHandlers({
     getFrame,
     getOps,
     getCheckpoints,
+    getHarness,
     postNudge,
     postPlan,
     postControl,
@@ -2092,6 +2148,9 @@ export function createFleetHandlers({
     postSwarmArchive,
     postCheckpoint,
     postCheckpointRestore,
+    postHarnessSync,
+    postHarnessRadar,
+    postHarnessRecall,
     resolveStreamTarget,
   };
 }
@@ -2133,7 +2192,7 @@ export async function createStandaloneRouter({
     const packed = packJsonPayload({
       ok: true,
       name: 'fleet',
-      version: '1.31.0',
+      version: '2.0.0',
       mode: 'standalone',
       canSendMessage: Boolean(sendMessageFn),
       sseStream: true,
@@ -2505,6 +2564,10 @@ export async function createStandaloneRouter({
         sendPacked(req, res, out.status, out.packed);
       });
     }
+    if (req.method === 'GET' && pathname === '/api/harness') {
+      const q = parseQueryFast(search);
+      return withHandlers((h) => h.getHarness(q).then((out) => sendPacked(req, res, out.status, out.packed)));
+    }
     if (req.method === 'GET' && pathname === '/api/frame') {
       const q = parseQueryFast(search);
       return withHandlers((h) => {
@@ -2594,6 +2657,15 @@ export async function createStandaloneRouter({
     }
     if (req.method === 'POST' && pathname === '/api/checkpoints/restore') {
       return handleJsonPost(req, res, (h, body) => h.postCheckpointRestore(body));
+    }
+    if (req.method === 'POST' && pathname === '/api/harness/sync') {
+      return handleJsonPost(req, res, (h, body) => h.postHarnessSync(body));
+    }
+    if (req.method === 'POST' && pathname === '/api/harness/radar') {
+      return handleJsonPost(req, res, (h, body) => h.postHarnessRadar(body));
+    }
+    if (req.method === 'POST' && pathname === '/api/harness/recall') {
+      return handleJsonPost(req, res, (h, body) => h.postHarnessRecall(body));
     }
 
     res.writeHead(404, { 'Content-Type': 'text/plain', ...SECURITY_HEADERS });
@@ -2709,6 +2781,10 @@ export async function runSidecarApp({ appDataDir = '' } = {}) {
     const out = handlers.getCheckpoints(data);
     return new Response(out.packed.raw, { status: out.status, contentType: 'application/json', headers: SECURITY_HEADERS });
   }, 'GET');
+  app.api('/api/harness', async (data) => {
+    const out = await handlers.getHarness(data);
+    return new Response(out.packed.raw, { status: out.status, contentType: 'application/json', headers: SECURITY_HEADERS });
+  }, 'GET');
   app.api('/api/frame', (data) => {
     const out = handlers.getFrame(data);
     return new Response(out.body, { status: out.status, contentType: out.contentType, headers: out.headers || SECURITY_HEADERS });
@@ -2762,6 +2838,9 @@ export async function runSidecarApp({ appDataDir = '' } = {}) {
   registerJsonPost('/api/swarm/archive', (payload) => handlers.postSwarmArchive(payload));
   registerJsonPost('/api/checkpoints', (payload) => handlers.postCheckpoint(payload));
   registerJsonPost('/api/checkpoints/restore', (payload) => handlers.postCheckpointRestore(payload));
+  registerJsonPost('/api/harness/sync', (payload) => handlers.postHarnessSync(payload));
+  registerJsonPost('/api/harness/radar', (payload) => handlers.postHarnessRadar(payload));
+  registerJsonPost('/api/harness/recall', (payload) => handlers.postHarnessRecall(payload));
 
   await app.run();
 }

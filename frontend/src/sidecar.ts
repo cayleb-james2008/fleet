@@ -5,6 +5,10 @@ import type {
   ControlRequest,
   CreateCheckpointRequest,
   CreateCheckpointResponse,
+  HarnessRadarActionResponse,
+  HarnessRecallResponse,
+  HarnessStateResponse,
+  HarnessSyncActionResponse,
   MentionEdge,
   NormalizedPlan,
   OpActionResponse,
@@ -766,6 +770,62 @@ export function createCheckpoint(req: CreateCheckpointRequest, signal?: AbortSig
 export function restoreCheckpoint(req: RestoreCheckpointRequest, signal?: AbortSignal): Promise<RestoreCheckpointResponse> {
   if (!req.conversationId || !req.checkpointId) throw new Error("Missing swarm or checkpoint");
   return postJsonConfirmed("/api/checkpoints/restore", { ...req }, "Restore checkpoint failed", signal, 20_000);
+}
+
+export const fetchHarnessState = (swarmId?: string | null, signal?: AbortSignal): Promise<HarnessStateResponse> =>
+  apiJson(qs("/api/harness", { swarm: swarmId || undefined }), "Load harness workspace failed", signal, 15_000);
+
+export async function syncAllHarnesses(signal?: AbortSignal): Promise<HarnessSyncActionResponse> {
+  const res = await fetchWithTimeout(
+    "/api/harness/sync",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+      ...(signal ? { signal } : {}),
+    },
+    30_000,
+    "Sync harnesses",
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<HarnessSyncActionResponse>;
+  if (!res.ok) throw new Error(data.error || `Harness sync failed (${res.status})`);
+  return data as HarnessSyncActionResponse;
+}
+
+export async function refreshSotaRadar(topic = "", signal?: AbortSignal): Promise<HarnessRadarActionResponse> {
+  const res = await fetchWithTimeout(
+    "/api/harness/radar",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(topic ? { topic } : {}),
+      ...(signal ? { signal } : {}),
+    },
+    35_000,
+    "Refresh SOTA radar",
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<HarnessRadarActionResponse>;
+  if (!res.ok) throw new Error(data.error || `Refresh radar failed (${res.status})`);
+  return data as HarnessRadarActionResponse;
+}
+
+export async function recallHarnessLessons(query: string, top = 8, signal?: AbortSignal): Promise<HarnessRecallResponse> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) throw new Error("Enter recall keywords");
+  const res = await fetchWithTimeout(
+    "/api/harness/recall",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: cleanQuery, top }),
+      ...(signal ? { signal } : {}),
+    },
+    15_000,
+    "Recall lessons",
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<HarnessRecallResponse>;
+  if (!res.ok) throw new Error(data.error || `Recall failed (${res.status})`);
+  return data as HarnessRecallResponse;
 }
 
 export function isTriageItemAcked(

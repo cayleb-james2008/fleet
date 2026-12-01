@@ -2,23 +2,44 @@
 set -euo pipefail
 
 DEST="${HOME}/.gemini/config/plugins/fleet"
+BIN_DIR="${HOME}/.local/bin"
+DEST_EXPLICIT=0
+ALL_HARNESSES=0
+SKIP_HARNESSES=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dest)
       [[ $# -ge 2 ]] || { echo "error: --dest requires a directory path" >&2; exit 2; }
       DEST="$2"
+      DEST_EXPLICIT=1
       shift 2
+      ;;
+    --bin-dir)
+      [[ $# -ge 2 ]] || { echo "error: --bin-dir requires a directory path" >&2; exit 2; }
+      BIN_DIR="$2"
+      shift 2
+      ;;
+    --all-harnesses)
+      ALL_HARNESSES=1
+      shift
+      ;;
+    --skip-harnesses)
+      SKIP_HARNESSES=1
+      shift
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./install.sh [--dest <dir>]
+Usage: ./install.sh [--dest <dir>] [--bin-dir <dir>] [--all-harnesses] [--skip-harnesses]
 
-Installs the Fleet Antigravity plugin bundle (plugin.json, assets/, skills/,
-rules/, and sidecars/fleet_pane/) atomically into Antigravity's plugins root.
+Installs the Fleet plugin bundle (plugin.json, assets/, skills/, rules/, and
+sidecars/fleet_pane/) atomically into Antigravity's plugins root, links the
+shared fleet skill across OpenCode, Claude Code, Hermes, and .agents when
+present, and installs the standalone `fleet-ui` launcher.
 
 Defaults:
   --dest ~/.gemini/config/plugins/fleet
+  --bin-dir ~/.local/bin
 EOF
       exit 0
       ;;
@@ -63,6 +84,7 @@ cp "${SRC_DIR}/sidecars/fleet_pane/server_core.mjs" "${STAGE_DIR}/sidecars/fleet
 cp "${SRC_DIR}/sidecars/fleet_pane/channels.mjs" "${STAGE_DIR}/sidecars/fleet_pane/channels.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/git_probe.mjs" "${STAGE_DIR}/sidecars/fleet_pane/git_probe.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/swarm_store.mjs" "${STAGE_DIR}/sidecars/fleet_pane/swarm_store.mjs"
+cp "${SRC_DIR}/sidecars/fleet_pane/harness_store.mjs" "${STAGE_DIR}/sidecars/fleet_pane/harness_store.mjs"
 cp -R "${SRC_DIR}/sidecars/fleet_pane/dist" "${STAGE_DIR}/sidecars/fleet_pane/dist"
 
 BACKUP_DIR=""
@@ -81,4 +103,49 @@ else
 fi
 
 echo "Installed Fleet plugin to: ${DEST}"
+
+SYNCED_SKILLS=()
+if [[ "${SKIP_HARNESSES}" -eq 0 && ( "${ALL_HARNESSES}" -eq 1 || "${DEST_EXPLICIT}" -eq 0 ) ]]; then
+  DEST_ABS="$(cd "${DEST}" && pwd)"
+  SKILL_SRC="${DEST_ABS}/skills/fleet"
+
+  HARNESS_SKILL_DIRS=(
+    "${HOME}/.agents/skills"
+    "${HOME}/.config/opencode/skills"
+    "${HOME}/.claude/skills"
+    "${HOME}/.hermes/skills"
+  )
+
+  for sdir in "${HARNESS_SKILL_DIRS[@]}"; do
+    if [[ -d "${sdir}" ]]; then
+      target="${sdir}/fleet"
+      if [[ -L "${target}" ]]; then
+        rm -f "${target}"
+      elif [[ -d "${target}" ]]; then
+        rm -rf "${target}"
+      fi
+      ln -s "${SKILL_SRC}" "${target}"
+      SYNCED_SKILLS+=("${target}")
+    fi
+  done
+
+  mkdir -p "${BIN_DIR}"
+  LAUNCHER="${BIN_DIR}/fleet-ui"
+  cat > "${LAUNCHER}" <<EOF
+#!/usr/bin/env sh
+set -eu
+FLEET_MAIN="${DEST_ABS}/sidecars/fleet_pane/main.mjs"
+if [ ! -f "\$FLEET_MAIN" ]; then
+  echo "error: Fleet sidecar entrypoint missing at \$FLEET_MAIN" >&2
+  exit 1
+fi
+exec node "\$FLEET_MAIN" --standalone "\$@"
+EOF
+  chmod 755 "${LAUNCHER}"
+  echo "Installed standalone UI launcher: ${LAUNCHER}"
+  if [[ ${#SYNCED_SKILLS[@]} -gt 0 ]]; then
+    echo "Synced Fleet skill to: ${SYNCED_SKILLS[*]}"
+  fi
+fi
+
 echo "Open Antigravity Customizations to manage [Fleet](customization://fleet) or toggle [Fleet](sidecar://fleet/fleet_pane/)."

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { BASE, E2E, OUT, build, results, start, stop } from "./fixture.mjs";
 
-const EXPECT = { gate: 74, replay: 8 };
+const EXPECT = { gate: 76, replay: 9 };
 const args = new Set(process.argv.slice(2));
 
 await stop();
@@ -19,6 +19,11 @@ try {
     const url = await start({ fresh: true });
     console.log(`\n== ${step} on ${url}`);
     await import(`./${step}.mjs`);
+  }
+  if (args.has("--shots")) {
+    const url = await start({ fresh: true });
+    console.log(`\n== shots on ${url}`);
+    await import("./shots.mjs");
   }
   if (args.has("--lints")) {
     const url = await start({ fresh: true });

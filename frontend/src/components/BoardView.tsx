@@ -4,6 +4,7 @@ import { prefersReducedMotion } from "../motion";
 import { extractLocalFilePaths, parseScreenshotLines, sendSwarmControl } from "../sidecar";
 import type { BoardMessage, OperatorCommand, SwarmSnapshot } from "../types";
 import { Badge, Button, Card, InlineComposer, Input, MediaPathChips, OperatorOpsStrip, Pill, PinnedList, Textarea, canLiveNudge, cn, copyText, downloadTextFile, fmtClockTime, formatFilteredBoardExport, hasControlChars, maskHome, notifyDispatch, openOrCopyPath, submitNudge, toDispatchedOp, toast } from "../ui";
+import { RankAvatar, RankBadge } from "./RankAvatar";
 
 function PostBody({
   text,
@@ -795,7 +796,7 @@ export function BoardView({
                   data-seq={m.seq}
                   data-highlighted={isHighlighted ? "true" : undefined}
                   className={cn(
-                    "rounded-card border px-3 py-2 transition",
+                    "rounded-card border px-3 py-2 fleet-tr",
                     isHighlighted
                       ? "border-blue bg-blue-soft ring-1 ring-blue"
                       : mentionsMe
@@ -806,7 +807,9 @@ export function BoardView({
                   {!grouped && (
                     <div className="row pb-1">
                       <div className="f1 min-w-0">
+                        <RankAvatar name={m.agent} size={22} />
                         <span className="text-[13px] font-semibold text-ink truncate">{m.agent}</span>
+                        <RankBadge name={m.agent} />
                         {m.channel && m.channel !== "main" && <Badge tone="violet">#{m.channel}</Badge>}
                         {m.all && <Badge tone="info">@all</Badge>}
                       </div>
@@ -815,7 +818,7 @@ export function BoardView({
                           type="button"
                           aria-label={`Quote reply to #${m.seq}`}
                           onClick={() => openQuoteReply(m)}
-                          className="rounded-chip px-1 hover:bg-track hover:text-ink cursor-pointer transition"
+                          className="rounded-chip px-1 hover:bg-track hover:text-ink cursor-pointer fleet-tr"
                         >
                           #{m.seq}
                         </button>
@@ -830,7 +833,7 @@ export function BoardView({
                             aria-label={lbl}
                             aria-pressed={pressed}
                             onClick={fn}
-                            className={cn("p-1 rounded-chip cursor-pointer transition", on ? "text-info bg-blue-soft" : "text-ink-3 hover:text-ink hover:bg-track")}
+                            className={cn("p-1 rounded-chip cursor-pointer fleet-tr", on ? "text-info bg-blue-soft" : "text-ink-3 hover:text-ink hover:bg-track")}
                           >
                             {icon}
                           </button>

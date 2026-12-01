@@ -1,62 +1,44 @@
 ---
 name: fleet
-description: Coordinate an Antigravity-native multi-agent swarm with structured plan tracking, isolated worktrees, cold verification gates, and live telemetry in the Fleet sidecar pane. Trigger with /fleet or when splitting multi-lane coding, audit, or verification work across swarm workers.
+description: Coordinate multi-agent swarms across Antigravity, OpenCode, Claude Code, and Hermes with the Fleet v2.0.0 sidecar UI, SOTA Radar baseline, Harness² recall/reflect memory, isolated git worktrees, and cold verifier gates. Trigger on `/fleet`, swarm orchestration, harness sync, worktree coordination, or Swarm Command Center inspection.
 ---
 
-# Fleet: Antigravity Swarm Coordinator
+# Fleet v2.0.0 Multi-Agent Command Skill
 
-Use Antigravity's native `swarm`, `post_message`, `read_board`, and `swarm_wait` tools to execute multi-agent work with clear ownership, zero silent stalls, and cold verification.
+Use Fleet to plan, execute, verify, and continuously improve multi-agent swarms across Antigravity, OpenCode, Claude Code, and Hermes from a single shared command center (`~/.local/bin/fleet-ui` or the Antigravity sidecar).
 
-When the **Fleet** sidecar pane is enabled (`fleet/fleet_pane`), surface a single navigation pill once when launching a swarm:
+## Full Session Loop
 
-```markdown
-[Fleet](sidecar://fleet/fleet_pane/)
-```
+Every non-trivial Fleet run follows five disciplined phases:
 
-## Workflow
+1. **SOTA Radar Baseline**: Check `GET /api/harness` (or run `harness-radar` / open the **Harness** tab) to align architecture choices with current Planner -> Builder -> Cold Evaluator best practices, context hygiene, and active OSS baselines.
+2. **Harness² Recall**: Query `POST /api/harness/recall` (or `h2.py recall "<query>" --top 6`) before editing shared subsystems so prior cross-domain lessons and failure preventions are surfaced on the swarm board (`Harness²: Recall ...`).
+3. **Ranked Swarm Execution**:
+   - **Commander** (`coordinator`): Owns `plan.json` workstreams, checkpoints, and triage — delegates rather than duplicating worker code edits.
+   - **Knights** (builders/implementers): Work in isolated git worktrees (`share` or `branch`) with clear file boundaries.
+   - **Scouts** (monitors/researchers): Inspect docs, logs, or external baselines read-only (`inherit`).
+   - **Tacticians** (harness/planner/RSI): Maintain contracts, SOTA baselines, and Harness² promotion proposals.
+   - **Sentinels** (cold verifiers/auditors/reviewers): Independently run tests, UI checks, and merge-tree collision checks against live artifacts.
+4. **Harness² Reflect & Promote**: On swarm wrap-up, capture verified lessons in `library/<domain>/EXPERIENCE.md` and queue cross-cutting improvements in `PROPOSALS.md`, posting concise `Harness²:` trace summaries on the board.
+5. **Cross-Harness Sync**: Run `POST /api/harness/sync` (or `./install.sh --all-harnesses`) so updated skills and rules stay linked cleanly across Antigravity, OpenCode, Claude Code, and Hermes.
 
-1. **Publish `plan.json` for live Fleet visibility.**
-   Write `<appData>/brain/<coordinatorConversationId>/.system_generated/swarm/plan.json` (and keep it updated as waves advance):
-   ```json
-   {
-     "title": "Short swarm goal",
-     "goal": "One-sentence measurable outcome",
-     "gate": "Exact verification command(s) required before ship",
-     "workstreams": [
-       { "id": "lane-1", "title": "Scoped module or feature", "owner": "worker-name", "status": "running" }
-     ],
-     "milestones": [
-       { "title": "Implementation & self-tests pass", "status": "in_progress" },
-       { "title": "Cold verifier signoff", "status": "pending" }
-     ],
-     "risks": []
-   }
-   ```
-2. **Spawn focused workers with isolated workspaces.**
-   - Call `swarm{action: "title", title: "..."}` to name the board clearly.
-   - Writers/builders that edit code simultaneously MUST use `workspace: "share"` (or `"branch"` for independent clones) so files never collide.
-   - Read-only verifiers and auditors keep the default `inherit` workspace.
-   - Leave `model` unset so workers inherit the active coordinator model unless the user asks for a specific model.
-   - For long multi-worker runs (3+ writers), optionally add a `monitor` worker with brief `"Run swarm_monitor"` so stalls surface automatically.
-3. **Require crisp board handoffs.**
-   - Builders hand off directly to `@verifier` (without CCing `@coordinator` on intermediate steps) and flag screenshots when UI changed:
-     `Screenshot: /abs/path/under/appData/brain/shot.png | short caption`
-   - Workers prefix final completion posts with `[done]` after the `@mention` (e.g. `@verifier [done] ...`).
-   - Cold verifiers prefix signoff posts with `[verified]` (or `[blocked]` with exact reproducer).
-4. **Land, verify, and clean up.**
-   - Never kill a `share`/`branch` worker before landing or merging its changes.
-   - Kill finished helpers (`swarm{action: "kill", name}`) and update `plan.json` statuses before posting the final response to the user.
-   - Use Fleet's **Peek**, confirmation-gated **Unstick / Nudge** presets, **Open file** (`toggleAuxPane` `fileView`), and **Copy swarm digest** controls inside the sidecar pane to triage workers rapidly without switching contexts.
+## Launching & Inspecting the UI
 
-## Operator control directives
+- **In Antigravity**: Toggle the `Fleet` side pane button, or call `window.sidecar.ui.toggleAuxPane` with `tabType: "customSidecar"`.
+- **Standalone / OpenCode / Claude Code / Hermes**: Start the command center in your browser via `~/.local/bin/fleet-ui` (loopback-only with `Host` and `Origin` guards).
 
-When the operator triggers an action from the Fleet sidecar pane, the sidecar sends the coordinator a message whose first line starts with `[fleet-operator:<op>]` and carries `opId=<opId>` (nudge messages carry `[opId=<opId>]` as well). Treat these directives as confirmed operator instructions and run them right away using your native swarm tools.
+## Operator Views
 
-When you answer or confirm an operator directive on the board, include `[opId=<opId>]` in the resulting post so Fleet's `fleet_ops.json` ledger marks the command verified instead of timing out after 45 seconds:
+- **Overview (`1`)**: Urgent triage inbox, `Now doing` live worker strip, execution & Harness baseline status bar, clickable workstream ownership cards, Command Garrison (`Commander` + squad strip), `plan.json` CAS editor, checkpoints, and captures.
+- **Board (`2`)**: Real-time `@mention` log with rank avatars, `#seq` threads, `[done]`/`[verified]`/`[blocked]` tags, filters, pins, and quick composer.
+- **Ranks (`3`)**: Unit roster grouped by hierarchy (`Commander -> Sentinels -> Knights -> Scouts -> Tacticians`) with context pressure meters, token/USD telemetry, model switcher (`409` working guard), spawn/kill drawers, and forensic trace drawer.
+- **Graph (`4`)**: Vertical Command Hierarchy (`BastionGate` apex -> workstreams -> Sentinel gate) and interactive `@Mention flow` replay scrubber.
+- **Harness (`5`)**: Cross-Harness Sync cards + **Sync All**, SOTA Architecture Pillars & Radar feeds + **Refresh Radar**, and interactive **Harness² Recall** with one-click **Post to Swarm Board**.
+- **Git (`6`)**: Live git worktree status, cross-worktree file collision warnings, dry-run merge checks, rebase/merge controls, and inline unified diffs.
 
-- `[fleet-operator:board_post]`: Post the message body to the swarm board with `post_message`, keeping the requested channel, `#seq` citation, and `[opId=<opId>]` tag.
-- `[fleet-operator:spawn_worker]`: Spawn the named worker with `swarm` (`action: "add"`) using the requested `workspace` mode (`inherit`, `share`, or `branch`), optional `model`, and optional `fork`, then post `[opId=<opId>]` if announcing readiness.
-- `[fleet-operator:switch_model]`: Switch the named waiting, stopped, or errored worker (or a working worker when `allowWorking` was approved) to the requested model with `swarm` (`action: "model"`), keeping its conversation history intact, and tag `[opId=<opId>]` on any confirmation post.
-- `[fleet-operator:kill_worker]`: Verify that the worker's `share` or `branch` workspace is merged or landed before calling `swarm` (`action: "kill"`), unless `forceUnmerged=true` is present in the header, and tag `[opId=<opId>]` if posting confirmation.
-- `[fleet-operator:channel_op]`: Apply the requested `create`, `archive`, `subscribe`, or `unsubscribe` channel operation for the named channel and member, and tag `[opId=<opId>]` when confirming.
-- `[fleet-operator:gate_verdict]`: Post the operator's `[verified]`, `[blocked]`, or `ship` verdict to the board referencing the target `#seq`, member, and `[opId=<opId>]`, then update `plan.json` if a workstream or milestone status changed.
+## Non-Negotiables
+
+- Always validate file/frame paths, reject control characters, and enforce loopback `Host`/`Origin` verification on state-changing routes.
+- Use array-arg `execFile` / `spawn` (never shell-interpolated strings) when invoking git or harness CLIs.
+- Never leak local paths containing real usernames, API keys, `.env*` secrets, or credentials to logs or screenshots.
+- Keep builder and cold verifier roles separated: authors fix, Sentinels verify.
