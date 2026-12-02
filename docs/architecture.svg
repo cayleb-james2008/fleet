@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1040 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="fleet-architecture-title fleet-architecture-desc" id="fleet-architecture-root">
+      <title id="fleet-architecture-title">Fleet Architecture</title>
+      <desc id="fleet-architecture-desc">Antigravity React UI, zero-dependency Node sidecar, swarm board, isolated git worktrees, and Harness2 memory.</desc>
+      <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #fleet-architecture-root { --color-paper: #f7f8fa;
+      --color-ink: #111318;
+      --color-muted: #4b5366;
+      --color-accent: #bf4520;
+      --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #fleet-architecture-root { font-family: var(--font-sans); color: var(--color-ink); }</style>
+        <pattern id="fleet-architecture-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="0.9" fill="#111318" fill-opacity="0.09"/>
+        </pattern>
+        <marker id="fleet-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#4b5366"/>
+        </marker>
+        <marker id="fleet-architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+        </marker>
+        <marker id="fleet-architecture-arrow-sec" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+        </marker>
+      </defs>
+      <rect width="100%" height="100%" rx="12" fill="#f7f8fa"/>
+      <rect width="100%" height="100%" rx="12" fill="url(#fleet-architecture-dots)" opacity="0.6"/>
+      <rect x="24" y="34" width="240" height="366" rx="10" fill="#111318" fill-opacity="0.025" stroke="#111318" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="40" y="40" width="116" height="14" rx="3" fill="#f7f8fa"/>
+      <text x="98" y="50" fill="#4b5366" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">ANTIGRAVITY UI</text>
+      <rect x="294" y="34" width="250" height="366" rx="10" fill="#111318" fill-opacity="0.025" stroke="#111318" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="310" y="40" width="130" height="14" rx="3" fill="#f7f8fa"/>
+      <text x="375" y="50" fill="#4b5366" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">LOOPBACK SIDECAR</text>
+      <rect x="574" y="34" width="442" height="366" rx="10" fill="#111318" fill-opacity="0.025" stroke="#111318" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="590" y="40" width="221" height="14" rx="3" fill="#f7f8fa"/>
+      <text x="700" y="50" fill="#4b5366" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">ISOLATED RUNTIME &amp; MEMORY</text>
+      <line x1="244" y1="216" x2="316" y2="216" stroke="#bf4520" stroke-width="1.5" marker-end="url(#fleet-architecture-arrow-accent)"/>
+      <path d="M 524,194 H 552 Q 560,194 560,186 V 104 Q 560,96 568,96 H 592" fill="none" stroke="#4b5366" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow)"/>
+      <line x1="524" y1="216" x2="592" y2="216" stroke="#4b5366" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow)"/>
+      <path d="M 524,238 H 552 Q 560,238 560,246 V 328 Q 560,336 568,336 H 592" fill="none" stroke="#4b5366" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow)"/>
+      <line x1="786" y1="96" x2="818" y2="96" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow-sec)"/>
+      <line x1="786" y1="216" x2="818" y2="216" stroke="#4b5366" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow)"/>
+      <line x1="786" y1="336" x2="818" y2="336" stroke="#4b5366" stroke-width="1.3" marker-end="url(#fleet-architecture-arrow)"/>
+      <rect x="248" y="196" width="64" height="15" rx="3" fill="#f7f8fa"/><text x="280" y="207" fill="#bf4520" font-size="9" font-family="Geist Mono, monospace" text-anchor="middle">SSE/JSON</text>
+      <rect x="44" y="166" width="198" height="100" rx="8" fill="#f5f9ff" stroke="#2e5aa8" stroke-opacity="0.9" stroke-width="1.6"/>
+      <text x="143" y="200" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Fleet React 19 UI</text>
+      <text x="143" y="220" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">Overview, Board, Ranks</text>
+      <rect x="318" y="166" width="204" height="100" rx="8" fill="#fff7f5" stroke="#bf4520" stroke-opacity="0.9" stroke-width="1.6"/>
+      <rect x="330" y="176" width="72" height="16" rx="4" fill="#bf4520" fill-opacity="0.12"/>
+      <text x="337" y="187" fill="#bf4520" font-size="9" font-family="Geist Mono, ui-monospace, monospace" font-weight="600">ZERO DEPS</text>
+      <text x="420" y="210" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">fleet_pane Sidecar</text>
+      <text x="420" y="229" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">Node HTTP + Host Guard</text>
+      <rect x="594" y="58" width="190" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="689" y="92" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Swarm Message Board</text>
+      <text x="689" y="112" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">swarm_board + @mentions</text>
+      <rect x="820" y="58" width="176" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="908" y="92" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">CAS Plan Editor</text>
+      <text x="908" y="112" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">plan.json + 409 ETag</text>
+      <rect x="594" y="178" width="190" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="689" y="212" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Git Worktree Probes</text>
+      <text x="689" y="232" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">execFile + Collision Map</text>
+      <rect x="820" y="178" width="176" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="908" y="212" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Cold Sentinel Gate</text>
+      <text x="908" y="232" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">Verifier &amp; Diff Audit</text>
+      <rect x="594" y="298" width="190" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="689" y="332" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Harness Sync &amp; Radar</text>
+      <text x="689" y="352" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">harness-sync + radar.json</text>
+      <rect x="820" y="298" width="176" height="76" rx="8" fill="#ffffff" stroke="#111318" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="908" y="332" fill="#111318" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Harness2 RSI Memory</text>
+      <text x="908" y="352" fill="#4b5366" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">EXPERIENCE + PROPOSALS</text>
+    </svg>

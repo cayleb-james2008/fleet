@@ -1,4 +1,4 @@
-# Fleet — Multi-Agent Swarm Command Center
+# Fleet: Multi-Agent Swarm Command Center
 
 Fleet v2.0.0 is a standalone and Antigravity-native command center for coordinating multi-agent engineering swarms across **Antigravity**, **OpenCode**, **Claude Code**, and **Hermes**.
 
@@ -31,6 +31,8 @@ Options:
 - `--skip-harnesses`: Install only the Antigravity plugin bundle without creating cross-harness symlinks.
 
 ## Architecture & Security
+
+![Fleet Architecture](docs/architecture.svg)
 
 - **Zero External Runtime Dependencies**: `sidecars/fleet_pane/` uses only Node.js built-in modules (`node:http`, `node:fs`, `node:child_process`) and invokes CLI helpers safely via `execFile` with explicit argument arrays (`shell: false`).
 - **Strict Loopback Confinement**: All endpoints validate loopback `Host` headers (`127.0.0.1` / `localhost` / `[::1]`) and `Origin` headers on state-changing `POST` requests, enforce symlink-safe `O_NOFOLLOW` / `realpathSync` confinement for brain/worktree/frame paths, and redact secrets and user home paths from trace outputs.
