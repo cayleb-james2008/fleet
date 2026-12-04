@@ -29,12 +29,9 @@ Every non-trivial Fleet run follows five disciplined phases:
 
 ## Operator Views
 
-- **Overview (`1`)**: Urgent triage inbox, `Now doing` live worker strip, execution & Harness baseline status bar, clickable workstream ownership cards, Command Garrison (`Commander` + squad strip), `plan.json` CAS editor, checkpoints, and captures.
-- **Board (`2`)**: Real-time `@mention` log with rank avatars, `#seq` threads, `[done]`/`[verified]`/`[blocked]` tags, filters, pins, and quick composer.
-- **Ranks (`3`)**: Unit roster grouped by hierarchy (`Commander -> Sentinels -> Knights -> Scouts -> Tacticians`) with context pressure meters, token/USD telemetry, model switcher (`409` working guard), spawn/kill drawers, and forensic trace drawer.
-- **Graph (`4`)**: Vertical Command Hierarchy (`BastionGate` apex -> workstreams -> Sentinel gate) and interactive `@Mention flow` replay scrubber.
-- **Harness (`5`)**: Cross-Harness Sync cards + **Sync All**, SOTA Architecture Pillars & Radar feeds + **Refresh Radar**, and interactive **Harness² Recall** with one-click **Post to Swarm Board**.
-- **Git (`6`)**: Live git worktree status, cross-worktree file collision warnings, dry-run merge checks, rebase/merge controls, and inline unified diffs.
+- **Progress**: **Needs your call** (inline replies), goal and step progress, **Happening now** (agent detail sheet with guidance), and the **Visual progress** screenshot timeline.
+- **Team**: **Your squad**, **Message your team**, and searchable **Updates**.
+- **Harness**: cross-harness sync status with **Sync all**, the **Research baseline**, and **Lessons learned**.
 
 ## Non-Negotiables
 

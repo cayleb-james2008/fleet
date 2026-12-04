@@ -2,7 +2,7 @@
   "name": "fleet",
   "displayName": "Fleet",
   "version": "2.0.0",
-  "description": "Multi-agent swarm command center and cross-harness workbench for Antigravity, OpenCode, Claude Code, and Hermes. Features rank-coded pixel avatars, live board triage, hierarchy graphs, SOTA baseline radar, recursive lesson recall, and git worktrees.",
+  "description": "Multi-agent swarm command center and cross-harness workbench for Antigravity, OpenCode, Claude Code, and Hermes. Live progress, questions that need you, a screenshot timeline, team messaging, harness sync, a research baseline, and lessons learned.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",

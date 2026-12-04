@@ -2,19 +2,30 @@
 
 Fleet v2.0.0 is a standalone and Antigravity-native command center for coordinating multi-agent engineering swarms across **Antigravity**, **OpenCode**, **Claude Code**, and **Hermes**.
 
-It pairs a lightweight zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`) with a single-file React + TypeScript interface featuring royal/soldier pixel rank sprites, a vertical command hierarchy graph, isolated git worktree diff/merge controls, live SOTA architecture baselines, and **Harness²** recursive self-improvement memory.
+It pairs a zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`) with a single-file React + TypeScript interface sized for a side pane. The UI is deliberately calm: three tabs that show what your agents are doing and tell you when they need you.
 
-## Key Capabilities
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-progress-dark.png" />
+    <img src="docs/screenshots/fleet-v2-progress-light.png" alt="Fleet Progress tab: a question waiting on you, goal progress, the working agent, and a screenshot timeline" width="32%" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-team-dark.png" />
+    <img src="docs/screenshots/fleet-v2-team-light.png" alt="Fleet Team tab: the squad with ranks, a message box, and searchable updates" width="32%" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-harness-dark.png" />
+    <img src="docs/screenshots/fleet-v2-harness-light.png" alt="Fleet Harness tab: cross-harness sync status, research baseline, and lessons learned" width="32%" />
+  </picture><br />
+  <sub>Screenshots show a seeded demo session.</sub>
+</p>
 
-- **Overview (`1`)**: Urgent triage inbox (`Ack`, `Snooze`, `Unack`, `Inspect trace`, `Peek`), a live ticking `Now doing` worker activity strip, execution & harness baseline summary, clickable workstream ownership cards, Command Garrison squad showcase, CAS-guarded `plan.json` editor, checkpoints, and verified capture gallery.
-- **Board (`2`)**: Chronological `@mention` feed with rank avatars, `#seq` reply threads, `[done]` / `[verified]` / `[blocked]` badges, filters, pins, and quick composer.
-- **Ranks (`3`)**: Roster grouped by hierarchy (`Commander -> Sentinels -> Knights -> Scouts -> Tacticians`) with context ceiling bars, token and USD spend telemetry, working-safe model switcher (`409` guard), spawn/kill drawers, and a paginated forensic trace drawer.
-- **Graph (`4`)**: Interactive 3-tier vertical command hierarchy (`BastionGate` command citadel -> workstream lanes -> `Sentinel` verification gate) plus an `@Mention flow` replay scrubber.
-- **Harness (`5`)**:
-  - **Cross-Harness Sync**: Live `harness-sync doctor --json` status across Antigravity, OpenCode, Claude Code, and Hermes with one-click **Sync All**.
-  - **SOTA Research Baseline**: Surfaces architectural design patterns (Planner -> Builder -> Cold Evaluator separation, context hygiene, tool verification) and domain-filtered trending repositories from `radar.json` with **Refresh Radar** and **Copy Baseline Prompt**.
-  - **Harness² RSI Memory**: Interactive cross-domain lesson recall (`POST /api/harness/recall`), recent `EXPERIENCE.md` lesson cards, `PROPOSALS.md` promotion queue, active swarm recall/reflect trace lines, and one-click **Post to Swarm Board**.
-- **Git (`6`)**: Multi-worktree git discovery with cross-lane file collision detection, dry-run merge predictions, fast-forward/squash/merge-commit actions, and paginated unified/conflict diffs.
+## What you see
+
+- **Progress**: **Needs your call** (answer an agent's question inline), the goal with a progress ring and step checklist, **Happening now** (tap an agent for its current focus, recent updates, and a guidance box), and **Visual progress** (scrub the screenshot timeline, compare earlier and latest, or open the full viewer).
+- **Team**: **Your squad** with pixel rank sprites, **Message your team**, and searchable **Updates** (`⌘K` / `Ctrl+K`).
+- **Harness**: sync status for Antigravity, OpenCode, Claude Code, and Hermes with **Sync all**, a **Research baseline** you can refresh and read in full, and **Lessons learned**.
+- **Settings**: light (default), dark, or system theme, and a manual refresh.
 
 ## Installation
 

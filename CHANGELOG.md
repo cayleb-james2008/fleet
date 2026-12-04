@@ -3,8 +3,11 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
-## 2.0.0 - 2026-12-01
+## 2.0.0 - 2026-12-03
 
+- Simplified the UI before this release to three tabs (`Progress`, `Team`, `Harness`) and a Settings sheet. This replaces the six-tab layout described in the next bullet: the Overview, Board, Ranks, Graph and Git worktree views, the plan sections and the command palette are no longer in the UI.
+- Locked the sidebar to the active session, added a live progress area with a screenshot timeline and lightbox, and a new logo.
+- Fixed the UI check fixture so the release workflow passes again (the Harness radar call is now stubbed).
 - Added cross-harness intelligence and Harness² integration in `sidecars/fleet_pane/harness_store.mjs`, `server_core.mjs`, and `install.sh`: exposed loopback-guarded `GET /api/harness`, `POST /api/harness/sync`, `POST /api/harness/radar`, and `POST /api/harness/recall` endpoints using zero-dep built-ins and `execFile` array invocations, bumped `sidecar.json` heap limit to `64`, synced skills cleanly across Antigravity, OpenCode, Claude Code, and Hermes with `--all-harnesses`, and added the standalone `fleet-ui` launcher.
 - Redesigned the UI around six accessible underline tabs (`Overview`, `Board`, `Ranks`, `Graph`, `Harness`, `Git`) with roving keyboard focus, deterministic crisp pixel Rank character sprites (`Commander`, `Knight`, `Sentinel`, `Scout`, `Tactician`) plus `BastionGate` in `RankAvatar.tsx`, live `Now doing` activity strips, clickable workstream ownership cards, Command Garrison squad showcase, vertical Command Hierarchy graph, and the interactive Cross-Harness + SOTA Baseline + Harness² Recall workspace.
 - Updated `skills/fleet/SKILL.md`, `rules/AGENTS.md`, offline live-web simulation in `frontend/scripts/web-engine.js`, Playwright suites in `frontend/e2e/`, MIT `LICENSE`, and fixed `.github/workflows/release.yml` so pushes to `main` run tests and UI verification cleanly while GitHub Releases only publish on `v*` tags.

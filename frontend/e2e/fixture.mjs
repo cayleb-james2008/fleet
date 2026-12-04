@@ -379,6 +379,9 @@ export function seed({ fresh = true } = {}) {
     ].join("\n"),
     { mode: 0o755 },
   );
+  // The gate clicks "Check for updates", which runs harness-radar. Stub it so the
+  // suite does not depend on that tool being installed on the host (CI has none).
+  fs.writeFileSync(path.join(fixtureBin, "harness-radar"), "#!/usr/bin/env node\nconsole.log('radar refreshed');\n", { mode: 0o755 });
 }
 
 export async function start({ fresh = true } = {}) {
