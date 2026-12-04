@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Backend, UI & Installer Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Test sidecar backend
+        run: cd sidecars/fleet_pane && npm test
+      - name: Build sidecar UI and live-web preview
+        run: |
+          cd frontend
+          npm ci --ignore-scripts
+          npm run build:live-web
+      - name: Install headless Chromium for UI verification
+        run: |
+          cd frontend
+          npx playwright-core install chromium
+      - name: Verify UI suite and live-web simulator
+        run: |
+          cd frontend
+          npm run check:ui
+          node e2e/test-live-web.mjs
+      - name: Smoke test cross-harness atomic installer
+        run: |
+          mkdir -p "${{ runner.temp }}/smoke-home/.agents/skills" "${{ runner.temp }}/smoke-home/.claude/skills"
+          HOME="${{ runner.temp }}/smoke-home" ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --all-harnesses
+          test -f "${{ runner.temp }}/fleet-plugin-smoke/plugin.json"
+          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/server_core.mjs"
+          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/harness_store.mjs"
+          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/dist/index.html"
+          test -L "${{ runner.temp }}/smoke-home/.agents/skills/fleet"
+          test -L "${{ runner.temp }}/smoke-home/.claude/skills/fleet"
+          test -x "${{ runner.temp }}/bin/fleet-ui"
