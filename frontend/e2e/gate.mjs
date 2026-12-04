@@ -154,6 +154,8 @@ try {
       await page.locator("#tab-team").click();
       await page.waitForSelector('[data-testid="team-squad"]');
       const squadTxt = (await page.locator('[data-testid="team-squad"]').textContent()) || "";
+      await page.locator('[data-testid="team-filter-signal"]').click();
+      await page.locator('[data-testid="team-filter-all"]').click();
       const searchInput = page.locator('input[aria-label="Search updates"]');
       await searchInput.fill("backend");
       const filteredTxt = (await page.locator('[data-testid="team-updates"]').textContent()) || "";
@@ -185,6 +187,10 @@ try {
         hTxt.includes("Synced everywhere") &&
         hTxt.includes("Research baseline") &&
         hTxt.includes("Lessons learned") &&
+        hTxt.includes("Personal context") &&
+        hTxt.includes("Memory promotion health") &&
+        hTxt.includes("Suggested skills for this swarm") &&
+        hTxt.includes("Workspace readiness") &&
         ovHarness <= 0
       );
     });

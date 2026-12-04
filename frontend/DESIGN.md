@@ -1,4 +1,4 @@
-# Fleet v2.0.0 Design Notes
+# Fleet v2.1.0 Design Notes
 
 - **6-Tab Command Surface**: `Overview`, `Board`, `Ranks`, `Graph`, `Harness`, and `Git` accessible via single-row underline `role="tablist"` with roving `ArrowLeft`/`ArrowRight`/`Home`/`End` focus and `1`–`6` keyboard shortcuts.
 - **Pixel Rank Characters**: Deterministic `crispEdges` SVG avatars in `frontend/src/components/RankAvatar.tsx` for `Commander` (crown), `Knight` (plumed helm), `Sentinel` (shield & crest), `Scout` (hooded ranger), and `Tactician` (scholar circlet), paired with the `BastionGate` citadel graphic in `Graph`.

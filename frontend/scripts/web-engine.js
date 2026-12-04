@@ -397,7 +397,7 @@
           },
           tasks: {
             "api-worker": "Implement POST /api/plan atomic CAS writes",
-            "ui-worker": "Normalize plan.json and render live editor in /home/demo/fleet",
+            "ui-worker": "Normalize plan.json and render live editor in ~/demo/fleet",
           },
           threads: [
             {
@@ -416,7 +416,7 @@
             phase: "executing",
             running_summary: "Two workers active on plan normalization and live editing.",
             now: {
-              "api-worker": "Testing CAS write path in /home/demo/swarm_store.mjs",
+              "api-worker": "Testing CAS write path in ~/demo/swarm_store.mjs",
               "ui-worker": "Verifying 380px plan editor layout",
             },
             attention: ["Confirm native schema compatibility before merge"],
@@ -1193,6 +1193,78 @@
         }
       }
     });
+    var signalCount = 0;
+    var noiseCount = 0;
+    var unverifiedDone = [];
+    var latestDoneByAgent = {};
+    var lastVerSeq = 0;
+    var boundaryFlags = [];
+    sw.messages.forEach(function (m) {
+      if (!m || m.control) {
+        if (m) m.isSignal = false;
+        return;
+      }
+      var txt = String(m.text || "");
+      var isBrief = String(m.kind || "").toLowerCase() === "brief";
+      var cleanTxt = txt.replace(/```[\s\S]*?```/g, " ").replace(/`+[^`\n]*`+/g, " ");
+      if (!isBrief && /\[done\]/i.test(cleanTxt) && !/verifier|sentinel|auditor/i.test(m.agent || "")) {
+        latestDoneByAgent[m.agent] = { agent: m.agent, seq: m.seq, time: m.time || "", summary: cleanTxt.slice(0, 140) };
+      }
+      if (!isBrief && /\[(?:scale-)?verified\]/i.test(cleanTxt) && /verifier|sentinel|auditor/i.test(m.agent || "")) {
+        lastVerSeq = Math.max(lastVerSeq, Number(m.seq) || 0);
+      }
+      var hasFlag = /\/(?:home|Users)\/[A-Za-z0-9._-]+\//.test(txt) || /(?:^|[\s"'`(/])(\.env|\.credentials\.json|\.talos-wallet)/.test(txt);
+      if (!isBrief && hasFlag) {
+        boundaryFlags.push({ seq: m.seq, agent: m.agent || "", kind: "boundary", label: "Boundary warning", detail: txt.slice(0, 120) });
+      }
+      var isSig = Boolean(isBrief || /\[(?:done|verified|scale-verified|blocked)\]|#\d+|Screenshot:|Harness/i.test(txt) || txt.length >= 24);
+      m.isSignal = isSig;
+      if (isSig) signalCount += 1;
+      else noiseCount += 1;
+    });
+    Object.keys(latestDoneByAgent).forEach(function (ag) {
+      if (latestDoneByAgent[ag].seq > lastVerSeq) unverifiedDone.push(latestDoneByAgent[ag]);
+    });
+    var institutionalSignal = {
+      overlaps: [],
+      unverifiedDone: unverifiedDone,
+      boundaryFlags: boundaryFlags,
+      contractProgress: { active: true, passed: 2, total: 3, failedNames: ["Cold UI verification"] },
+      signalCount: signalCount,
+      noiseCount: noiseCount,
+    };
+
+    var verifiedDeliverables = Math.max(vC + sC, 0);
+    var totalUsd = (swarmCost && typeof swarmCost.totalUsd === "number") ? swarmCost.totalUsd : 0;
+    var economics = {
+      costPerVerifiedUsd: verifiedDeliverables > 0 ? Number((totalUsd / verifiedDeliverables).toFixed(4)) : null,
+      verifiedCount: verifiedDeliverables,
+      totalCostUsd: totalUsd,
+      reworkCount: bC,
+      modelTiers: {
+        frontier: { members: enrichedMembers.filter(function (m) { return !m.killed && /pro|high|opus/i.test(m.model || ""); }).length, steps: 0, costUsd: totalUsd },
+      },
+    };
+    var opCount = (sw.ops || []).length;
+    var rawDoneCount = Math.max(dC, vC);
+    var unattended = Math.max(0, rawDoneCount - opCount);
+    var hoDenom = unattended + opCount;
+    var handsOff = {
+      operatorInterventions: opCount,
+      unattendedCompletions: unattended,
+      exceptionOnlyRatio: hoDenom > 0 ? Number((unattended / hoDenom).toFixed(4)) : 0,
+    };
+    var ownershipChain = {};
+    enrichedMembers.forEach(function (m) {
+      var isCoord = m.role === "coordinator" || m.name === "coordinator";
+      ownershipChain[m.name] = {
+        member: m.name,
+        role: m.role || "worker",
+        owner: isCoord ? "human" : "coordinator",
+        chain: isCoord ? ["human", m.name] : ["human", "coordinator", m.name],
+      };
+    });
+
     return {
       conversationId: sw.id,
       swarm: sw.id,
@@ -1216,6 +1288,10 @@
       checkpoints: (sw.checkpoints || []).map(sanitizeCheckpoint),
       burnSummary: burnSummary,
       gateReadiness: gateReadiness,
+      institutionalSignal: institutionalSignal,
+      economics: economics,
+      handsOff: handsOff,
+      ownershipChain: ownershipChain,
       usage: usage,
       contextLimit: maxContextLimit,
       contextPct: maxContextPct,
@@ -2632,6 +2708,61 @@
             ],
             swarmTrace: { swarmId: hSwId, lines: traceLines },
           },
+          contextPortfolio: {
+            ok: true,
+            worm: true,
+            layersPresent: 7,
+            layersExpected: 7,
+            missingLayers: [],
+            synthesizedAt: new Date(now - 3600 * 1000).toISOString(),
+            ageHours: 1.0,
+            stale: false,
+            secretFindings: 0,
+            briefPreview: "# Living Brief\n- Active focus: Fleet sidecar telemetry, worktree collision detection, and calm 3-tab UI.\n- Guardrails: Loopback Host/Origin validation, execFile array args, zero unredacted home paths.",
+            portfolioDir: "~/Work/shared-workflows/context-portfolio",
+            source: "live-web-sim",
+          },
+          promotionHealth: {
+            totalEntries: 18,
+            promotedSkills: 5,
+            promotionRate: 0.2778,
+            pendingProposals: 1,
+            staleCount: 2,
+            taxonomyCounts: {
+              capabilityUplift: 3,
+              encodedPreference: 2,
+            },
+            unpromotedDomains: ["coordination"],
+            source: "live-web-sim",
+          },
+          recommendedSkills: [
+            { name: "100x", reason: "Invariant contracts, planted-bug checks, and hash-tracked verification ledger.", kind: "canonical" },
+            { name: "codeguard", reason: "Secure-by-default rules across auth, loopback guards, and file confinement.", kind: "canonical" },
+            { name: "modern-web-guidance", reason: "Up-to-date accessible UI patterns for HTML, CSS, and interactive controls.", kind: "canonical" },
+          ],
+          maturityScore: {
+            ok: true,
+            workspace: "fleet",
+            overall: 88,
+            dimensions: {
+              contextReadiness: 95,
+              verificationContracts: 90,
+              skillCoverage: 92,
+              runtimeGuardrails: 88,
+              costAndRouting: 82,
+              autonomousLoops: 81,
+            },
+            recommendations: [],
+            goalCard: {
+              present: true,
+              title: "Fleet Wave 2 Sidebar Telemetry",
+              active: true,
+              passed: 2,
+              total: 3,
+              failedNames: ["Cold UI verification"],
+            },
+            source: "live-web-sim",
+          },
         };
       }
       state.harnessState.harnessSquared.swarmTrace = { swarmId: hSwId, lines: traceLines };
@@ -2639,7 +2770,49 @@
         ok: true,
         sync: state.harnessState.sync,
         sota: state.harnessState.sota,
+        contextPortfolio: state.harnessState.contextPortfolio,
+        promotionHealth: state.harnessState.promotionHealth,
+        maturityScore: state.harnessState.maturityScore,
+        recommendedSkills: state.harnessState.recommendedSkills,
         harnessSquared: state.harnessState.harnessSquared,
+      });
+    }
+    if (url.pathname === "/api/harness/maturity") {
+      return jsonResp({
+        ok: true,
+        maturityScore: state.harnessState && state.harnessState.maturityScore,
+      });
+    }
+    if (url.pathname === "/api/swarm/handoff" && init && String(init.method || "").toUpperCase() === "POST") {
+      var hBody = {};
+      try { hBody = JSON.parse(String(init.body || "{}")); } catch { return jsonResp({ error: "Invalid JSON" }, 400); }
+      var hSwarm = findSwarmByConvId(hBody.conversationId) || state.swarms[COORD_ID];
+      if (!hSwarm) return jsonResp({ error: "Swarm not found" }, 404);
+      var hSnap = buildSnapshotForSwarm(hSwarm);
+      var hLines = [
+        "# Swarm Handoff: " + hSwarm.title + " (#" + hSwarm.head + ")",
+        "Goal: " + ((hSnap.plan && hSnap.plan.goal) || hSwarm.title),
+        "Active squad: " + (hSnap.members || []).filter(function (m) { return !m.killed; }).map(function (m) { return m.name + " (" + m.status + ")"; }).join(", "),
+      ];
+      return jsonResp({
+        ok: true,
+        swarm: hSwarm.id,
+        title: hSwarm.title,
+        head: hSwarm.head,
+        generatedAt: new Date().toISOString(),
+        summary: hLines.join("\n"),
+      });
+    }
+    if (url.pathname === "/api/harness/synthesize" && init && String(init.method || "").toUpperCase() === "POST") {
+      if (state.harnessState && state.harnessState.contextPortfolio) {
+        state.harnessState.contextPortfolio.synthesizedAt = new Date().toISOString();
+        state.harnessState.contextPortfolio.ageHours = 0;
+        state.harnessState.contextPortfolio.stale = false;
+        state.harnessState.contextPortfolio.ok = true;
+      }
+      return jsonResp({
+        ok: true,
+        contextPortfolio: state.harnessState && state.harnessState.contextPortfolio,
       });
     }
     if (url.pathname === "/api/harness/sync" && init && String(init.method || "").toUpperCase() === "POST") {

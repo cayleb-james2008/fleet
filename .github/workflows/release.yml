@@ -86,8 +86,10 @@ jobs:
           test -x "${{ runner.temp }}/bin/fleet-ui"
       - name: Package plugin archives
         if: ${{ needs.plan.outputs.publish == 'true' }}
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          ver="${{ needs.plan.outputs.version }}"
+          ver="$VERSION"
           stage="fleet-antigravity-plugin-${ver}"
           rm -rf "$stage" dist
           mkdir -p "$stage/sidecars/fleet_pane/dist" "$stage/skills/fleet" "$stage/rules" dist
@@ -126,8 +128,9 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          ver="${{ needs.plan.outputs.version }}"
+          ver="$VERSION"
           gh release create "v$ver" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Fleet v$ver" \

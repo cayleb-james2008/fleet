@@ -60,6 +60,7 @@ try {
 
   await page.locator("#tab-team").click();
   await page.waitForSelector('[data-testid="team-squad"]');
+  await page.locator('[data-testid="team-copy-handoff-btn"]').click();
   await page.locator('input[aria-label="Search updates"]').fill("backend");
   await page.locator("#team-quick-note").fill("Keep progress clean and simple.");
   await page.locator('[data-testid="team-note-form"] button[type="submit"]').click();
@@ -69,8 +70,20 @@ try {
   await page.locator("#tab-harness").click();
   await page.waitForSelector('[data-testid="harness-sync-card"]');
   await page.locator('[data-testid="harness-sync-all-btn"]').click();
+  await page.locator('[data-testid="harness-refresh-context-btn"]').click();
+  await page.locator('[data-testid="harness-context-preview-toggle"]').click();
+  await page.waitForSelector('[data-testid="harness-context-preview-body"]');
+  await page.locator('[data-testid="harness-recommended-skills-card"] button:has-text("Share to team")').first().click();
   await page.waitForTimeout(150);
-  checkPred("Harness tab Synced everywhere, Baseline, and Lessons work offline", (await page.locator('[data-testid="harness-lessons-card"]').count()) === 1);
+  const harnessText = (await page.locator("#panel-harness").textContent()) || "";
+  checkPred(
+    "Harness tab Synced everywhere, Baseline, Lessons, Personal Context, Promotion Health, and Suggested Skills work offline",
+    (await page.locator('[data-testid="harness-lessons-card"]').count()) === 1 &&
+      harnessText.includes("7/7 layers") &&
+      harnessText.includes("Memory promotion health") &&
+      harnessText.includes("Suggested skills for this swarm") &&
+      harnessText.includes("Workspace readiness"),
+  );
 
   await page.locator('header button[aria-label="Open settings"]').click();
   await page.locator('[role="radiogroup"] button[role="radio"]:has-text("Dark")').click();

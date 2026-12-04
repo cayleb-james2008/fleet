@@ -1,9 +1,9 @@
 ---
 name: fleet
-description: Coordinate multi-agent swarms across Antigravity, OpenCode, Claude Code, and Hermes with the Fleet v2.0.0 sidecar UI, SOTA Radar baseline, Harness² recall/reflect memory, isolated git worktrees, and cold verifier gates. Trigger on `/fleet`, swarm orchestration, harness sync, worktree coordination, or Swarm Command Center inspection.
+description: Coordinate multi-agent swarms across Antigravity, OpenCode, Claude Code, and Hermes with the Fleet v2.1.0 sidecar UI, SOTA Radar baseline, Harness² recall/reflect memory, isolated git worktrees, and cold verifier gates. Trigger on `/fleet`, swarm orchestration, harness sync, worktree coordination, or Swarm Command Center inspection.
 ---
 
-# Fleet v2.0.0 Multi-Agent Command Skill
+# Fleet v2.1.0 Multi-Agent Command Skill
 
 Use Fleet to plan, execute, verify, and continuously improve multi-agent swarms across Antigravity, OpenCode, Claude Code, and Hermes from a single shared command center (`~/.local/bin/fleet-ui` or the Antigravity sidecar).
 
@@ -27,11 +27,11 @@ Every non-trivial Fleet run follows five disciplined phases:
 - **In Antigravity**: Toggle the `Fleet` side pane button, or call `window.sidecar.ui.toggleAuxPane` with `tabType: "customSidecar"`.
 - **Standalone / OpenCode / Claude Code / Hermes**: Start the command center in your browser via `~/.local/bin/fleet-ui` (loopback-only with `Host` and `Origin` guards).
 
-## Operator Views
+## Operator Views (Calm 3-Tab UI)
 
-- **Progress**: **Needs your call** (inline replies), goal and step progress, **Happening now** (agent detail sheet with guidance), and the **Visual progress** screenshot timeline.
-- **Team**: **Your squad**, **Message your team**, and searchable **Updates**.
-- **Harness**: cross-harness sync status with **Sync all**, the **Research baseline**, and **Lessons learned**.
+- **Progress**: Inline **Needs your call** reply cards, goal & step checklist, single-row **Verification & Alignment** strip (`Checks` / `Ledger`, `No overlaps` / `Overlap`, `Waiting cold check` / `Cold-checked`, `Cost / Verified`, `Hands-off %`, `Boundary Alert`), **Happening now** live worker status, and **Visual progress** timeline + lightbox.
+- **Team**: Active squad roster with owner-chain cues and slide-over detail drawers, quick note composer, 1-click **Copy Live Handoff** (`POST /api/swarm/handoff`), and **Updates** feed with `Signal` / `All` toggle and status badges (`Verified`, `Needs check`, `Overlap`, `Unbacked claim`, `Tamper warning`, `Self-approval`, `Boundary`).
+- **Harness**: **Synced everywhere** (`POST /api/harness/sync`), **Research baseline** (`POST /api/harness/radar`), **Lessons learned**, **Personal context** (7-layer read-only portfolio + **Refresh Context** via `POST /api/harness/synthesize` + brief preview), **Memory promotion health**, **Suggested skills for this swarm** with 1-click **Share to team**, and **Workspace readiness** 6-dimension scorecard (`GET /api/harness/maturity`).
 
 ## Non-Negotiables
 

@@ -242,6 +242,7 @@ export function createFleetHandlers({
     ID_RE = SIDE_ID_RE,
     ackTriageItem,
     buildSwarmDelta,
+    buildSwarmHandoff,
     buildSwarmSnapshot,
     computeSwarmFingerprint,
     createCheckpoint,
@@ -254,6 +255,7 @@ export function createFleetHandlers({
     getSwarmRoster,
     listCheckpoints,
     listSwarms,
+    maskHomePath,
     oneLine,
     readOperatorOps,
     readTranscriptSteps,
@@ -280,6 +282,35 @@ export function createFleetHandlers({
     return dirs;
   };
   const pack = (obj, etagOverride = '') => packJsonPayload(obj, etagOverride);
+
+  /**
+   * Mask absolute host paths in a client-facing swarm payload.
+   *
+   * `buildSwarmSnapshot` keeps the real `appData` / `dir` / `view.dir` because the server
+   * still needs them for file IO, watchers and frame confinement; only the JSON serialized
+   * to the client is masked. The returned object is a shallow copy, so cached snapshots and
+   * internal lookups are never mutated.
+   *
+   * Agent-authored content (`messages[].text`, `plan.repo`, `members[].workspace`) and
+   * `frames[].path` are intentionally left alone: `frames[].path` is round-tripped back to
+   * `GET /api/frame?path=` and must stay resolvable server-side.
+   */
+  const maskClientPaths = (payload) => {
+    if (!payload || typeof payload !== 'object') return payload;
+    const out = { ...payload };
+    if (typeof out.appData === 'string') out.appData = maskHomePath(out.appData);
+    if (typeof out.dir === 'string') out.dir = maskHomePath(out.dir);
+    if (out.view && typeof out.view === 'object' && typeof out.view.dir === 'string') {
+      out.view = { ...out.view, dir: maskHomePath(out.view.dir) };
+    }
+    if (Array.isArray(out.swarms)) {
+      out.swarms = out.swarms.map((s) =>
+        s && typeof s === 'object' && typeof s.appData === 'string' ? { ...s, appData: maskHomePath(s.appData) } : s,
+      );
+    }
+    if (Array.isArray(out.appDataDirs)) out.appDataDirs = out.appDataDirs.map((d) => maskHomePath(d));
+    return out;
+  };
 
   let healthPacked = null;
   let healthKey = '';
@@ -314,7 +345,7 @@ export function createFleetHandlers({
       healthPacked = pack({
         ok: true,
         name: 'fleet',
-        version: '2.0.0',
+        version: '2.1.0',
         mode: isSidecar ? 'sidecar' : 'standalone',
         canSendMessage: Boolean(sendMessageFn),
         sseStream: !isSidecar,
@@ -353,7 +384,7 @@ export function createFleetHandlers({
         return;
       }
       const packed = pack(
-        {
+        maskClientPaths({
           conversationId: id,
           swarm: id,
           member,
@@ -362,7 +393,7 @@ export function createFleetHandlers({
           ...unseenBy(snap, member),
           etag: fullEtag,
           capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
-        },
+        }),
         fastEtag(fullEtag),
       );
       const unchangedPacked = pack({ conversationId: id, swarm: id, member, unchanged: true, etag: fullEtag });
@@ -388,11 +419,13 @@ export function createFleetHandlers({
       swarmsListCache.at = now;
       return swarmsListCache;
     }
-    const packed = pack({
-      swarms,
-      defaultConversationId: defaultConversationId || swarms[0]?.id || null,
-      appDataDirs,
-    });
+    const packed = pack(
+      maskClientPaths({
+        swarms,
+        defaultConversationId: defaultConversationId || swarms[0]?.id || null,
+        appDataDirs,
+      }),
+    );
     swarmsListCache = { at: now, key, sig, swarms, packed };
     return swarmsListCache;
   }
@@ -416,14 +449,16 @@ export function createFleetHandlers({
     }
 
     if (!conv || !ID_RE.test(conv)) {
-      return pack({
-        conversationId: conv || null,
-        swarm: null,
-        member: null,
-        resolvedFrom,
-        capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
-        swarms: isSidecar ? [] : getSwarmsEntry().swarms,
-      });
+      return pack(
+        maskClientPaths({
+          conversationId: conv || null,
+          swarm: null,
+          member: null,
+          resolvedFrom,
+          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          swarms: isSidecar ? [] : getSwarmsEntry().swarms,
+        }),
+      );
     }
 
     const cacheKey = `${conv}|${isSidecar}|${Boolean(sendMessageFn)}`;
@@ -446,14 +481,16 @@ export function createFleetHandlers({
 
     const res = resolveConversationSwarm(appDataDirs, conv);
     if (!res.swarm || !res.appData) {
-      return pack({
-        conversationId: conv,
-        swarm: null,
-        member: null,
-        resolvedFrom,
-        capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
-        swarms: isSidecar ? [] : getSwarmsEntry().swarms,
-      });
+      return pack(
+        maskClientPaths({
+          conversationId: conv,
+          swarm: null,
+          member: null,
+          resolvedFrom,
+          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          swarms: isSidecar ? [] : getSwarmsEntry().swarms,
+        }),
+      );
     }
 
     if (hit && hit.appData === res.appData && hit.swarm === res.swarm) {
@@ -467,14 +504,16 @@ export function createFleetHandlers({
 
     const snap = buildSwarmSnapshot(res.appData, res.swarm, { includeRaw });
     if (!snap) {
-      return pack({
-        conversationId: conv,
-        swarm: null,
-        member: null,
-        resolvedFrom,
-        capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
-        swarms: getSwarmsEntry().swarms,
-      });
+      return pack(
+        maskClientPaths({
+          conversationId: conv,
+          swarm: null,
+          member: null,
+          resolvedFrom,
+          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          swarms: getSwarmsEntry().swarms,
+        }),
+      );
     }
 
     const keys = getSwarmMetaKeys(res.appData, res.swarm);
@@ -493,7 +532,7 @@ export function createFleetHandlers({
     }
 
     const packed = pack(
-      {
+      maskClientPaths({
         conversationId: conv,
         swarm: res.swarm,
         member: res.member,
@@ -502,7 +541,7 @@ export function createFleetHandlers({
         ...unseenBy(snap, res.member),
         etag,
         capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
-      },
+      }),
       fastEtag(etag),
     );
     if (!includeRaw) {
@@ -720,7 +759,7 @@ export function createFleetHandlers({
     if (delta.mode === 'full') {
       Object.assign(base, unseenBy(delta, res.member));
     }
-    return { status: 200, packed: pack(base, fastEtag(fullEtag)) };
+    return { status: 200, packed: pack(maskClientPaths(base), fastEtag(fullEtag)) };
   }
 
   async function getSwarmDelta(query = {}, { signal = null } = {}) {
@@ -1906,7 +1945,7 @@ export function createFleetHandlers({
     if (portfolioCache.packed && portfolioCache.key === key && portfolioCache.sig === sig) {
       return portfolioCache.packed;
     }
-    const packed = pack(portfolio);
+    const packed = pack(maskClientPaths(portfolio));
     portfolioCache = { key, sig, packed };
     return packed;
   }
@@ -2081,13 +2120,127 @@ export function createFleetHandlers({
         return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
       }
     }
+    const rawTitle = q.swarmTitle !== undefined ? q.swarmTitle : q.title;
+    let swarmTitle = '';
+    if (rawTitle !== undefined && rawTitle !== '') {
+      if (typeof rawTitle !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawTitle)) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid swarmTitle' }) };
+      }
+      swarmTitle = rawTitle.trim().slice(0, 240);
+    }
+    let goal = '';
+    if (q.goal !== undefined && q.goal !== '') {
+      if (typeof q.goal !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(q.goal)) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid goal' }) };
+      }
+      goal = q.goal.trim().slice(0, 240);
+    }
+
+    let workspaceDir = '';
+    const rawDir = q.dir !== undefined ? q.dir : q.root;
+    if (rawDir !== undefined && rawDir !== '') {
+      if (typeof rawDir !== 'string' || rawDir.includes('..') || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawDir)) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid workspace directory' }) };
+      }
+      workspaceDir = rawDir.trim();
+    }
+
+    const appDataDirs = getAppDirs();
+    if (swarmId && (!swarmTitle || !goal || !workspaceDir)) {
+      try {
+        const resolved = resolveConversationSwarm(appDataDirs, swarmId);
+        if (resolved?.appData && resolved?.swarm) {
+          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
+          if (snap) {
+            if (!swarmTitle) swarmTitle = typeof snap.title === 'string' ? snap.title.slice(0, 240) : '';
+            if (!goal) {
+              const g = snap.plan?.goal || snap.view?.json?.headline || '';
+              goal = typeof g === 'string' ? g.slice(0, 240) : '';
+            }
+            if (!workspaceDir) {
+              workspaceDir = snap.plan?.repo || snap.members?.find((m) => m.workspace)?.workspace || '';
+            }
+          }
+        }
+      } catch {
+        // Ignore swarm metadata lookup errors
+      }
+    }
+
     const hs = await getHarnessStore();
     const out = await hs.getHarnessState({
       swarmId,
-      appDataDirs: getAppDirs(),
+      swarmTitle,
+      goal,
+      workspaceDir,
+      appDataDirs,
       resolveConversationSwarm,
     });
     return { status: 200, packed: pack(out) };
+  }
+
+  async function getHarnessMaturity(query = {}) {
+    const q = query && typeof query === 'object' && !Array.isArray(query) ? query : {};
+    const rawDir = q.dir !== undefined ? q.dir : q.root;
+    let workspaceDir = '';
+    if (rawDir !== undefined && rawDir !== '') {
+      if (typeof rawDir !== 'string' || rawDir.includes('..') || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawDir)) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid workspace directory' }) };
+      }
+      workspaceDir = rawDir.trim();
+    }
+    let swarmId = '';
+    const rawSwarm = q.swarm !== undefined ? q.swarm : q.conversationId;
+    if (rawSwarm !== undefined && rawSwarm !== '') {
+      if (typeof rawSwarm !== 'string' || !ID_RE.test(rawSwarm.trim())) {
+        return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
+      }
+      swarmId = rawSwarm.trim();
+    }
+    if (!workspaceDir && swarmId) {
+      try {
+        const resolved = resolveConversationSwarm(getAppDirs(), swarmId);
+        if (resolved?.appData && resolved?.swarm) {
+          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
+          workspaceDir = snap?.plan?.repo || snap?.members?.find((m) => m.workspace)?.workspace || '';
+        }
+      } catch {}
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.getWorkspaceMaturity({ workspaceDir });
+    return { status: out.status || (out.ok ? 200 : 400), packed: pack(out) };
+  }
+
+  function postSwarmHandoff(body = {}) {
+    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) {
+      return { status: 400, json: { ok: false, error: 'JSON object body required' } };
+    }
+    const b = body && typeof body === 'object' ? body : {};
+    const appDataDirs = getAppDirs();
+    let conv = typeof b.conversationId === 'string' && b.conversationId.trim()
+      ? b.conversationId.trim()
+      : typeof b.swarm === 'string' && b.swarm.trim()
+        ? b.swarm.trim()
+        : defaultConversationId;
+    if (!conv && !isSidecar) {
+      const available = listSwarms(appDataDirs);
+      if (available.length) conv = available[0].id;
+    }
+    if (!conv || !ID_RE.test(conv)) {
+      return { status: 400, json: { ok: false, error: 'Valid conversationId required' } };
+    }
+    const resolved = resolveConversationSwarm(appDataDirs, conv);
+    if (!resolved?.appData || !resolved?.swarm) {
+      return { status: 404, json: { ok: false, error: 'Swarm not found' } };
+    }
+    if (typeof buildSwarmHandoff !== 'function') {
+      return { status: 500, json: { ok: false, error: 'Handoff builder unavailable' } };
+    }
+    const handoff = buildSwarmHandoff(resolved.appData, resolved.swarm);
+    if (!handoff) {
+      return { status: 404, json: { ok: false, error: 'Swarm not found' } };
+    }
+    return { status: 200, json: handoff };
   }
 
   async function postHarnessSync(body = {}) {
@@ -2120,6 +2273,15 @@ export function createFleetHandlers({
     return { status: out.status || (out.ok ? 200 : 400), json: out };
   }
 
+  async function postHarnessSynthesize(body = {}) {
+    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body))) {
+      return { status: 400, json: { ok: false, error: 'JSON object body required' } };
+    }
+    const hs = await getHarnessStore();
+    const out = await hs.synthesizeContextPortfolio();
+    return { status: out.status || (out.ok ? 200 : 502), json: out };
+  }
+
   return {
     assets,
     computeSwarmFingerprint,
@@ -2138,6 +2300,7 @@ export function createFleetHandlers({
     getOps,
     getCheckpoints,
     getHarness,
+    getHarnessMaturity,
     postNudge,
     postPlan,
     postControl,
@@ -2146,11 +2309,13 @@ export function createFleetHandlers({
     postTriageAck,
     postPins,
     postSwarmArchive,
+    postSwarmHandoff,
     postCheckpoint,
     postCheckpointRestore,
     postHarnessSync,
     postHarnessRadar,
     postHarnessRecall,
+    postHarnessSynthesize,
     resolveStreamTarget,
   };
 }
@@ -2192,7 +2357,7 @@ export async function createStandaloneRouter({
     const packed = packJsonPayload({
       ok: true,
       name: 'fleet',
-      version: '2.0.0',
+      version: '2.1.0',
       mode: 'standalone',
       canSendMessage: Boolean(sendMessageFn),
       sseStream: true,
@@ -2568,6 +2733,10 @@ export async function createStandaloneRouter({
       const q = parseQueryFast(search);
       return withHandlers((h) => h.getHarness(q).then((out) => sendPacked(req, res, out.status, out.packed)));
     }
+    if (req.method === 'GET' && pathname === '/api/harness/maturity') {
+      const q = parseQueryFast(search);
+      return withHandlers((h) => h.getHarnessMaturity(q).then((out) => sendPacked(req, res, out.status, out.packed)));
+    }
     if (req.method === 'GET' && pathname === '/api/frame') {
       const q = parseQueryFast(search);
       return withHandlers((h) => {
@@ -2652,6 +2821,9 @@ export async function createStandaloneRouter({
     if (req.method === 'POST' && pathname === '/api/swarm/archive') {
       return handleJsonPost(req, res, (h, body) => h.postSwarmArchive(body));
     }
+    if (req.method === 'POST' && pathname === '/api/swarm/handoff') {
+      return handleJsonPost(req, res, (h, body) => h.postSwarmHandoff(body));
+    }
     if (req.method === 'POST' && pathname === '/api/checkpoints') {
       return handleJsonPost(req, res, (h, body) => h.postCheckpoint(body));
     }
@@ -2666,6 +2838,9 @@ export async function createStandaloneRouter({
     }
     if (req.method === 'POST' && pathname === '/api/harness/recall') {
       return handleJsonPost(req, res, (h, body) => h.postHarnessRecall(body));
+    }
+    if (req.method === 'POST' && pathname === '/api/harness/synthesize') {
+      return handleJsonPost(req, res, (h, body) => h.postHarnessSynthesize(body));
     }
 
     res.writeHead(404, { 'Content-Type': 'text/plain', ...SECURITY_HEADERS });
@@ -2785,6 +2960,10 @@ export async function runSidecarApp({ appDataDir = '' } = {}) {
     const out = await handlers.getHarness(data);
     return new Response(out.packed.raw, { status: out.status, contentType: 'application/json', headers: SECURITY_HEADERS });
   }, 'GET');
+  app.api('/api/harness/maturity', async (data) => {
+    const out = await handlers.getHarnessMaturity(data);
+    return new Response(out.packed.raw, { status: out.status, contentType: 'application/json', headers: SECURITY_HEADERS });
+  }, 'GET');
   app.api('/api/frame', (data) => {
     const out = handlers.getFrame(data);
     return new Response(out.body, { status: out.status, contentType: out.contentType, headers: out.headers || SECURITY_HEADERS });
@@ -2836,11 +3015,13 @@ export async function runSidecarApp({ appDataDir = '' } = {}) {
   registerJsonPost('/api/triage/ack', (payload) => handlers.postTriageAck(payload));
   registerJsonPost('/api/pins', (payload) => handlers.postPins(payload));
   registerJsonPost('/api/swarm/archive', (payload) => handlers.postSwarmArchive(payload));
+  registerJsonPost('/api/swarm/handoff', (payload) => handlers.postSwarmHandoff(payload));
   registerJsonPost('/api/checkpoints', (payload) => handlers.postCheckpoint(payload));
   registerJsonPost('/api/checkpoints/restore', (payload) => handlers.postCheckpointRestore(payload));
   registerJsonPost('/api/harness/sync', (payload) => handlers.postHarnessSync(payload));
   registerJsonPost('/api/harness/radar', (payload) => handlers.postHarnessRadar(payload));
   registerJsonPost('/api/harness/recall', (payload) => handlers.postHarnessRecall(payload));
+  registerJsonPost('/api/harness/synthesize', (payload) => handlers.postHarnessSynthesize(payload));
 
   await app.run();
 }

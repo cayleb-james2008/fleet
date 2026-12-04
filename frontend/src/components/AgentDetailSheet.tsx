@@ -17,10 +17,11 @@ interface AgentDetailSheetProps {
   swarmId: string;
   canSendMessage?: boolean;
   messages: BoardMessage[];
+  ownerCue?: string;
   onNoteSent?: () => void;
 }
 
-export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, onNoteSent }: AgentDetailSheetProps) {
+export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ownerCue, onNoteSent }: AgentDetailSheetProps) {
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -75,6 +76,9 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, on
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="truncate text-[14px] font-medium text-ink">{member.name}</span>
             <Pill variant="secondary">{rankMeta.label}</Pill>
+            {ownerCue && (
+              <span className="truncate text-[12px] text-ink-3">{ownerCue}</span>
+            )}
             {isWorking && (
               <TextShimmer as="span" className="text-[12px] font-medium">
                 Working

@@ -93,6 +93,8 @@ export interface BoardMessage {
   ts: number | null;
   mentions: string[];
   all: boolean;
+  kind?: string;
+  isSignal?: boolean;
   channel?: string;
   control?: BoardControl;
   channel_mentions?: string[];
@@ -465,6 +467,78 @@ export interface GateReadiness {
   stages: Array<{ key: string; label: string; count: number; seq: number }>;
 }
 
+export interface InstitutionalOverlap {
+  file: string;
+  members: string[];
+  source: "worktree" | "board" | "transcript" | string;
+  reason: string;
+}
+
+export interface InstitutionalUnverifiedDone {
+  agent: string;
+  seq: number;
+  time?: string;
+  summary?: string;
+}
+
+export interface InstitutionalBoundaryFlag {
+  seq: number;
+  agent: string;
+  kind: "home_path" | "secret_file" | "external_action" | string;
+  label: string;
+  detail: string;
+}
+
+export interface InstitutionalContractProgress {
+  active?: boolean;
+  passed?: number;
+  total?: number;
+  failedNames?: string[];
+  rows?: number;
+  kept?: number;
+  discarded?: number;
+}
+
+export interface InstitutionalSignal {
+  overlaps: InstitutionalOverlap[];
+  unverifiedDone: InstitutionalUnverifiedDone[];
+  boundaryFlags: InstitutionalBoundaryFlag[];
+  contractProgress: InstitutionalContractProgress | null;
+  signalCount: number;
+  noiseCount: number;
+}
+
+export interface SwarmEconomics {
+  costPerVerifiedUsd: number | null;
+  verifiedCount: number;
+  totalCostUsd: number;
+  reworkCount: number;
+  modelTiers: Record<string, { members: number; steps: number; costUsd: number }>;
+}
+
+export interface SwarmHandsOff {
+  operatorInterventions: number;
+  unattendedCompletions: number;
+  exceptionOnlyRatio: number;
+}
+
+export interface OwnershipChainNode {
+  member: string;
+  role: string;
+  owner: string;
+  chain: string[];
+}
+
+export interface SwarmHandoffResponse {
+  ok: boolean;
+  swarm: string;
+  title: string;
+  head: number;
+  generatedAt: string;
+  summary: string;
+  error?: string;
+}
+
 export type SwarmWorkspaceMode = "inherit" | "share" | "branch";
 
 export type SwarmControlOp =
@@ -617,6 +691,10 @@ export interface SwarmSnapshot {
   triage?: TriageItem[];
   burnSummary?: BurnSummary;
   gateReadiness?: GateReadiness | null;
+  institutionalSignal?: InstitutionalSignal | null;
+  economics?: SwarmEconomics | null;
+  handsOff?: SwarmHandsOff | null;
+  ownershipChain?: Record<string, OwnershipChainNode> | null;
   usage?: TokenUsage;
   contextLimit?: number;
   contextPct?: number;
@@ -667,6 +745,10 @@ export interface SwarmDeltaPayload {
   triage?: TriageItem[];
   burnSummary?: BurnSummary;
   gateReadiness?: GateReadiness | null;
+  institutionalSignal?: InstitutionalSignal | null;
+  economics?: SwarmEconomics | null;
+  handsOff?: SwarmHandsOff | null;
+  ownershipChain?: Record<string, OwnershipChainNode> | null;
   usage?: TokenUsage;
   contextLimit?: number;
   contextPct?: number;
@@ -970,10 +1052,79 @@ export interface HarnessSwarmTraceLine {
   reflect: string;
 }
 
+export interface HarnessContextPortfolio {
+  ok: boolean;
+  worm: boolean;
+  layersPresent: number;
+  layersExpected: number;
+  missingLayers?: string[];
+  synthesizedAt: string;
+  ageHours: number | null;
+  stale: boolean;
+  secretFindings?: number;
+  briefPreview: string;
+  portfolioDir?: string;
+  source?: string;
+}
+
+export interface HarnessPromotionHealth {
+  totalEntries: number;
+  promotedSkills: number;
+  promotionRate: number;
+  pendingProposals: number;
+  staleCount: number;
+  taxonomyCounts: {
+    capabilityUplift: number;
+    encodedPreference: number;
+  };
+  unpromotedDomains?: string[];
+  source?: string;
+}
+
+export interface SkillRecommendation {
+  name: string;
+  reason: string;
+  kind: "canonical" | "pack" | string;
+}
+
+export interface HarnessSynthesizeResponse {
+  ok: boolean;
+  contextPortfolio: HarnessContextPortfolio;
+  error?: string;
+}
+
+export interface WorkspaceMaturityScore {
+  ok: boolean;
+  workspace: string;
+  overall: number;
+  dimensions: {
+    contextReadiness: number;
+    verificationContracts: number;
+    skillCoverage: number;
+    runtimeGuardrails: number;
+    costAndRouting: number;
+    autonomousLoops: number;
+  };
+  recommendations?: string[];
+  goalCard?: {
+    present: boolean;
+    title: string;
+    active: boolean;
+    passed: number;
+    total: number;
+    failedNames: string[];
+  } | null;
+  source?: string;
+}
+
 export interface HarnessStateResponse {
   ok: boolean;
   sync: HarnessSyncState;
   sota: HarnessSotaBaseline;
+  contextPortfolio?: HarnessContextPortfolio;
+  promotionHealth?: HarnessPromotionHealth;
+  maturityScore?: WorkspaceMaturityScore;
+  recommendedSkills?: SkillRecommendation[];
   harnessSquared: {
     present: boolean;
     totalEntries: number;

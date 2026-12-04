@@ -243,7 +243,12 @@ export function App() {
         ) : !hasSwarm ? (
           tab === "harness" ? (
             <div id="panel-harness" role="tabpanel" aria-labelledby="tab-harness">
-              <HarnessTab state={harnessState} onStateUpdated={setHarnessState} />
+              <HarnessTab
+                state={harnessState}
+                onStateUpdated={setHarnessState}
+                snap={snap}
+                onRefresh={() => void refreshSwarm(true)}
+              />
             </div>
           ) : (
             <div
@@ -285,7 +290,12 @@ export function App() {
             </div>
 
             <div id="panel-harness" role="tabpanel" aria-labelledby="tab-harness">
-              <HarnessTab state={harnessState} onStateUpdated={setHarnessState} />
+              <HarnessTab
+                state={harnessState}
+                onStateUpdated={setHarnessState}
+                snap={snap}
+                onRefresh={() => void refreshSwarm(true)}
+              />
             </div>
           </TransitionPanel>
         )}

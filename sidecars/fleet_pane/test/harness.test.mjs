@@ -92,6 +92,37 @@ function setupHarnessFixture() {
     '# Trending Radar\n\nGenerated: `2026-12-01T12:00:00+00:00` via `harness-radar --refresh`.\n\n| `anthropics/skills` | reference | present | 2026-11-16 | 201736 | current |\n',
   );
 
+  // Seed 7-layer WORM context portfolio and local canonical/pack skills
+  const contextDir = join(dir, 'context-portfolio');
+  mkdirSync(contextDir, { recursive: true });
+  for (const fname of [
+    '01-identity.md',
+    '02-active-projects.md',
+    '03-taste-and-deslop.md',
+    '04-decision-log.md',
+    '05-architecture-standards.md',
+    '06-tool-stack.md',
+    '07-living-brief.md',
+  ]) {
+    writeFileSync(
+      join(contextDir, fname),
+      fname === '07-living-brief.md'
+        ? `# Living Brief\nActive repo: ${home}/Work/projects/fleet\n`
+        : `# ${fname}\n`,
+      { mode: 0o600 },
+    );
+  }
+  writeFileSync(
+    join(contextDir, 'meta.json'),
+    JSON.stringify({ worm: true, synthesized_at: new Date().toISOString(), layers: 7, secret_findings: 0 }),
+    { mode: 0o600 },
+  );
+  mkdirSync(join(home, '.skill-library', 'packs', 'fleet-ops', 'sidecar-guard'), { recursive: true });
+  writeFileSync(
+    join(home, '.skill-library', 'packs', 'fleet-ops', 'sidecar-guard', 'SKILL.md'),
+    '---\nname: sidecar-guard\ndescription: Enforces loopback Host/Origin checks and memory caps for Node sidecars.\n---\n',
+  );
+
   // Stub portable h2.py for deterministic recall testing
   mkdirSync(join(h2Root, 'library', 'coding', 'entries', '2026-11-30-sidecar-memory-cap'), { recursive: true });
   writeFileSync(
@@ -184,11 +215,13 @@ test('GET /api/harness and POST /api/harness/recall return SOTA baseline, Harnes
     HARNESS_HOME: process.env.HARNESS_HOME,
     UNIFIED_HARNESS_ROOT: process.env.UNIFIED_HARNESS_ROOT,
     HARNESS_SQUARED_ROOT: process.env.HARNESS_SQUARED_ROOT,
+    HARNESS_CONTEXT_DIR: process.env.HARNESS_CONTEXT_DIR,
   };
   process.env.HOME = fx.home;
   process.env.HARNESS_HOME = fx.home;
   process.env.UNIFIED_HARNESS_ROOT = fx.unifiedRoot;
   process.env.HARNESS_SQUARED_ROOT = fx.h2Root;
+  process.env.HARNESS_CONTEXT_DIR = join(fx.dir, 'context-portfolio');
   clearHarnessCaches();
 
   const srv = await startStandaloneServer({
@@ -228,6 +261,29 @@ test('GET /api/harness and POST /api/harness/recall return SOTA baseline, Harnes
     assert.equal(data.harnessSquared.proposals[0].title, 'Keep sidecar heap at 64MB');
     assert.ok(data.harnessSquared.swarmTrace.lines.length >= 1);
     assert.ok(data.harnessSquared.swarmTrace.lines[0].recalled.includes('2026-11-30-sidecar-memory-cap'));
+    assert.equal(data.contextPortfolio.worm, true);
+    assert.equal(data.contextPortfolio.layersExpected, 7);
+    assert.equal(data.contextPortfolio.layersPresent, 7);
+    assert.equal(data.contextPortfolio.ok, true);
+    assert.ok(data.contextPortfolio.briefPreview.includes('~/Work/projects/fleet'));
+    assert.equal(data.contextPortfolio.briefPreview.includes(fx.home), false);
+    assert.equal(data.promotionHealth.totalEntries, 1);
+    assert.equal(data.promotionHealth.pendingProposals, 1);
+    assert.ok(data.maturityScore);
+    assert.equal(typeof data.maturityScore.overall, 'number');
+    assert.equal(typeof data.maturityScore.dimensions.contextReadiness, 'number');
+    assert.ok(Array.isArray(data.recommendedSkills));
+    assert.ok(data.recommendedSkills.some((sk) => sk.name === 'sidecar-guard'));
+    assert.equal(JSON.stringify(data).includes(fx.home), false);
+
+    const matRes = await fetch(`${srv.url}/api/harness/maturity?dir=${encodeURIComponent(fx.unifiedRoot)}`);
+    assert.equal(matRes.status, 200);
+    const matJson = await matRes.json();
+    assert.equal(matJson.ok, true);
+    assert.equal(typeof matJson.maturityScore.overall, 'number');
+
+    const badMat = await fetch(`${srv.url}/api/harness/maturity?dir=${encodeURIComponent('../escape')}`);
+    assert.equal(badMat.status, 400);
 
     // Invalid swarm query param rejected cleanly
     const badSwarm = await fetch(`${srv.url}/api/harness?swarm=../escape`);
@@ -266,6 +322,7 @@ test('GET /api/harness and POST /api/harness/recall return SOTA baseline, Harnes
       ['/api/harness/recall', { query: 'sidecar', top: 3 }],
       ['/api/harness/sync', {}],
       ['/api/harness/radar', { topic: 'coding' }],
+      ['/api/harness/synthesize', {}],
     ]) {
       const csrfRes = await fetch(`${srv.url}${path}`, {
         method: 'POST',

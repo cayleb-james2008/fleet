@@ -10,7 +10,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const root = import.meta.dirname;
-const STAMP = "/* Hallmark · Fleet v2.0.0 · light + dark · self-hosted Geist */";
+const STAMP = "/* Hallmark · Fleet v2.1.0 · light + dark · self-hosted Geist */";
 
 function sidecarSingleFile(): Plugin {
   return {

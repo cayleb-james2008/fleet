@@ -1,6 +1,6 @@
 # Fleet: Multi-Agent Swarm Command Center
 
-Fleet v2.0.0 is a standalone and Antigravity-native command center for coordinating multi-agent engineering swarms across **Antigravity**, **OpenCode**, **Claude Code**, and **Hermes**.
+Fleet v2.1.0 is a standalone and Antigravity-native command center for coordinating multi-agent engineering swarms across **Antigravity**, **OpenCode**, **Claude Code**, and **Hermes**.
 
 It pairs a zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`) with a single-file React + TypeScript interface sized for a side pane. The UI is deliberately calm: three tabs that show what your agents are doing and tell you when they need you.
 
@@ -20,11 +20,18 @@ It pairs a zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`) wit
   <sub>Screenshots show a seeded demo session.</sub>
 </p>
 
-## What you see
+## Key Capabilities
 
-- **Progress**: **Needs your call** (answer an agent's question inline), the goal with a progress ring and step checklist, **Happening now** (tap an agent for its current focus, recent updates, and a guidance box), and **Visual progress** (scrub the screenshot timeline, compare earlier and latest, or open the full viewer).
-- **Team**: **Your squad** with pixel rank sprites, **Message your team**, and searchable **Updates** (`⌘K` / `Ctrl+K`).
-- **Harness**: sync status for Antigravity, OpenCode, Claude Code, and Hermes with **Sync all**, a **Research baseline** you can refresh and read in full, and **Lessons learned**.
+- **Progress**: Conditional **Needs your call** inline reply cards, goal & step checklist, single-row **Verification & Alignment** strip (contract/ledger progress, overlap status, cold-check status, cost per verified deliverable, hands-off ratio, boundary alerts), live **Happening now** worker activity, and **Visual progress** screenshot scrubber + compare slider.
+- **Team**: Active squad roster with owner-chain cues and slide-over detail sheets, team note composer, 1-click **Copy Live Handoff** (`POST /api/swarm/handoff`), and **Updates** feed with `Signal` / `All` filtering and subtle `Verified` / `Needs check` / `Overlap` / `Unbacked claim` / `Tamper warning` / `Boundary` badges.
+- **Harness**:
+  - **Cross-Harness Sync**: Live `harness-sync doctor --json` status across Antigravity, OpenCode, Claude Code, and Hermes with one-click **Sync all**.
+  - **Research Baseline & Lessons Learned**: Surfaces SOTA architectural guidance from `radar.json` and recent `EXPERIENCE.md` entries from Harness².
+  - **Personal Context (7-Layer Read-Only Portfolio)**: Displays `harness-context doctor --json` layer health and collapsible brief preview with one-click **Refresh Context** (`POST /api/harness/synthesize`).
+  - **Memory Promotion Health**: Tracks `h2.py audit --json` promoted-vs-logged ratio, pending proposals, and capability vs preference skill balance.
+  - **Suggested Skills**: Context-aware top-3 local skill recommendations (`recommendedSkills`) matched to the active swarm title/goal with one-click **Share to team**.
+  - **Workspace Readiness**: 6-dimension maturity scorecard (`GET /api/harness/maturity` / `harness-maturity --json`) and `.harness/goal.json` finish-line tracking.
+- **Institutional Signal, Economics & Ownership Telemetry**: Backend `computeInstitutionalSignal`, `computeSwarmEconomics`, `computeHandsOffMetrics`, and `computeOwnershipChain` detect concurrent non-verifier file overlaps, unverified `[done]` posts, verification-tampering/unbacked claims/self-approvals, boundary leaks, `.harness/contract.json` / `verify/*.tsv` progress (`O_NOFOLLOW`), cost per verified deliverable, and full worker-to-human ownership chains.
 - **Settings**: light (default), dark, or system theme, and a manual refresh.
 
 ## Installation

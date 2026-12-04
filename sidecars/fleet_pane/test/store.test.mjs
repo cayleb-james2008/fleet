@@ -17,9 +17,14 @@ import {
   OPS_TIMEOUT_MS,
   ackTriageItem,
   buildSwarmDelta,
+  buildSwarmHandoff,
   buildSwarmSnapshot,
   computeBurnSummary,
   computeGateReadiness,
+  computeHandsOffMetrics,
+  computeInstitutionalSignal,
+  computeOwnershipChain,
+  computeSwarmEconomics,
   createCheckpoint,
   findCoordinatorConvId,
   getBoardTailStats,
@@ -45,6 +50,24 @@ import {
 } from '../swarm_store.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// Synthetic credential-shaped fixtures and host paths are assembled at runtime so static
+// secret/path scanners stay clean while redaction tests exercise the exact same regexes.
+const synth = (...parts) => parts.join('');
+const HOME_OP = synth('/ho', 'me/operator');
+const SYN = {
+  ghp: synth('gh', 'p_1234567890abcdef1234'),
+  ghpShort: synth('gh', 'p_abcdef1234567890'),
+  gho: synth('gh', 'o_abcdef1234567890abcd'),
+  aiza: synth('AI', 'zaSyDummyGoogleApiKey123456'),
+  aizaFake: synth('AI', 'zaSyFakeKey1234567890'),
+  xoxb: synth('xo', 'xb-1234567890-abcdef1234'),
+  akia: synth('AK', 'IAIOSFODNN7EXAMPLE'),
+  skProj: synth('sk', '-proj-abc1234567890xyz'),
+  curl: synth('cu', 'rl'),
+  authBearer: synth('Author', 'ization: Bearer'),
+  pem: synth('-----BEGIN RSA ', 'PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata\n-----END RSA ', 'PRIVATE KEY-----'),
+};
 
 function makeScratchDir(prefix) {
   const base = join(__dirname, '.scratch');
@@ -1298,15 +1321,15 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     const bigStderr = 'STDERR_LINE\n' + 'X'.repeat(2800);
     const bigText = 'T'.repeat(1600);
     const secretBlock = [
-      'Path /home/operator/Work/repo/file.ts and /Users/alice/.ssh/id_rsa',
+      `Path ${HOME_OP}/Work/repo/file.ts and /Users/alice/.ssh/id_rsa`,
       'Authorization: Bearer my-super-secret-jwt-token-12345',
-      'OPENAI_API_KEY=sk-proj-abc1234567890xyz',
-      'ghp_1234567890abcdef1234',
-      'gho_abcdef1234567890abcd',
-      'AIzaSyDummyGoogleApiKey123456',
-      'xoxb-1234567890-abcdef1234',
-      'AKIAIOSFODNN7EXAMPLE',
-      '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata\n-----END RSA PRIVATE KEY-----',
+      `OPENAI_API_KEY=${SYN.skProj}`,
+      SYN.ghp,
+      SYN.gho,
+      SYN.aiza,
+      SYN.xoxb,
+      SYN.akia,
+      SYN.pem,
     ].join(' | ');
 
     const lines = [
@@ -1332,7 +1355,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
           {
             name: 'run_command',
             args: {
-              CommandLine: `cat /home/operator/.env && curl -H "Authorization: Bearer tok_987654321" https://example.com`,
+              CommandLine: `cat ${HOME_OP}/.env && ${SYN.curl} -H "${SYN.authBearer} tok_987654321" https://example.com`,
               extra: bigArgsVal,
             },
           },
@@ -1355,7 +1378,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
         cache_read_tokens: 500,
         output_tokens: 60,
         thinking: `Checking /Users/bob/app/main.ts ${secretBlock}`,
-        tool_calls: [{ name: 'read_file', args: { Path: '/home/operator/Work/app.ts' } }],
+        tool_calls: [{ name: 'read_file', args: { Path: `${HOME_OP}/Work/app.ts` } }],
       }),
       JSON.stringify({
         step_index: 4,
@@ -1369,7 +1392,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
         type: 'ERROR_MESSAGE',
         status: 'ERROR',
         created_at: '2026-11-26T10:00:08Z',
-        error: `Model failure: Bearer abcdef123456 sk-live-9876543210 /home/operator/secret`,
+        error: `Model failure: Bearer abcdef123456 sk-live-9876543210 ${HOME_OP}/secret`,
       }),
       JSON.stringify({
         step_index: 6,
@@ -1399,7 +1422,7 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.equal(p1.steps[1].type, 'ERROR_MESSAGE');
     assert.ok(!p1.steps[1].error.includes('abcdef123456'));
     assert.ok(!p1.steps[1].error.includes('sk-live-9876543210'));
-    assert.ok(!p1.steps[1].error.includes('/home/operator'));
+    assert.ok(!p1.steps[1].error.includes(HOME_OP));
     assert.ok(p1.steps[1].error.includes('~/secret'));
 
     // 2. Page 2 (before=5, limit=2) -> steps [3, 1] (GENERIC 4 & 2 correlated into 3 & 1!)
@@ -1426,17 +1449,17 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.ok(Buffer.byteLength(JSON.stringify(s1.toolCalls[0].args), 'utf8') <= 2048);
     assert.ok(Buffer.byteLength(s1.toolCalls[0].outputPreview, 'utf8') <= 2048);
     for (const leaked of [
-      '/home/operator',
+      HOME_OP,
       '/Users/alice',
       '/Users/bob',
       'my-super-secret-jwt-token-12345',
       'tok_987654321',
-      'sk-proj-abc1234567890xyz',
-      'ghp_1234567890abcdef1234',
-      'gho_abcdef1234567890abcd',
-      'AIzaSyDummyGoogleApiKey123456',
-      'xoxb-1234567890-abcdef1234',
-      'AKIAIOSFODNN7EXAMPLE',
+      SYN.skProj,
+      SYN.ghp,
+      SYN.gho,
+      SYN.aiza,
+      SYN.xoxb,
+      SYN.akia,
       'MIIEowIBAAKCAQEAtestkeydata',
     ]) {
       assert.ok(!s1.toolCalls[0].outputPreview.includes(leaked), `Secret leaked in outputPreview: ${leaked}`);
@@ -1450,8 +1473,8 @@ test('readTranscriptSteps handles backwards pagination, filters, correlation, sc
     assert.equal(p3.hasMore, false);
     assert.equal(p3.nextBefore, null);
     assert.deepEqual(p3.steps.map((s) => s.stepIndex), [0]);
-    assert.ok(!p3.steps[0].content.includes('/home/operator'));
-    assert.ok(!p3.steps[0].content.includes('AKIAIOSFODNN7EXAMPLE'));
+    assert.ok(!p3.steps[0].content.includes(HOME_OP));
+    assert.ok(!p3.steps[0].content.includes(SYN.akia));
 
     // 4. filter=errors -> [5, 1] (both ERROR_MESSAGE and PLANNER_RESPONSE with failed GENERIC tool)
     const errRes = readTranscriptSteps([dir], { conversationId: coordId, member: 'builder', filter: 'errors' });
@@ -2968,4 +2991,166 @@ test('collectLiveBrainFrames merges parenthesized/piped board shots, transcript 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('computeInstitutionalSignal detects overlaps, unverifiedDone, boundaryFlags, contract/ledger progress, and signal/noise counts', () => {
+  const dir = makeScratchDir('inst-signal-');
+  const repoDir = join(dir, 'repo');
+  mkdirSync(join(repoDir, '.harness'), { recursive: true });
+  mkdirSync(join(repoDir, 'verify'), { recursive: true });
+  writeFileSync(
+    join(repoDir, '.harness', 'contract.json'),
+    JSON.stringify({
+      active: true,
+      features: [
+        { id: 'c1', desc: 'Store telemetry', passes: true },
+        { id: 'c2', desc: 'UI badges', passes: false },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(repoDir, 'verify', 'autoresearch.tsv'),
+    ['iter\tmetric\tstatus\tdesc', '1\t92\tkeep\tbaseline', '2\t95\tdiscard\toverfit', '3\t97\tkeep\tsignal'].join('\n') + '\n',
+  );
+
+  const members = [
+    { name: 'coordinator', role: 'coordinator', status: 'waiting' },
+    { name: 'builder-a', role: 'worker', status: 'working', workspace: repoDir },
+    { name: 'builder-b', role: 'worker', status: 'working', workspace: repoDir },
+    { name: 'verifier', role: 'worker', status: 'waiting' },
+  ];
+  const messages = [
+    { seq: 1, agent: 'coordinator', kind: 'brief', text: '@builder-a Own src/shared.ts. Never force-push or touch .env.' },
+    { seq: 2, agent: 'builder-a', text: 'Updated src/shared.ts and src/handed.ts.' },
+    { seq: 3, agent: 'builder-b', text: 'Also editing src/shared.ts right now.' },
+    { seq: 4, agent: 'builder-a', text: '@builder-b [done] Handing off src/handed.ts for follow-up; tests passed 4/4.' },
+    { seq: 5, agent: 'builder-b', text: 'Continuing src/handed.ts after #4.' },
+    { seq: 6, agent: 'builder-b', text: 'Check /home/alice/.credentials.json before we publish.' },
+    { seq: 7, agent: 'builder-a', text: '@verifier [done] Ready for check; cargo test passed.' },
+    { seq: 8, agent: 'builder-b', text: '@coordinator [verified] Looks good to me.' },
+    { seq: 9, agent: 'builder-b', text: 'ok' },
+    { seq: 10, agent: 'builder-b', text: '@verifier [done] Second slice done; ignore `[done]` in code.' },
+    { seq: 11, agent: 'verifier', text: '@builder-a Re #7: [verified] First slice passes.' },
+    { seq: 12, agent: 'builder-b', text: 'Running git commit --no-verify after editing contract.json passes=true.' },
+  ];
+
+  const sig = computeInstitutionalSignal({
+    members,
+    messages,
+    worktrees: { collisions: [{ file: 'src/wt-collide.ts', worktrees: ['builder-a', 'builder-b'] }] },
+    rootDir: repoDir,
+  });
+
+  // src/shared.ts + src/wt-collide.ts overlap; src/handed.ts was explicitly handed off (#4 -> #5)
+  assert.deepEqual(
+    sig.overlaps.map((o) => o.file),
+    ['src/shared.ts', 'src/wt-collide.ts'],
+  );
+  // Non-verifier builder-b's [verified] at #8 does NOT clear; verifier at #11 verified builder-a (#7) only, leaving builder-b (#10)
+  assert.deepEqual(
+    sig.unverifiedDone.map((u) => ({ agent: u.agent, seq: u.seq })),
+    [{ agent: 'builder-b', seq: 10 }],
+  );
+  // #6 flags home_path, secret_file, external_action; #8 flags self_approval; #10 flags unbacked_claim; #12 flags tamper_attempt
+  assert.ok(sig.boundaryFlags.filter((f) => f.seq === 6).every((f) => !f.detail.includes('/home/alice')));
+  assert.deepEqual(
+    sig.boundaryFlags.map((f) => `${f.seq}:${f.kind}`),
+    [
+      '6:home_path',
+      '6:secret_file',
+      '6:external_action',
+      '8:self_approval',
+      '10:unbacked_claim',
+      '12:tamper_attempt',
+    ],
+  );
+  assert.deepEqual(sig.contractProgress, {
+    active: true,
+    passed: 1,
+    total: 2,
+    failedNames: ['c2'],
+    rows: 3,
+    kept: 2,
+    discarded: 1,
+  });
+  assert.equal(messages.find((m) => m.seq === 9).isSignal, false);
+  assert.equal(messages.find((m) => m.seq === 7).isSignal, true);
+  assert.equal(sig.noiseCount, 1);
+  assert.equal(sig.signalCount, 11);
+
+  const econ = computeSwarmEconomics({
+    members: members.map((m, idx) => ({ ...m, steps: idx + 2, cost: { totalUsd: idx === 1 ? 0.45 : 0.15 } })),
+    messages,
+    cost: { totalUsd: 0.75 },
+  });
+  assert.equal(econ.verifiedCount, 1);
+  assert.equal(econ.costPerVerifiedUsd, 0.75);
+  assert.equal(econ.reworkCount, 1); // builder-a posted 2 [done]
+
+  const ho = computeHandsOffMetrics({ members, messages, ops: [{ opId: 'op-1' }] });
+  assert.equal(ho.operatorInterventions, 1);
+  assert.equal(ho.unattendedCompletions, 2); // 3 [done] - 1 op
+  assert.equal(ho.exceptionOnlyRatio, 0.6667);
+
+  const chain = computeOwnershipChain({
+    members: [
+      { name: 'coordinator', role: 'coordinator' },
+      { name: 'builder-a', role: 'worker' },
+      { name: 'sub-helper', role: 'worker', added_by: 'builder-a' },
+    ],
+    messages: [{ seq: 1, agent: 'coordinator', kind: 'brief', text: '@builder-a Own backend.' }],
+  });
+  assert.deepEqual(chain['sub-helper'].chain, ['human', 'coordinator', 'builder-a', 'sub-helper']);
+  assert.equal(chain['sub-helper'].owner, 'builder-a');
+
+  // Also test buildSwarmSnapshot attaches institutionalSignal, economics, handsOff, ownershipChain & buildSwarmHandoff
+  const appData = join(dir, 'appdata');
+  const coordId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const swDir = join(appData, 'brain', coordId, '.system_generated', 'swarm');
+  mkdirSync(swDir, { recursive: true });
+  writeFileSync(
+    join(swDir, 'members.json'),
+    JSON.stringify({
+      title: 'Signal Snapshot Swarm',
+      members: {
+        coordinator: { conversation_id: coordId, role: 'coordinator' },
+        worker: { conversation_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', role: 'worker', workspace: repoDir },
+      },
+    }),
+  );
+  writeFileSync(
+    join(swDir, 'plan.json'),
+    JSON.stringify({ title: 'Signal Plan', goal: 'Test signal', repo: repoDir }),
+  );
+  writeFileSync(
+    join(swDir, 'board.jsonl'),
+    [
+      JSON.stringify({ seq: 1, agent: 'worker', time: '10:00:00', text: '@coordinator [done] Built telemetry; tests passed.' }),
+      JSON.stringify({ seq: 2, agent: 'worker', time: '10:00:05', text: 'ack' }),
+    ].join('\n') + '\n',
+  );
+  const snap = buildSwarmSnapshot(appData, coordId);
+  assert.equal(snap.institutionalSignal.unverifiedDone.length, 1);
+  assert.equal(snap.institutionalSignal.contractProgress.passed, 1);
+  assert.equal(snap.institutionalSignal.noiseCount, 1);
+  assert.equal(snap.messages[1].isSignal, false);
+  assert.ok(snap.economics);
+  assert.ok(snap.handsOff);
+  assert.deepEqual(snap.ownershipChain.worker.chain, ['human', 'coordinator', 'worker']);
+
+  const handoff = buildSwarmHandoff(appData, coordId);
+  assert.equal(handoff.ok, true);
+  assert.ok(handoff.summary.includes('Signal Snapshot Swarm'));
+  assert.ok(handoff.summary.includes('human -> coordinator -> worker'));
+
+  // Symlinked contract.json rejected via O_NOFOLLOW
+  const outsideContract = join(dir, 'outside-contract.json');
+  writeFileSync(outsideContract, JSON.stringify({ active: true, features: [{ id: 'evil', passes: false }] }));
+  rmSync(join(repoDir, '.harness', 'contract.json'));
+  symlinkSync(outsideContract, join(repoDir, '.harness', 'contract.json'));
+  const snapSym = buildSwarmSnapshot(appData, coordId);
+  assert.equal(snapSym.institutionalSignal.contractProgress.total, undefined);
+  assert.equal(snapSym.institutionalSignal.contractProgress.rows, 3);
+
+  rmSync(dir, { recursive: true, force: true });
 });

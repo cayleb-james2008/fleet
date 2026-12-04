@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AgentDetailSheet } from "@/components/AgentDetailSheet";
+import { Pill } from "@/components/kibo-ui/pill";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
 import { RankAvatar } from "@/components/RankAvatar";
 import { AvatarStack } from "@/components/kibo-ui/avatar-stack";
@@ -44,6 +45,18 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
   const totalCount = tasks.length;
   const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : workingMembers.length > 0 ? 50 : 100;
   const allDone = totalCount > 0 && doneCount === totalCount && workingMembers.length === 0;
+  const signal = snap.institutionalSignal;
+  const overlaps = signal?.overlaps || [];
+  const unverifiedDone = signal?.unverifiedDone || [];
+  const boundaryFlags = signal?.boundaryFlags || [];
+  const contract = signal?.contractProgress;
+  const contractTotal = typeof contract?.total === "number" ? contract.total : 0;
+  const contractPassed = typeof contract?.passed === "number" ? contract.passed : 0;
+  const ledgerRows = typeof contract?.rows === "number" ? contract.rows : 0;
+  const ledgerKept = typeof contract?.kept === "number" ? contract.kept : 0;
+  const economics = snap.economics;
+  const handsOff = snap.handsOff;
+  const showAlignmentStrip = Boolean(signal || economics || handsOff || members.length > 0);
 
   const [tasksOpen, setTasksOpen] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -225,6 +238,66 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
             {tasksOpen ? <ChevronUp className="size-4" strokeWidth={1.5} /> : <ChevronDown className="size-4" strokeWidth={1.5} />}
           </span>
         </button>
+
+        {showAlignmentStrip && (
+          <div
+            data-testid="progress-alignment-strip"
+            className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-3.5 py-2"
+          >
+            {contractTotal > 0 ? (
+              <Pill variant={contractPassed === contractTotal ? "success" : "secondary"}>
+                <span>
+                  Checks {contractPassed}/{contractTotal}
+                </span>
+              </Pill>
+            ) : ledgerRows > 0 ? (
+              <Pill variant="secondary">
+                <span>
+                  Ledger {ledgerKept}/{ledgerRows} kept
+                </span>
+              </Pill>
+            ) : null}
+            <Pill variant={overlaps.length > 0 ? "warning" : "success"}>
+              <span>{overlaps.length > 0 ? `Overlap · ${overlaps.length}` : "No overlaps"}</span>
+            </Pill>
+            <Pill
+              variant={
+                unverifiedDone.length > 0
+                  ? "warning"
+                  : snap.gateReadiness?.state === "ready"
+                    ? "success"
+                    : "secondary"
+              }
+            >
+              <span>
+                {unverifiedDone.length > 0
+                  ? `Waiting cold check · ${unverifiedDone.length}`
+                  : snap.gateReadiness?.state === "ready"
+                    ? "Cold-checked"
+                    : "Cold check idle"}
+              </span>
+            </Pill>
+            {economics && (
+              <Pill variant="secondary">
+                <span>
+                  {economics.costPerVerifiedUsd != null
+                    ? `$${economics.costPerVerifiedUsd.toFixed(2)} / verified`
+                    : `${economics.verifiedCount} verified`}
+                </span>
+              </Pill>
+            )}
+            {handsOff && (
+              <Pill variant="secondary">
+                <span>{`Hands-off ${Math.round((handsOff.exceptionOnlyRatio || 0) * 100)}%`}</span>
+              </Pill>
+            )}
+            {boundaryFlags.length > 0 && (
+              <Pill variant="warning">
+                <span>Boundary Alert · {boundaryFlags.length}</span>
+              </Pill>
+            )}
+          </div>
+        )}
 
         {tasksOpen && (
           <motion.div

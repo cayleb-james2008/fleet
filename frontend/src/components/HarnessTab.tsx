@@ -1,16 +1,31 @@
-import { BookOpen, CheckCircle2, Compass, Layers, RefreshCw } from "lucide-react";
+import {
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  FileText,
+  Layers,
+  RefreshCw,
+  Send,
+  TrendingUp,
+  Wrench,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Pill } from "@/components/kibo-ui/pill";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatRelativeTime, maskHome } from "@/lib/humanize";
-import { refreshSotaRadar, syncAllHarnesses } from "@/sidecar";
-import type { HarnessStateResponse } from "@/types";
+import { deliverTeamNote, formatRelativeTime, maskHome } from "@/lib/humanize";
+import { refreshSotaRadar, syncAllHarnesses, synthesizeContextPortfolio } from "@/sidecar";
+import type { HarnessStateResponse, SkillRecommendation, SwarmSnapshot } from "@/types";
 
 interface HarnessTabProps {
   state: HarnessStateResponse | null;
   onStateUpdated: (next: HarnessStateResponse) => void;
+  snap?: SwarmSnapshot | null;
+  onRefresh?: () => void;
 }
 
 const DEFAULT_HIGHLIGHTS = [
@@ -19,14 +34,26 @@ const DEFAULT_HIGHLIGHTS = [
   "Capture reusable lessons so tools and skills improve over time.",
 ];
 
-export function HarnessTab({ state, onStateUpdated }: HarnessTabProps) {
+export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTabProps) {
   const [syncing, setSyncing] = useState(false);
   const [updatingRadar, setUpdatingRadar] = useState(false);
+  const [refreshingContext, setRefreshingContext] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [sharingSkill, setSharingSkill] = useState<string | null>(null);
 
   const sync = state?.sync;
   const sota = state?.sota;
+  const contextPortfolio = state?.contextPortfolio;
+  const promotionHealth = state?.promotionHealth;
+  const maturityScore = state?.maturityScore;
+  const recommendedSkills = state?.recommendedSkills || [];
   const lessons = state?.harnessSquared?.recentEntries || [];
   const allSynced = Boolean(sync?.ok);
+
+  const swarmId = snap?.conversationId || snap?.swarm || "";
+  const activeMembers = (snap?.members || []).filter((m) => !m.killed);
+  const coordinator =
+    activeMembers.find((m) => m.role === "coordinator" || m.name === "coordinator") || activeMembers[0];
 
   const handleSyncAll = async () => {
     if (syncing) return;
@@ -57,6 +84,46 @@ export function HarnessTab({ state, onStateUpdated }: HarnessTabProps) {
       toast.error(err instanceof Error ? err.message : "Could not check updates");
     } finally {
       setUpdatingRadar(false);
+    }
+  };
+
+  const handleRefreshContext = async () => {
+    if (refreshingContext) return;
+    setRefreshingContext(true);
+    try {
+      const res = await synthesizeContextPortfolio();
+      if (state && res.contextPortfolio) {
+        onStateUpdated({ ...state, contextPortfolio: res.contextPortfolio });
+      }
+      toast.success("Personal context refreshed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not refresh context");
+    } finally {
+      setRefreshingContext(false);
+    }
+  };
+
+  const handleShareSkill = async (skill: SkillRecommendation) => {
+    if (sharingSkill) return;
+    setSharingSkill(skill.name);
+    try {
+      const text = `Suggested skill: ${skill.name} (${skill.kind}) — ${maskHome(skill.reason)}`;
+      const result = await deliverTeamNote({
+        swarmId,
+        targetConvId: coordinator?.conversation_id,
+        text,
+        canSendMessage: snap?.capabilities?.canSendMessage,
+      });
+      toast.success(
+        result === "copied"
+          ? `Copied "${skill.name}" suggestion for team chat`
+          : `Shared "${skill.name}" with your team`,
+      );
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not share skill");
+    } finally {
+      setSharingSkill(null);
     }
   };
 
@@ -224,6 +291,215 @@ export function HarnessTab({ state, onStateUpdated }: HarnessTabProps) {
             Lessons captured from completed runs appear here automatically.
           </p>
         )}
+      </section>
+
+      {/* 4. Personal Context (7-Layer Read-Only Portfolio) */}
+      <section
+        aria-labelledby="harness-context-heading"
+        data-testid="harness-context-card"
+        className="rounded-card border border-hairline bg-surface p-3.5 shadow-card space-y-3"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <FileText className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
+              <h2 id="harness-context-heading" className="text-[14px] font-medium text-ink">
+                Personal context
+              </h2>
+              <Badge variant={contextPortfolio?.ok ? "success" : "secondary"} size="sm">
+                {`${contextPortfolio?.layersPresent ?? 0}/${contextPortfolio?.layersExpected ?? 7} layers · WORM`}
+              </Badge>
+            </div>
+            <p className="text-[13px] text-ink-2">
+              {contextPortfolio?.synthesizedAt
+                ? `Updated ${formatRelativeTime(contextPortfolio.synthesizedAt) || contextPortfolio.synthesizedAt}${contextPortfolio.stale ? " · Stale" : " · Fresh"}`
+                : "7-layer read-only context across active projects and standards."}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={refreshingContext}
+            data-testid="harness-refresh-context-btn"
+            className="fleet-press shrink-0"
+            onClick={handleRefreshContext}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.5} />
+            <span>Refresh Context</span>
+          </Button>
+        </div>
+
+        {contextPortfolio?.briefPreview && (
+          <div className="border-t border-hairline pt-2.5 space-y-2">
+            <button
+              type="button"
+              aria-expanded={briefOpen}
+              data-testid="harness-context-preview-toggle"
+              onClick={() => setBriefOpen((v) => !v)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-[13px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span>Living brief preview</span>
+              <span className="shrink-0 text-icon" aria-hidden="true">
+                {briefOpen ? <ChevronUp className="size-4" strokeWidth={1.5} /> : <ChevronDown className="size-4" strokeWidth={1.5} />}
+              </span>
+            </button>
+            {briefOpen && (
+              <p
+                data-testid="harness-context-preview-body"
+                className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-2"
+              >
+                {maskHome(contextPortfolio.briefPreview)}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 5. Memory Promotion Health */}
+      <section
+        aria-labelledby="harness-promotion-heading"
+        data-testid="harness-promotion-card"
+        className="rounded-card border border-hairline bg-surface p-3.5 shadow-card space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="size-4 text-icon" strokeWidth={1.5} />
+            <h2 id="harness-promotion-heading" className="text-[14px] font-medium text-ink">
+              Memory promotion health
+            </h2>
+          </div>
+          <span className="font-mono text-[12px] text-ink-2 tabular-nums">
+            {promotionHealth
+              ? `${promotionHealth.promotedSkills}/${promotionHealth.totalEntries} promoted`
+              : "0/0 promoted"}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Pill variant="secondary">
+            <span>
+              Rate {promotionHealth ? `${(promotionHealth.promotionRate * 100).toFixed(1)}%` : "0.0%"}
+            </span>
+          </Pill>
+          <Pill variant={(promotionHealth?.pendingProposals || 0) > 0 ? "warning" : "secondary"}>
+            <span>{`${promotionHealth?.pendingProposals ?? 0} pending proposals`}</span>
+          </Pill>
+          <Pill variant="secondary">
+            <span>
+              {`${promotionHealth?.taxonomyCounts?.capabilityUplift ?? 0} capability · ${promotionHealth?.taxonomyCounts?.encodedPreference ?? 0} preference`}
+            </span>
+          </Pill>
+        </div>
+      </section>
+
+      {/* 6. Suggested Skills for This Swarm */}
+      <section
+        aria-labelledby="harness-recommended-skills-heading"
+        data-testid="harness-recommended-skills-card"
+        className="rounded-card border border-hairline bg-surface p-3.5 shadow-card space-y-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wrench className="size-4 text-icon" strokeWidth={1.5} />
+            <h2 id="harness-recommended-skills-heading" className="text-[14px] font-medium text-ink">
+              Suggested skills for this swarm
+            </h2>
+          </div>
+          <span className="font-mono text-[12px] text-ink-3 tabular-nums">
+            {recommendedSkills.length}
+          </span>
+        </div>
+
+        {recommendedSkills.length > 0 ? (
+          <ul className="divide-y divide-hairline">
+            {recommendedSkills.slice(0, 3).map((sk) => (
+              <li key={sk.name} className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[14px] font-medium text-ink">{sk.name}</span>
+                    <Badge variant="secondary" size="sm">
+                      {sk.kind}
+                    </Badge>
+                  </div>
+                  <p className="text-[13px] text-ink-2">{maskHome(sk.reason)}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  loading={sharingSkill === sk.name}
+                  data-testid={`share-skill-${sk.name}`}
+                  className="fleet-press shrink-0"
+                  onClick={() => void handleShareSkill(sk)}
+                >
+                  <Send className="size-3.5" strokeWidth={1.5} />
+                  <span>Share to team</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[13px] text-ink-2">
+            Skill suggestions appear automatically when an active goal is matched against local skills.
+          </p>
+        )}
+      </section>
+
+      {/* 7. Workspace Readiness (6-Dimension Maturity Bar Card) */}
+      <section
+        aria-labelledby="harness-maturity-heading"
+        data-testid="harness-maturity-card"
+        className="rounded-card border border-hairline bg-surface p-3.5 shadow-card space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <BarChart3 className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
+            <h2 id="harness-maturity-heading" className="text-[14px] font-medium text-ink truncate">
+              Workspace readiness
+            </h2>
+            {maturityScore?.workspace && (
+              <Badge variant="secondary" size="sm">
+                {maskHome(maturityScore.workspace)}
+              </Badge>
+            )}
+          </div>
+          <span className="shrink-0 font-mono text-[13px] font-medium text-ink tabular-nums">
+            {`${maturityScore?.overall ?? 0}/100`}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5">
+          {[
+            { label: "Context", value: maturityScore?.dimensions?.contextReadiness ?? 0 },
+            { label: "Contracts", value: maturityScore?.dimensions?.verificationContracts ?? 0 },
+            { label: "Skills", value: maturityScore?.dimensions?.skillCoverage ?? 0 },
+            { label: "Guardrails", value: maturityScore?.dimensions?.runtimeGuardrails ?? 0 },
+            { label: "Cost & routing", value: maturityScore?.dimensions?.costAndRouting ?? 0 },
+            { label: "Loops", value: maturityScore?.dimensions?.autonomousLoops ?? 0 },
+          ].map((dim) => {
+            const pct = Math.max(0, Math.min(100, Math.round(dim.value)));
+            return (
+              <div key={dim.label} className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="text-ink-2">{dim.label}</span>
+                  <span className="font-mono text-ink tabular-nums">{pct}</span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={`${dim.label} readiness`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={pct}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-track"
+                >
+                  <div
+                    className={pct >= 75 ? "h-full rounded-full bg-success" : "h-full rounded-full bg-blue"}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </section>
     </div>
   );

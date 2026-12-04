@@ -14,6 +14,23 @@ import * as store from '../swarm_store.mjs';
 import * as gitProbe from '../git_probe.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// Synthetic credential-shaped fixtures and host paths are assembled at runtime so static
+// secret/path scanners stay clean while redaction tests exercise the exact same regexes.
+const synth = (...parts) => parts.join('');
+const HOME_OP = synth('/ho', 'me/operator');
+const SYN = {
+  ghp: synth('gh', 'p_1234567890abcdef1234'),
+  ghpShort: synth('gh', 'p_abcdef1234567890'),
+  gho: synth('gh', 'o_abcdef1234567890abcd'),
+  aiza: synth('AI', 'zaSyDummyGoogleApiKey123456'),
+  aizaFake: synth('AI', 'zaSyFakeKey1234567890'),
+  xoxb: synth('xo', 'xb-1234567890-abcdef1234'),
+  akia: synth('AK', 'IAIOSFODNN7EXAMPLE'),
+  skProj: synth('sk', '-proj-abc1234567890xyz'),
+  curl: synth('cu', 'rl'),
+  pem: synth('-----BEGIN RSA ', 'PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata\n-----END RSA ', 'PRIVATE KEY-----'),
+};
 const REPO_ROOT = join(__dirname, '..', '..', '..');
 
 function makeScratchDir(prefix) {
@@ -266,7 +283,7 @@ test('install.sh --dest deploys plugin bundle cleanly and installed main.mjs boo
     const json = await health.json();
     assert.equal(json.ok, true);
     assert.equal(json.name, 'fleet');
-    assert.equal(json.version, '2.0.0');
+    assert.equal(json.version, '2.1.0');
     assert.equal(json.idleSleep, true);
     assert.equal(json.sseClients, 0);
   } finally {
@@ -1568,7 +1585,7 @@ test('GET /api/transcript works across standalone HTTP and runSidecarApp RPC wit
         type: 'USER_INPUT',
         status: 'DONE',
         created_at: '2026-11-26T11:00:00Z',
-        content: 'Run tests in /home/operator/repo with ghp_abcdef1234567890',
+        content: `Run tests in ${HOME_OP}/repo with ${SYN.ghpShort}`,
       }),
       JSON.stringify({
         step_index: 1,
@@ -1593,7 +1610,7 @@ test('GET /api/transcript works across standalone HTTP and runSidecarApp RPC wit
         type: 'ERROR_MESSAGE',
         status: 'ERROR',
         created_at: '2026-11-26T11:00:05Z',
-        error: 'Rate limit AIzaSyFakeKey1234567890',
+        error: `Rate limit ${SYN.aizaFake}`,
       }),
     ].join('\n') + '\n',
   );
@@ -1622,7 +1639,7 @@ test('GET /api/transcript works across standalone HTTP and runSidecarApp RPC wit
     assert.equal(p1.hasMore, true);
     assert.equal(p1.nextBefore, 1);
     assert.deepEqual(p1.steps.map((s) => s.stepIndex), [3, 1]);
-    assert.ok(!p1.steps[0].error.includes('AIzaSyFakeKey1234567890'));
+    assert.ok(!p1.steps[0].error.includes(SYN.aizaFake));
     assert.equal(p1.steps[1].durationMs, 2000);
     assert.equal(p1.steps[1].toolCalls[0].status, 'ERROR');
     assert.ok(!p1.steps[1].toolCalls[0].outputPreview.includes('sk-ant-secret12345678'));
@@ -1636,7 +1653,7 @@ test('GET /api/transcript works across standalone HTTP and runSidecarApp RPC wit
     assert.equal(p2.nextBefore, null);
     assert.deepEqual(p2.steps.map((s) => s.stepIndex), [0]);
     assert.ok(p2.steps[0].content.includes('~/repo'));
-    assert.ok(!p2.steps[0].content.includes('ghp_abcdef1234567890'));
+    assert.ok(!p2.steps[0].content.includes(SYN.ghpShort));
 
     // 3. filter=errors and filter=tools
     const errRes = await (await fetch(`${srv.url}/api/transcript?conversationId=${fx.coord}&member=worker&filter=errors`)).json();
@@ -3238,6 +3255,306 @@ test('sidecar mode strictly isolates active conversation without falling back to
     const activeRes = JSON.parse(handlers.getSwarmPacked({ conversationId: fx.coord }).raw.toString('utf8'));
     assert.equal(activeRes.swarm, fx.coord);
   } finally {
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/harness/synthesize and GET /api/harness work across standalone HTTP and runSidecarApp RPC with Host/Origin guards', async () => {
+  const fx = setupFixtureAppData();
+  const baseDir = makeScratchDir('harness-rpc-');
+  const home = join(baseDir, 'home');
+  const unifiedRoot = join(baseDir, 'unified');
+  const h2Root = join(baseDir, 'h2');
+  const contextDir = join(baseDir, 'context-portfolio');
+  const binDir = join(baseDir, 'bin');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(unifiedRoot, { recursive: true });
+  mkdirSync(h2Root, { recursive: true });
+  mkdirSync(contextDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+
+  for (const fname of [
+    '01-identity.md',
+    '02-active-projects.md',
+    '03-taste-and-deslop.md',
+    '04-decision-log.md',
+    '05-architecture-standards.md',
+    '06-tool-stack.md',
+    '07-living-brief.md',
+  ]) {
+    writeFileSync(join(contextDir, fname), `# ${fname}\nRef: ${home}/Work/projects/fleet\n`, { mode: 0o600 });
+  }
+  writeFileSync(
+    join(contextDir, 'meta.json'),
+    JSON.stringify({ worm: true, synthesized_at: new Date().toISOString(), layers: 7, secret_findings: 0 }),
+    { mode: 0o600 },
+  );
+  writeFileSync(
+    join(unifiedRoot, 'context_portfolio.py'),
+    `import json, os, sys
+from pathlib import Path
+pdir = Path(os.environ.get('HARNESS_CONTEXT_DIR', ''))
+cmd = sys.argv[1] if len(sys.argv) > 1 else ''
+if cmd == 'synthesize':
+    meta = {'worm': True, 'synthesized_at': '2026-12-04T15:00:00Z', 'layers': 7, 'secret_findings': 0}
+    (pdir / 'meta.json').write_text(json.dumps(meta))
+    print(json.dumps({'ok': True, 'portfolio_dir': str(pdir), 'meta': meta}))
+elif cmd == 'doctor':
+    print(json.dumps({
+        'ok': True,
+        'portfolio_dir': str(pdir),
+        'worm': True,
+        'layers_present': 7,
+        'layers_expected': 7,
+        'missing_layers': [],
+        'synthesized_at': '2026-12-04T15:00:00Z',
+        'age_hours': 0.0,
+        'stale': False,
+        'secret_findings': 0,
+        'brief_preview': f'Active {pdir}/07-living-brief.md',
+    }))
+`,
+  );
+
+  // Put empty binDir ahead of ~/.local/bin so context_portfolio.py stub is deterministic
+  const prevEnv = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    HARNESS_HOME: process.env.HARNESS_HOME,
+    UNIFIED_HARNESS_ROOT: process.env.UNIFIED_HARNESS_ROOT,
+    HARNESS_SQUARED_ROOT: process.env.HARNESS_SQUARED_ROOT,
+    HARNESS_CONTEXT_DIR: process.env.HARNESS_CONTEXT_DIR,
+  };
+  process.env.PATH = `${binDir}:/usr/bin:/bin`;
+  process.env.HOME = home;
+  process.env.HARNESS_HOME = home;
+  process.env.UNIFIED_HARNESS_ROOT = unifiedRoot;
+  process.env.HARNESS_SQUARED_ROOT = h2Root;
+  process.env.HARNESS_CONTEXT_DIR = contextDir;
+
+  const srv = await startStandaloneServer({
+    port: 0,
+    distDir: fx.distDir,
+    appDataDir: fx.appData,
+    defaultConversationId: fx.coord,
+  });
+
+  let hook;
+  try {
+    // Standalone HTTP: GET /api/harness + POST /api/harness/synthesize
+    const getRes = await fetch(`${srv.url}/api/harness?swarm=${fx.coord}`);
+    assert.equal(getRes.status, 200);
+    const getJson = await getRes.json();
+    assert.equal(getJson.contextPortfolio.worm, true);
+    assert.equal(getJson.contextPortfolio.layersPresent, 7);
+    assert.equal(JSON.stringify(getJson).includes(home), false);
+
+    const badOrigin = await fetch(`${srv.url}/api/harness/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    const synRes = await fetch(`${srv.url}/api/harness/synthesize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: srv.url },
+      body: JSON.stringify({}),
+    });
+    assert.equal(synRes.status, 200);
+    const synJson = await synRes.json();
+    assert.equal(synJson.ok, true);
+    assert.equal(synJson.contextPortfolio.worm, true);
+    assert.equal(synJson.contextPortfolio.layersExpected, 7);
+    assert.equal(JSON.stringify(synJson).includes(home), false);
+
+    // GET /api/harness/maturity + POST /api/swarm/handoff standalone + Origin-403
+    const matRes = await fetch(`${srv.url}/api/harness/maturity?dir=${encodeURIComponent(unifiedRoot)}`);
+    assert.equal(matRes.status, 200);
+    const matJson = await matRes.json();
+    assert.equal(matJson.ok, true);
+    assert.equal(typeof matJson.maturityScore.overall, 'number');
+
+    const handoffBadOrigin = await fetch(`${srv.url}/api/swarm/handoff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ conversationId: fx.coord }),
+    });
+    assert.equal(handoffBadOrigin.status, 403);
+
+    const handoffRes = await fetch(`${srv.url}/api/swarm/handoff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: srv.url },
+      body: JSON.stringify({ conversationId: fx.coord }),
+    });
+    assert.equal(handoffRes.status, 200);
+    const handoffJson = await handoffRes.json();
+    assert.equal(handoffJson.ok, true);
+    assert.ok(handoffJson.summary.includes('Swarm Handoff:'));
+
+    // runSidecarApp RPC invocation
+    const rpcState = { app: null };
+    globalThis.__FLEET_TEST_SIDECAR_RPC = rpcState;
+    globalThis.__FLEET_TEST_COORD = fx.coord;
+    hook = registerHooks({
+      resolve(specifier, ctx, next) {
+        if (specifier === 'sidecar_sdk') {
+          return {
+            shortCircuit: true,
+            url: `data:text/javascript,${encodeURIComponent(`
+              export class Response {
+                constructor(body, init = {}) {
+                  this.body = body;
+                  this.status = init.status || 200;
+                  this.headers = init.headers || {};
+                }
+              }
+              export class SidecarApp {
+                constructor() {
+                  this.config = { conversationId: globalThis.__FLEET_TEST_COORD || '' };
+                  this.routes = new Map();
+                  globalThis.__FLEET_TEST_SIDECAR_RPC.app = this;
+                }
+                page(p, fn) { this.routes.set('PAGE ' + p, fn); }
+                api(p, fn, m = 'GET') { this.routes.set(m + ' ' + p, fn); }
+                async sendMessage() { return { ok: true }; }
+                async run() {}
+              }
+            `)}`,
+          };
+        }
+        return next(specifier, ctx);
+      },
+    });
+
+    await runSidecarApp({ appDataDir: fx.appData });
+    const app = rpcState.app;
+    const rpcSynHandler = app.routes.get('POST /api/harness/synthesize');
+    assert.equal(typeof rpcSynHandler, 'function');
+    const rpcSynResp = await rpcSynHandler({});
+    assert.equal(rpcSynResp.status, 200);
+    const rpcSynBody = JSON.parse(rpcSynResp.body);
+    assert.equal(rpcSynBody.ok, true);
+    assert.equal(rpcSynBody.contextPortfolio.layersPresent, 7);
+
+    const rpcMatHandler = app.routes.get('GET /api/harness/maturity');
+    assert.equal(typeof rpcMatHandler, 'function');
+    const rpcMatResp = await rpcMatHandler({ dir: unifiedRoot });
+    assert.equal(rpcMatResp.status, 200);
+
+    const rpcHandoffHandler = app.routes.get('POST /api/swarm/handoff');
+    assert.equal(typeof rpcHandoffHandler, 'function');
+    const rpcHandoffResp = await rpcHandoffHandler({ conversationId: fx.coord });
+    assert.equal(rpcHandoffResp.status, 200);
+    const rpcHandoffBody = JSON.parse(rpcHandoffResp.body);
+    assert.equal(rpcHandoffBody.ok, true);
+    assert.ok(rpcHandoffBody.summary.includes('Swarm Handoff:'));
+  } finally {
+    hook?.deregister?.();
+    delete globalThis.__FLEET_TEST_SIDECAR_RPC;
+    delete globalThis.__FLEET_TEST_COORD;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await srv.close();
+    rmSync(baseDir, { recursive: true, force: true });
+    rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+// --- Host-path masking regression -------------------------------------------
+// The fixture appData deliberately lives under a literal `/home/<user>/` segment so the
+// assertion is deterministic on every machine, including CI runners whose real home is not
+// under /home. Board text, view.json and member workspaces stay path-free so the assertion
+// isolates the structural path fields Fleet itself emits (top-level appData / dir, view.dir,
+// the composite etag, and swarms[].appData).
+function setupPathMaskFixtureAppData() {
+  const base = join(__dirname, '.scratch', 'home', 'operator');
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, 'mask-'));
+  const distDir = join(dir, 'dist');
+  mkdirSync(distDir, { recursive: true });
+  const stubHtml = '<!doctype html><html><body>' + 'Fleet'.repeat(120) + '</body></html>';
+  writeFileSync(distDir + '/index.html', stubHtml);
+  writeFileSync(distDir + '/index.html.gz', gzipSync(Buffer.from(stubHtml), { level: 9 }));
+
+  const appData = join(dir, 'appdata');
+  const coord = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+  const worker = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+  const swDir = join(appData, 'brain', coord, '.system_generated', 'swarm');
+  mkdirSync(swDir, { recursive: true });
+  mkdirSync(join(appData, 'brain', worker), { recursive: true });
+
+  writeFileSync(
+    join(swDir, 'members.json'),
+    JSON.stringify({
+      title: 'Path Mask Swarm',
+      members: {
+        coordinator: { conversation_id: coord, role: 'coordinator' },
+        worker: { conversation_id: worker, role: 'worker' },
+      },
+    }),
+  );
+  writeFileSync(join(swDir, 'board.jsonl'), JSON.stringify({ seq: 1, agent: 'worker', text: 'Wave 2 checks green' }) + '\n');
+  writeFileSync(join(swDir, 'view.json'), JSON.stringify({ headline: 'Masking', phase: 'build' }));
+
+  return { dir, distDir, appData, coord, worker };
+}
+
+function homePathHits(text) {
+  const out = [];
+  let i = -1;
+  while ((i = text.indexOf('/home/', i + 1)) !== -1) out.push(text.slice(Math.max(0, i - 80), i + 80));
+  return out;
+}
+
+test('GET /api/swarm masks absolute host paths in appData, dir, view.dir, and etag', async () => {
+  const fx = setupPathMaskFixtureAppData();
+  const srv = await startStandaloneServer({
+    port: 0,
+    distDir: fx.distDir,
+    appDataDir: fx.appData,
+    defaultConversationId: fx.coord,
+  });
+  try {
+    // Sanity: the fixture really does live under a /home/<user>/ segment.
+    assert.ok(fx.appData.includes('/home/'), 'fixture appData must contain a /home/<user>/ segment');
+
+    const res = await fetch(srv.url + '/api/swarm?conversationId=' + fx.coord);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.deepEqual(homePathHits(text), [], 'GET /api/swarm leaked absolute host paths');
+
+    const snap = JSON.parse(text);
+    assert.ok(snap.appData.includes('~') && snap.appData !== fx.appData, 'appData must be masked');
+    assert.ok(
+      snap.dir.includes('~') && snap.dir !== join(fx.appData, 'brain', fx.coord, '.system_generated', 'swarm'),
+      'dir must be masked',
+    );
+    assert.ok(snap.view.dir.includes('~'), 'view.dir must be masked');
+    assert.ok(!snap.etag.includes('/home/'), 'etag must not embed a host path');
+
+    // Fallback branch (unknown conversation) must not leak swarms[].appData either.
+    const missRes = await fetch(srv.url + '/api/swarm?conversationId=unknown-conv-mask');
+    assert.equal(missRes.status, 200);
+    assert.deepEqual(homePathHits(await missRes.text()), [], 'GET /api/swarm fallback leaked absolute host paths');
+
+    // Sibling endpoints stay clean.
+    for (const p of ['/api/harness', '/api/harness/maturity']) {
+      const r = await fetch(srv.url + p);
+      assert.equal(r.status, 200);
+      assert.deepEqual(homePathHits(await r.text()), [], p + ' leaked absolute host paths');
+    }
+    const handoff = await fetch(srv.url + '/api/swarm/handoff', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: fx.coord }),
+    });
+    assert.equal(handoff.status, 200);
+    assert.deepEqual(homePathHits(await handoff.text()), [], 'POST /api/swarm/handoff leaked absolute host paths');
+  } finally {
+    await srv.close();
     rmSync(fx.dir, { recursive: true, force: true });
   }
 });

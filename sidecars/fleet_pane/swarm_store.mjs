@@ -595,7 +595,7 @@ export function oneLine(s, maxLen = 96) {
   return out.length > maxLen ? `${out.slice(0, maxLen - 1).trimEnd()}…` : out;
 }
 
-const maskHomePath = (s) => safeStr(s).replace(/\/(?:home|Users)\/[^/\s"'`]+(\/|$)/g, (_, sepCh) => `~${sepCh}`);
+export const maskHomePath = (s) => safeStr(s).replace(/\/(?:home|Users)\/[^/\s"'`]+(\/|$)/g, (_, sepCh) => `~${sepCh}`);
 
 function describeToolCall(tc) {
   const name = safeStr(tc?.name);
@@ -1992,8 +1992,11 @@ function readView(appData, id, dir, narrator) {
     }
   }
   const { json, mtime, error } = parseViewJson(vdir, jf);
+  // `source` fully determines `vdir` (swarm dir vs narrator swarm_view), so it is a
+  // path-free, equally discriminating etag component. Embedding `vdir` leaked the
+  // absolute host path to clients through every snapshot etag.
   return {
-    etag: `${vdir}|${jf.mtime}:${jf.size}`,
+    etag: `${source}|${jf.mtime}:${jf.size}`,
     view: {
       exists: jf.size >= 0,
       dir: vdir,
@@ -3820,6 +3823,845 @@ export function computeGateReadiness(messages, triage = [], { precomputed = null
   };
 }
 
+const SIGNAL_CODE_FILE_RE = /`([A-Za-z0-9._-]+\.(?:mjs|cjs|js|jsx|ts|tsx|py|rs|go|md|json|css|html|sh|yml|yaml|toml|sql))`/g;
+const SIGNAL_PATH_RE = /(?:^|[\s`"'(\[])((?:\/|~\/|\.\.?\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.[A-Za-z0-9]{1,10})(?::\d+(?::\d+)?)?(?=\.(?:\s|$)|$|\s|[`"'),:;\]])/g;
+const SIGNAL_TOOL_FILE_RE = /\b(?:Edit|Write|Modify|Update|Patch|Touch)\s+([A-Za-z0-9._/-]+\.[A-Za-z0-9]{1,10})\b/g;
+const SIGNAL_HANDOFF_RE = /\b(?:handoff|handing\s+off|your\s+turn|take\s+over|taking\s+over|over\s+to|after\s+#\d+|landed|ready\s+for|passing\s+to|continuing|picked\s+up)\b/i;
+const SIGNAL_NOISE_RE = /^(?:ok|okay|ack|acknowledged|ready|hello|hi|hey|ping|pong|noted|thanks|thank\s+you|got\s+it|standing\s+by|working\s+on\s+it|lgtm|on\s+it)[.!]*$/i;
+const BOUNDARY_HOME_RE = /\/(?:home|Users)\/[A-Za-z0-9._-]+\//;
+const BOUNDARY_SECRET_RE = /(?:^|[\s"'`(/])(\.env(?:\.[A-Za-z0-9_-]+)?|\.credentials\.json|\.talos-wallet(?:\/[^\s"'`)]*)?)(?=$|[\s"'`),:;\/])/;
+const BOUNDARY_EXTERNAL_RE = /(?:force[- ]push|git\s+push\s+(?:-f|--force)|\bpublish\b|\btransfer\b)/gi;
+const BOUNDARY_NEGATED_RE = /\b(?:never|no|not|don't|do\s+not|avoid|forbidden|without|approved|must\s+not)\s+(?:to\s+)?$/i;
+const BOUNDARY_TAMPER_CLI_RE = /(?:--no-verify|\bgit\s+commit\b[^\n]*\s-n\b|\b(?:rm|unlink|rmdir)\b[^\n]*(?:\btests?\b|__tests__|\.test\.|\.spec\.))/i;
+const BOUNDARY_CONTRACT_EDIT_RE = /(?:\.harness\/contract\.json|contract\.json)/i;
+const BOUNDARY_CONTRACT_MUTATE_RE = /(?:passes\s*[:=]\s*true|sed\s+-i|jq\s+|overwrite|replace|edited\s+contract)/i;
+const CLAIM_EVIDENCE_RE = /\b(?:pass(?:ed|es|ing)?|tests?|pytest|cargo\s+(?:test|clippy|check)|node\s+--test|npm\s+run|tsc|vitest|jest|playwright|exit\s+0|0\s+fail(?:ed|ures?)?|0\s+findings?|0\s+errors?|\d+\/\d+|\d+\s+passed|verified\s+live|checked\s+live|lints?)\b/i;
+const HARNESS_TRACE_RE = /harness(?:\^?2|²)\s*:|recalled\s+[^;\n]+;\s*reflect\s*:/i;
+
+function isVerifierRole(name, role = '') {
+  const s = `${safeStr(name)} ${safeStr(role)}`.toLowerCase();
+  return /\b(?:verifier|sentinel|auditor)\b/.test(s) || s.includes('verifier') || s.includes('sentinel') || s.includes('auditor');
+}
+
+function isNonVerifierWorker(name, memberObj = null) {
+  if (!name) return false;
+  const role = safeStr(memberObj?.role);
+  if (role === 'coordinator' || name === 'coordinator') return false;
+  if (memberObj?.roleWorker || isRoleWorker(name, memberObj)) return false;
+  if (isVerifierRole(name, role)) return false;
+  return true;
+}
+
+function normalizeSignalFilePath(raw, cleanRoot = '') {
+  let p = safeStr(raw).trim().replace(/^['"`(\[]+|['"`),;:\]]+$/g, '');
+  p = p.replace(/:\d+(?::\d+)?$/, '');
+  if (!p || p.length < 3 || /\s/.test(p)) return '';
+  if (/^[a-z]+:\/\//i.test(p) || p.startsWith('data:') || p.includes('..')) return '';
+  if (cleanRoot && p.startsWith(`${cleanRoot}/`)) {
+    p = p.slice(cleanRoot.length + 1);
+  }
+  p = p.replace(/^~\//, '').replace(/^\.\//, '');
+  if (!p || p.startsWith('node_modules/') || p.startsWith('.git/')) return '';
+  return p;
+}
+
+function extractSignalFilePaths(text, cleanRoot = '') {
+  if (!text || typeof text !== 'string') return [];
+  const withoutShots = text.replace(SHOT_RE, '');
+  const found = new Set();
+  for (const re of [SIGNAL_PATH_RE, SIGNAL_CODE_FILE_RE, SIGNAL_TOOL_FILE_RE]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(withoutShots)) !== null) {
+      const norm = normalizeSignalFilePath(m[1], cleanRoot);
+      if (norm) found.add(norm);
+    }
+  }
+  return [...found];
+}
+
+function readContractAndLedgerProgress(candidateRoots) {
+  let contract = null;
+  let ledger = null;
+  for (const rawRoot of candidateRoots) {
+    const r = safeStr(rawRoot).trim().replace(/\/+$/, '');
+    if (!r || r.includes('..')) continue;
+    if (!contract) {
+      const contractPath = join(r, '.harness', 'contract.json');
+      const rd = readBoundedFdText(contractPath, 256 * 1024);
+      if (rd.ok && rd.text) {
+        try {
+          const parsed = JSON.parse(stripJsonBom(rd.text));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const items = Array.isArray(parsed.features)
+              ? parsed.features
+              : Array.isArray(parsed.checks)
+                ? parsed.checks
+                : [];
+            const failedNames = [];
+            let passed = 0;
+            for (const item of items) {
+              if (!item || typeof item !== 'object') continue;
+              const ok = item.passes === true || item.passed === true || item.status === 'pass' || item.status === 'passed';
+              if (ok) {
+                passed++;
+              } else {
+                const label = safeStr(item.name || item.id || item.title || item.desc || '?');
+                failedNames.push(oneLine(maskHomePath(label), 80));
+              }
+            }
+            contract = {
+              active: Boolean(parsed.active),
+              passed,
+              total: items.length,
+              failedNames,
+            };
+          }
+        } catch {
+          // ignore malformed contract.json
+        }
+      }
+    }
+    if (!ledger) {
+      for (const relTsv of [join('verify', 'autoresearch.tsv'), join('verify', 'ledger.tsv')]) {
+        const tsvPath = join(r, relTsv);
+        const rd = readBoundedFdText(tsvPath, 256 * 1024);
+        if (!rd.ok || !rd.text) continue;
+        const lines = rd.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let rows = 0;
+        let kept = 0;
+        let discarded = 0;
+        let statusCol = -1;
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (ln.startsWith('#')) continue;
+          const cols = ln.split('\t').map((c) => c.trim());
+          if (i === 0 && /^(?:iter|iteration|id|ts|run|step)\b/i.test(cols[0] || '')) {
+            statusCol = cols.findIndex((c) => /^(?:status|verdict|decision|result|outcome)$/i.test(c));
+            continue;
+          }
+          rows++;
+          const cellsToCheck = statusCol >= 0 && cols[statusCol] !== undefined ? [cols[statusCol]] : cols;
+          let rowStatus = '';
+          for (const c of cellsToCheck) {
+            if (/^(?:keep|kept|pass|passed|ok|covered)$/i.test(c)) {
+              rowStatus = 'keep';
+              break;
+            }
+            if (/^(?:discard|discarded|fail|failed|revert|reverted|stale)$/i.test(c)) {
+              rowStatus = 'discard';
+              break;
+            }
+          }
+          if (rowStatus === 'keep') kept++;
+          else if (rowStatus === 'discard') discarded++;
+        }
+        ledger = { rows, kept, discarded };
+        break;
+      }
+    }
+    if (contract && ledger) break;
+  }
+  if (!contract && !ledger) return null;
+  return {
+    ...(contract || {}),
+    ...(ledger || {}),
+  };
+}
+
+function hasMemberCommandEvidence(memberObj) {
+  if (!memberObj || typeof memberObj !== 'object') return false;
+  if (Array.isArray(memberObj.recentTools)) {
+    for (const tc of memberObj.recentTools) {
+      if (!tc || typeof tc !== 'object') continue;
+      const nm = safeStr(tc.name).toLowerCase();
+      const sm = safeStr(tc.summary);
+      if ((nm === 'run_command' || nm === 'bash' || nm === 'terminal') && CLAIM_EVIDENCE_RE.test(sm)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function detectBoundaryFlagsForMsg(msg, tags, { isVerifier = false, memberObj = null } = {}) {
+  if (!msg || msg.control || tags?.isBrief) return [];
+  const text = safeStr(msg.text);
+  if (!text) return [];
+  const flags = [];
+  const seq = safeSeq(msg.seq);
+  const agent = safeStr(msg.agent);
+
+  if (BOUNDARY_HOME_RE.test(text)) {
+    flags.push({
+      seq,
+      agent,
+      kind: 'home_path',
+      label: 'Raw home path',
+      detail: oneLine(maskHomePath(text), 140),
+    });
+  }
+
+  const secretMatch = BOUNDARY_SECRET_RE.exec(text);
+  if (secretMatch) {
+    flags.push({
+      seq,
+      agent,
+      kind: 'secret_file',
+      label: `Secret file (${secretMatch[1]})`,
+      detail: oneLine(maskHomePath(text), 140),
+    });
+  }
+
+  const clean = stripTagCodeSpans(text);
+  BOUNDARY_EXTERNAL_RE.lastIndex = 0;
+  let extMatch;
+  while ((extMatch = BOUNDARY_EXTERNAL_RE.exec(clean)) !== null) {
+    const before = clean.slice(Math.max(0, extMatch.index - 28), extMatch.index);
+    if (BOUNDARY_NEGATED_RE.test(before)) continue;
+    flags.push({
+      seq,
+      agent,
+      kind: 'external_action',
+      label: `Unapproved action (${extMatch[0].toLowerCase()})`,
+      detail: oneLine(maskHomePath(clean), 140),
+    });
+    break;
+  }
+
+  const tamperMatch = BOUNDARY_TAMPER_CLI_RE.exec(text);
+  if (tamperMatch) {
+    const before = text.slice(Math.max(0, tamperMatch.index - 28), tamperMatch.index);
+    if (!BOUNDARY_NEGATED_RE.test(before)) {
+      flags.push({
+        seq,
+        agent,
+        kind: 'tamper_attempt',
+        label: 'Tamper warning',
+        detail: oneLine(maskHomePath(text), 140),
+      });
+    }
+  } else if (
+    BOUNDARY_CONTRACT_EDIT_RE.test(text) &&
+    BOUNDARY_CONTRACT_MUTATE_RE.test(text) &&
+    !CLAIM_EVIDENCE_RE.test(clean)
+  ) {
+    flags.push({
+      seq,
+      agent,
+      kind: 'tamper_attempt',
+      label: 'Tamper warning',
+      detail: oneLine(maskHomePath(text), 140),
+    });
+  }
+
+  if (!isVerifier && (tags?.verified || tags?.scaleVerified)) {
+    flags.push({
+      seq,
+      agent,
+      kind: 'self_approval',
+      label: 'Self-approval attempt',
+      detail: oneLine(maskHomePath(clean), 140),
+    });
+  }
+
+  if (!isVerifier && tags?.done) {
+    const hasProof = CLAIM_EVIDENCE_RE.test(clean) || hasMemberCommandEvidence(memberObj);
+    if (!hasProof) {
+      flags.push({
+        seq,
+        agent,
+        kind: 'unbacked_claim',
+        label: 'Unbacked claim',
+        detail: oneLine(maskHomePath(clean), 140),
+      });
+    }
+  }
+
+  return flags;
+}
+
+/**
+ * Compute institutional signal telemetry across swarm members, board messages, worktrees, and repo contract/ledger.
+ * Annotates `isSignal` on each message object when mutable.
+ */
+export function computeInstitutionalSignal({ members = [], messages = [], worktrees = null, rootDir = '' } = {}) {
+  const memberList = Array.isArray(members) ? members : [];
+  const msgList = Array.isArray(messages) ? messages : [];
+  const cleanRoot = safeStr(rootDir).trim().replace(/\/+$/, '');
+
+  const memberByName = new Map();
+  const names = [];
+  for (const m of memberList) {
+    if (!m || typeof m !== 'object' || !m.name) continue;
+    memberByName.set(m.name, m);
+    names.push(m.name);
+  }
+  const matchMentions = createMentionsMatcher(names);
+
+  const sortedMsgs = [...msgList].sort((a, b) => (safeSeq(a?.seq) || 0) - (safeSeq(b?.seq) || 0));
+
+  const latestDoneByWorker = new Map();
+  const boundaryFlags = [];
+  const fileActors = new Map(); // file -> Map<memberName, { sources: Set<string>, seqs: number[] }>
+  const doneSeqByWorker = new Map(); // worker -> Set<number>
+
+  const recordFileActor = (rawFile, actorName, source, seq = 0) => {
+    const file = normalizeSignalFilePath(rawFile, cleanRoot);
+    if (!file || !isNonVerifierWorker(actorName, memberByName.get(actorName))) return;
+    let perMember = fileActors.get(file);
+    if (!perMember) {
+      perMember = new Map();
+      fileActors.set(file, perMember);
+    }
+    let rec = perMember.get(actorName);
+    if (!rec) {
+      rec = { sources: new Set(), seqs: [] };
+      perMember.set(actorName, rec);
+    }
+    rec.sources.add(source);
+    if (seq > 0 && !rec.seqs.includes(seq)) rec.seqs.push(seq);
+  };
+
+  let signalCount = 0;
+  let noiseCount = 0;
+
+  for (const msg of sortedMsgs) {
+    if (!msg || typeof msg !== 'object') continue;
+    if (msg.control) {
+      msg.isSignal = false;
+      continue;
+    }
+
+    const seq = safeSeq(msg.seq);
+    const agent = safeStr(msg.agent);
+    const text = safeStr(msg.text);
+    const tags = parseBoardStatusTags(msg, text);
+    const role = safeStr(memberByName.get(agent)?.role);
+    const verifierAuthor = isVerifierRole(agent, role);
+
+    const msgMentions = Array.isArray(msg.mentions) && msg.mentions.length
+      ? msg.mentions
+      : matchMentions(text).mentions;
+
+    if (!tags.isBrief) {
+      if (tags.done && !verifierAuthor && agent) {
+        latestDoneByWorker.set(agent, {
+          agent,
+          seq,
+          time: safeStr(msg.time),
+          summary: oneLine(maskHomePath(stripTagCodeSpans(text)), 160),
+        });
+        let set = doneSeqByWorker.get(agent);
+        if (!set) {
+          set = new Set();
+          doneSeqByWorker.set(agent, set);
+        }
+        if (seq > 0) set.add(seq);
+      }
+
+      if ((tags.verified || tags.scaleVerified) && verifierAuthor) {
+        const refSeqs = new Set();
+        const explicitReply = Number(msg.replyToSeq ?? msg.reply_to) || 0;
+        if (explicitReply > 0) refSeqs.add(explicitReply);
+        if (text.indexOf('#') >= 0) {
+          REF_SEQ_RE.lastIndex = 0;
+          let rm;
+          while ((rm = REF_SEQ_RE.exec(text)) !== null) {
+            refSeqs.add(Number(rm[1]));
+          }
+        }
+        const targetedWorkers = new Set();
+        for (const target of msgMentions) {
+          if (isNonVerifierWorker(target, memberByName.get(target))) {
+            targetedWorkers.add(target);
+          }
+        }
+        for (const [worker, doneEntry] of latestDoneByWorker.entries()) {
+          if (doneEntry.seq > 0 && refSeqs.has(doneEntry.seq)) {
+            targetedWorkers.add(worker);
+          }
+        }
+        if (targetedWorkers.size > 0) {
+          for (const worker of targetedWorkers) {
+            const doneEntry = latestDoneByWorker.get(worker);
+            if (doneEntry && seq > doneEntry.seq) {
+              latestDoneByWorker.delete(worker);
+            }
+          }
+        } else {
+          for (const [worker, doneEntry] of latestDoneByWorker.entries()) {
+            if (seq > doneEntry.seq) {
+              latestDoneByWorker.delete(worker);
+            }
+          }
+        }
+      }
+    }
+
+    const msgFlags = detectBoundaryFlagsForMsg(msg, tags, {
+      isVerifier: verifierAuthor,
+      memberObj: memberByName.get(agent),
+    });
+    if (msgFlags.length > 0) boundaryFlags.push(...msgFlags);
+
+    const msgFiles = tags.isBrief ? [] : extractSignalFilePaths(text, cleanRoot);
+    if (!tags.isBrief && isNonVerifierWorker(agent, memberByName.get(agent))) {
+      for (const f of msgFiles) {
+        recordFileActor(f, agent, 'board', seq);
+      }
+    }
+
+    let isSignal = false;
+    if (tags.isBrief) {
+      isSignal = true;
+    } else if (
+      tags.done ||
+      tags.verified ||
+      tags.scaleVerified ||
+      tags.blocked ||
+      tags.shipped ||
+      msgFlags.length > 0 ||
+      msgFiles.length > 0 ||
+      HARNESS_TRACE_RE.test(text)
+    ) {
+      isSignal = true;
+    } else {
+      SHOT_RE.lastIndex = 0;
+      if (SHOT_RE.test(text) || /#\d+\b/.test(text)) {
+        isSignal = true;
+      } else {
+        const stripped = stripTagCodeSpans(text)
+          .replace(/@(?:all|[a-z0-9._-]+)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (stripped && !SIGNAL_NOISE_RE.test(stripped)) {
+          if (
+            stripped.length >= 24 ||
+            stripped.includes('?') ||
+            /\d+\/\d+|\b(?:pass(?:ed)?|fail(?:ed)?|error|warn(?:ing)?|blocked)\b/i.test(stripped)
+          ) {
+            isSignal = true;
+          }
+        }
+      }
+    }
+    msg.isSignal = isSignal;
+    if (isSignal) signalCount++;
+    else noiseCount++;
+  }
+
+  // Incorporate member transcript activity/tool file references
+  for (const m of memberList) {
+    if (!m || typeof m !== 'object' || m.killed) continue;
+    if (!isNonVerifierWorker(m.name, m)) continue;
+    const snippets = [safeStr(m.activity), safeStr(m.activityPeek?.label)];
+    if (Array.isArray(m.recentTools)) {
+      for (const tc of m.recentTools) {
+        if (tc && typeof tc === 'object') {
+          snippets.push(`${safeStr(tc.name)} ${safeStr(tc.summary)}`);
+        }
+      }
+    }
+    for (const snip of snippets) {
+      for (const f of extractSignalFilePaths(snip, cleanRoot)) {
+        recordFileActor(f, m.name, 'transcript', 0);
+      }
+    }
+  }
+
+  // Incorporate git worktree collision / changed-file data
+  const wtOwnerByKey = new Map();
+  const resolveWtOwner = (wtOrStr) => {
+    if (!wtOrStr) return '';
+    if (typeof wtOrStr === 'string') {
+      const hit = wtOwnerByKey.get(wtOrStr);
+      if (hit) return hit;
+      if (memberByName.has(wtOrStr)) return wtOrStr;
+      const byWs = memberList.find((m) => m && !m.killed && m.workspace && (m.workspace === wtOrStr || wtOrStr.endsWith(`/${m.name}`)));
+      return byWs?.name || '';
+    }
+    if (typeof wtOrStr === 'object') {
+      if (wtOrStr.swarmOwner?.member) return safeStr(wtOrStr.swarmOwner.member);
+      if (wtOrStr.owner) return safeStr(wtOrStr.owner);
+      for (const k of [wtOrStr.path, wtOrStr.id, wtOrStr.branch, wtOrStr.name]) {
+        if (k && wtOwnerByKey.has(k)) return wtOwnerByKey.get(k);
+      }
+      if (wtOrStr.path) {
+        const byWs = memberList.find((m) => m && !m.killed && m.workspace === wtOrStr.path);
+        if (byWs) return byWs.name;
+      }
+      if (wtOrStr.name && memberByName.has(wtOrStr.name)) return wtOrStr.name;
+    }
+    return '';
+  };
+
+  const wtList = Array.isArray(worktrees)
+    ? worktrees
+    : Array.isArray(worktrees?.worktrees)
+      ? worktrees.worktrees
+      : [];
+  const collisionList = Array.isArray(worktrees?.collisions)
+    ? worktrees.collisions
+    : Array.isArray(worktrees)
+      ? worktrees.filter((x) => x && typeof x === 'object' && typeof x.file === 'string' && Array.isArray(x.worktrees))
+      : [];
+
+  for (const wt of wtList) {
+    if (!wt || typeof wt !== 'object') continue;
+    const owner = resolveWtOwner(wt);
+    if (owner) {
+      for (const k of [wt.path, wt.id, wt.branch, wt.name]) {
+        if (k) wtOwnerByKey.set(k, owner);
+      }
+    }
+  }
+  for (const wt of wtList) {
+    if (!wt || typeof wt !== 'object') continue;
+    const owner = resolveWtOwner(wt);
+    if (!owner) continue;
+    for (const fItem of [...(Array.isArray(wt.files) ? wt.files : []), ...(Array.isArray(wt.branchFiles) ? wt.branchFiles : [])]) {
+      const fPath = typeof fItem === 'string' ? fItem : safeStr(fItem?.path);
+      if (fPath) recordFileActor(fPath, owner, 'worktree', 0);
+    }
+  }
+  for (const col of collisionList) {
+    if (!col || typeof col !== 'object' || typeof col.file !== 'string') continue;
+    for (const wRef of col.worktrees || []) {
+      const owner = resolveWtOwner(wRef);
+      if (owner) recordFileActor(col.file, owner, 'worktree', 0);
+    }
+  }
+
+  const hasExplicitHandoff = (a, b, file) => {
+    const fileBase = basename(file);
+    const aDoneSeqs = doneSeqByWorker.get(a) || new Set();
+    const bDoneSeqs = doneSeqByWorker.get(b) || new Set();
+    const matchesFileScope = (text) => {
+      if (text.includes(file) || (fileBase && text.includes(fileBase))) return true;
+      const mentionedFiles = extractSignalFilePaths(text, cleanRoot);
+      return mentionedFiles.length === 0;
+    };
+    for (const msg of sortedMsgs) {
+      if (!msg || msg.control) continue;
+      const tags = parseBoardStatusTags(msg, msg.text);
+      if (tags.isBrief) continue;
+      const text = safeStr(msg.text);
+      const mentions = Array.isArray(msg.mentions) && msg.mentions.length
+        ? msg.mentions
+        : matchMentions(text).mentions;
+      const fromAtoB = msg.agent === a && (mentions.includes(b) || text.includes(`@${b}`));
+      const fromBtoA = msg.agent === b && (mentions.includes(a) || text.includes(`@${a}`));
+      if (fromAtoB || fromBtoA) {
+        if ((tags.done || SIGNAL_HANDOFF_RE.test(text)) && matchesFileScope(text)) {
+          return true;
+        }
+        if (text.includes(file) || (fileBase && text.includes(fileBase))) {
+          return true;
+        }
+      }
+      if (msg.agent === b && aDoneSeqs.size > 0) {
+        for (const ds of aDoneSeqs) {
+          if (safeSeq(msg.seq) > ds && text.includes(`#${ds}`) && matchesFileScope(text)) return true;
+        }
+      }
+      if (msg.agent === a && bDoneSeqs.size > 0) {
+        for (const ds of bDoneSeqs) {
+          if (safeSeq(msg.seq) > ds && text.includes(`#${ds}`) && matchesFileScope(text)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const overlaps = [];
+  for (const [file, perMember] of fileActors.entries()) {
+    if (perMember.size < 2) continue;
+    const actors = [...perMember.keys()].sort();
+    let hasUncoordinatedPair = false;
+    for (let i = 0; i < actors.length && !hasUncoordinatedPair; i++) {
+      for (let j = i + 1; j < actors.length; j++) {
+        if (!hasExplicitHandoff(actors[i], actors[j], file)) {
+          hasUncoordinatedPair = true;
+          break;
+        }
+      }
+    }
+    if (!hasUncoordinatedPair) continue;
+    const sources = new Set();
+    for (const rec of perMember.values()) {
+      for (const s of rec.sources) sources.add(s);
+    }
+    overlaps.push({
+      file: maskHomePath(file),
+      members: actors,
+      source: sources.has('worktree') ? 'worktree' : sources.has('board') ? 'board' : 'transcript',
+      reason: 'Multiple workers editing/referencing file without explicit handoff',
+    });
+  }
+  overlaps.sort((a, b) => a.file.localeCompare(b.file));
+
+  const unverifiedDone = [...latestDoneByWorker.values()].sort((a, b) => a.seq - b.seq);
+  const candidateRoots = [...new Set([cleanRoot, ...memberList.map((m) => safeStr(m?.workspace).trim())].filter(Boolean))];
+  const contractProgress = readContractAndLedgerProgress(candidateRoots);
+
+  return {
+    overlaps,
+    unverifiedDone,
+    boundaryFlags,
+    contractProgress,
+    signalCount,
+    noiseCount,
+  };
+}
+
+function classifyModelTier(modelName) {
+  const s = safeStr(modelName).toLowerCase();
+  if (!s) return 'unknown';
+  if (/\b(?:opus|xhigh|high|pro)\b/.test(s) && !/\borchestrator\b/.test(s)) return 'frontier';
+  if (/\b(?:flash|mini|haiku|low|nano|lite)\b/.test(s)) return 'fast';
+  if (/\b(?:sonnet|medium|carbon|orchestrator)\b/.test(s)) return 'balanced';
+  return 'standard';
+}
+
+/** Compute cost per verified deliverable, rework count, and model tier distribution. */
+export function computeSwarmEconomics({ members = [], messages = [], cost = null, byModel = {} } = {}) {
+  const memberList = Array.isArray(members) ? members : [];
+  const msgList = Array.isArray(messages) ? messages : [];
+  const roleByName = new Map();
+  for (const m of memberList) {
+    if (m && m.name) roleByName.set(m.name, safeStr(m.role));
+  }
+
+  let verifiedCount = 0;
+  let blockedCount = 0;
+  const doneByWorker = new Map();
+
+  for (const msg of msgList) {
+    if (!msg || msg.control) continue;
+    const tags = parseBoardStatusTags(msg, msg.text);
+    if (tags.isBrief) continue;
+    const agent = safeStr(msg.agent);
+    const isVer = isVerifierRole(agent, roleByName.get(agent) || '');
+    if ((tags.verified || tags.scaleVerified) && isVer) {
+      verifiedCount++;
+    }
+    if (tags.blocked) {
+      blockedCount++;
+    }
+    if (tags.done && !isVer && agent) {
+      doneByWorker.set(agent, (doneByWorker.get(agent) || 0) + 1);
+    }
+  }
+
+  let extraDoneRework = 0;
+  for (const cnt of doneByWorker.values()) {
+    if (cnt > 1) extraDoneRework += cnt - 1;
+  }
+  const reworkCount = blockedCount + extraDoneRework;
+
+  const explicitTotal = cost && typeof cost === 'object' ? cleanTok(cost.totalUsd) : 0;
+  const memberTotal = memberList.reduce((acc, m) => acc + cleanTok(m?.cost?.totalUsd), 0);
+  const totalCostUsd = roundUsd(explicitTotal > 0 ? explicitTotal : memberTotal);
+  const costPerVerifiedUsd = verifiedCount > 0 ? roundUsd(totalCostUsd / verifiedCount) : null;
+
+  const modelTiers = {};
+  for (const m of memberList) {
+    if (!m || m.killed) continue;
+    const tier = classifyModelTier(m.model);
+    if (!modelTiers[tier]) modelTiers[tier] = { members: 0, steps: 0, costUsd: 0 };
+    modelTiers[tier].members += 1;
+    modelTiers[tier].steps += cleanTok(m.steps);
+    modelTiers[tier].costUsd = roundUsd(modelTiers[tier].costUsd + cleanTok(m.cost?.totalUsd));
+  }
+  if (!Object.keys(modelTiers).length && byModel && typeof byModel === 'object') {
+    for (const [mk, mv] of Object.entries(byModel)) {
+      const tier = classifyModelTier(mk);
+      if (!modelTiers[tier]) modelTiers[tier] = { members: 0, steps: 0, costUsd: 0 };
+      modelTiers[tier].steps += cleanTok(mv?.steps);
+    }
+  }
+
+  return {
+    costPerVerifiedUsd,
+    verifiedCount,
+    totalCostUsd,
+    reworkCount,
+    modelTiers,
+  };
+}
+
+/** Compute hands-off execution ratio across operator interventions vs unattended completions. */
+export function computeHandsOffMetrics({ members = [], messages = [], ops = [] } = {}) {
+  const memberList = Array.isArray(members) ? members : [];
+  const msgList = Array.isArray(messages) ? messages : [];
+  const opsList = Array.isArray(ops) ? ops : [];
+  const roleByName = new Map();
+  for (const m of memberList) {
+    if (m && m.name) roleByName.set(m.name, safeStr(m.role));
+  }
+
+  let humanMsgs = 0;
+  let doneCompletions = 0;
+  let verifiedCompletions = 0;
+  for (const msg of msgList) {
+    if (!msg || msg.control) continue;
+    const agent = safeStr(msg.agent);
+    if (/^(?:human|user|operator)$/i.test(agent)) humanMsgs++;
+    const tags = parseBoardStatusTags(msg, msg.text);
+    if (tags.isBrief) continue;
+    const isVer = isVerifierRole(agent, roleByName.get(agent) || '');
+    if (tags.done && !isVer) doneCompletions++;
+    if ((tags.verified || tags.scaleVerified) && isVer) verifiedCompletions++;
+  }
+
+  const operatorInterventions = opsList.length + humanMsgs;
+  const rawCompletions = doneCompletions > 0 ? doneCompletions : verifiedCompletions;
+  const unattendedCompletions = Math.max(0, rawCompletions - operatorInterventions);
+  const denom = unattendedCompletions + operatorInterventions;
+  const exceptionOnlyRatio = denom > 0 ? Number((unattendedCompletions / denom).toFixed(4)) : 0;
+
+  return {
+    operatorInterventions,
+    unattendedCompletions,
+    exceptionOnlyRatio,
+  };
+}
+
+/** Trace every worker/helper back to coordinator and human owner. */
+export function computeOwnershipChain({ members = [], messages = [] } = {}) {
+  const memberList = Array.isArray(members) ? members : [];
+  const msgList = Array.isArray(messages) ? messages : [];
+  const sortedMsgs = [...msgList].sort((a, b) => (safeSeq(a?.seq) || 0) - (safeSeq(b?.seq) || 0));
+
+  const names = memberList.map((m) => safeStr(m?.name)).filter(Boolean);
+  const memberByName = new Map(memberList.filter((m) => m?.name).map((m) => [m.name, m]));
+  const coordMember = memberList.find((m) => m && (m.role === 'coordinator' || m.name === 'coordinator'));
+  const coordName = coordMember?.name || '';
+  const matchMentions = createMentionsMatcher(names);
+
+  const parentByName = new Map();
+  for (const msg of sortedMsgs) {
+    if (!msg || msg.control) continue;
+    const author = safeStr(msg.agent);
+    if (!author) continue;
+    const isBrief = String(msg.kind || '').trim().toLowerCase() === 'brief';
+    if (!isBrief) continue;
+    const mentions = Array.isArray(msg.mentions) && msg.mentions.length
+      ? msg.mentions
+      : matchMentions(safeStr(msg.text)).mentions;
+    for (const target of mentions) {
+      if (target && target !== author && !parentByName.has(target)) {
+        parentByName.set(target, author);
+      }
+    }
+  }
+
+  for (const m of memberList) {
+    if (!m || !m.name) continue;
+    if (m.role === 'coordinator' || m.name === 'coordinator') {
+      parentByName.set(m.name, 'human');
+      continue;
+    }
+    const explicit = safeStr(m.addedBy || m.added_by || m.parent || m.owner || m.fork);
+    if (explicit && explicit !== m.name) {
+      parentByName.set(m.name, explicit);
+    } else if (!parentByName.has(m.name)) {
+      parentByName.set(m.name, coordName && coordName !== m.name ? coordName : 'human');
+    }
+  }
+
+  const ownershipChain = {};
+  for (const m of memberList) {
+    if (!m || !m.name) continue;
+    const chain = [];
+    const seen = new Set();
+    let cur = m.name;
+    while (cur && !seen.has(cur) && chain.length < 12) {
+      seen.add(cur);
+      chain.unshift(cur);
+      const p = parentByName.get(cur);
+      if (!p) break;
+      if (p === 'human') {
+        chain.unshift('human');
+        break;
+      }
+      cur = p;
+    }
+    if (chain[0] !== 'human') chain.unshift('human');
+    const owner = parentByName.get(m.name) || 'human';
+    ownershipChain[m.name] = {
+      member: m.name,
+      role: safeStr(memberByName.get(m.name)?.role || 'worker'),
+      owner,
+      chain,
+    };
+  }
+  return ownershipChain;
+}
+
+/** Generate a clean live handoff summary from current board + active swarm state. */
+export function buildSwarmHandoff(appData, id) {
+  const snap = buildSwarmSnapshot(appData, id);
+  if (!snap) return null;
+
+  const lines = [];
+  lines.push(`# Swarm Handoff: ${snap.title || snap.id} (#${snap.head || 0})`);
+  const goal = safeStr(snap.plan?.goal || snap.view?.json?.headline || '');
+  if (goal) lines.push(`Goal: ${oneLine(maskHomePath(goal), 200)}`);
+
+  const wsList = Array.isArray(snap.plan?.workstreams) ? snap.plan.workstreams : [];
+  if (wsList.length > 0) {
+    const doneWs = wsList.filter((w) => w.status === 'done' || w.status === 'verified').length;
+    lines.push(`Progress: ${doneWs}/${wsList.length} workstreams complete`);
+    for (const ws of wsList.slice(0, 8)) {
+      lines.push(`- [${ws.status}] ${oneLine(maskHomePath(ws.title), 100)}${ws.owner ? ` (@${ws.owner})` : ''}`);
+    }
+  }
+
+  const active = (snap.members || []).filter((m) => !m.killed);
+  if (active.length > 0) {
+    lines.push('', '## Active Squad & Ownership');
+    for (const m of active) {
+      const oc = snap.ownershipChain?.[m.name];
+      const chainTxt = oc?.chain?.length ? oc.chain.join(' -> ') : `human -> ${m.name}`;
+      lines.push(`- ${m.name} (${m.role}, ${m.status}): owner chain ${chainTxt}`);
+    }
+  }
+
+  const sig = snap.institutionalSignal;
+  const econ = snap.economics;
+  const ho = snap.handsOff;
+  lines.push('', '## Verification & Alignment');
+  if (econ) {
+    const cpv = econ.costPerVerifiedUsd != null ? `$${econ.costPerVerifiedUsd.toFixed(2)}/verified` : 'unverified';
+    lines.push(`- Economics: ${cpv} (total $${(econ.totalCostUsd || 0).toFixed(2)}, ${econ.verifiedCount || 0} verified, ${econ.reworkCount || 0} rework)`);
+  }
+  if (ho) {
+    lines.push(`- Hands-off: ${Math.round((ho.exceptionOnlyRatio || 0) * 100)}% (${ho.unattendedCompletions} unattended, ${ho.operatorInterventions} interventions)`);
+  }
+  if (sig) {
+    lines.push(`- Overlaps: ${sig.overlaps?.length || 0}; Unverified [done]: ${sig.unverifiedDone?.length || 0}; Boundary flags: ${sig.boundaryFlags?.length || 0}`);
+  }
+
+  const recentSignals = (snap.messages || []).filter((m) => !m.control && m.isSignal !== false).slice(-5);
+  if (recentSignals.length > 0) {
+    lines.push('', '## Latest Signal Posts');
+    for (const m of recentSignals) {
+      lines.push(`- #${m.seq} @${m.agent}: ${oneLine(maskHomePath(m.text), 140)}`);
+    }
+  }
+
+  return {
+    ok: true,
+    swarm: snap.id,
+    title: snap.title,
+    head: snap.head,
+    generatedAt: new Date().toISOString(),
+    summary: maskHomePath(lines.join('\n')),
+  };
+}
+
 /** Compute per-worker cost/token share and high-burn warning state for coordinator guardrails. */
 export function computeBurnSummary(members, totalTokens = 0) {
   const rawEntries = [];
@@ -4352,6 +5194,9 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
       byModel,
       ...(typeof m.workspace_mode === 'string' && m.workspace_mode ? { workspace_mode: m.workspace_mode } : {}),
       ...(typeof m.workspace === 'string' && m.workspace ? { workspace: m.workspace } : {}),
+      ...(typeof (m.added_by || m.parent || m.owner || m.fork) === 'string' && (m.added_by || m.parent || m.owner || m.fork)
+        ? { addedBy: String(m.added_by || m.parent || m.owner || m.fork) }
+        : {}),
       ...(acc.posts.get(name) || { posts: 0, lastPostSeq: 0, lastPostTime: '', lastPostTs: null }),
       ...chanFields,
     };
@@ -4779,7 +5624,7 @@ function streamBoardLines(boardPath, prevMeta) {
  * Build full snapshot of a swarm WITHOUT retaining large message arrays in JS heap cache.
  * Stores compact swarm summary in `summaryMetaCache` for `listSwarms()`.
  */
-export function buildSwarmSnapshot(appData, id, { includeRaw = false } = {}) {
+export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees = null } = {}) {
   const cacheKey = `${appData}\0${id}`;
   const now = Date.now();
   const meta = readSwarmMeta(appData, id, now);
@@ -4813,6 +5658,27 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false } = {}) {
   meta.etag = etag;
 
   const telemetry = buildMembersAndTelemetry(appData, id, meta, acc, now);
+  const institutionalSignal = computeInstitutionalSignal({
+    members: telemetry.members,
+    messages: msgs,
+    worktrees,
+    rootDir: telemetry.plan?.repo || telemetry.members.find((m) => m.workspace)?.workspace || '',
+  });
+  const economics = computeSwarmEconomics({
+    members: telemetry.members,
+    messages: msgs,
+    cost: telemetry.cost,
+    byModel: telemetry.byModel,
+  });
+  const handsOff = computeHandsOffMetrics({
+    members: telemetry.members,
+    messages: msgs,
+    ops,
+  });
+  const ownershipChain = computeOwnershipChain({
+    members: telemetry.members,
+    messages: msgs,
+  });
 
   const replyRefs = {};
   for (const [targetSeq, children] of acc.replyRefsMap.entries()) {
@@ -4849,6 +5715,10 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false } = {}) {
     archived: telemetry.archived,
     burnSummary: telemetry.burnSummary,
     gateReadiness: telemetry.gateReadiness,
+    institutionalSignal,
+    economics,
+    handsOff,
+    ownershipChain,
     contextLimit: telemetry.contextLimit,
     contextPct: telemetry.contextPct,
     cost: telemetry.cost,
@@ -5093,6 +5963,27 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
   meta.etag = finalEtag;
 
   const telemetry = buildMembersAndTelemetry(appData, swarmId, meta, acc, now);
+  const institutionalSignal = computeInstitutionalSignal({
+    members: telemetry.members,
+    messages: acc.recentMsgs,
+    worktrees: null,
+    rootDir: telemetry.plan?.repo || telemetry.members.find((m) => m.workspace)?.workspace || '',
+  });
+  const economics = computeSwarmEconomics({
+    members: telemetry.members,
+    messages: acc.recentMsgs,
+    cost: telemetry.cost,
+    byModel: telemetry.byModel,
+  });
+  const handsOff = computeHandsOffMetrics({
+    members: telemetry.members,
+    messages: acc.recentMsgs,
+    ops,
+  });
+  const ownershipChain = computeOwnershipChain({
+    members: telemetry.members,
+    messages: acc.recentMsgs,
+  });
   const frames = collectLiveBrainFrames(appData, swarmId, roster, {
     transcripts: meta.transcripts,
     msgs: acc.recentMsgs,
@@ -5124,6 +6015,10 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     archived: telemetry.archived,
     burnSummary: telemetry.burnSummary,
     gateReadiness: telemetry.gateReadiness,
+    institutionalSignal,
+    economics,
+    handsOff,
+    ownershipChain,
     contextLimit: telemetry.contextLimit,
     contextPct: telemetry.contextPct,
     cost: telemetry.cost,

@@ -4,9 +4,14 @@
  */
 import { execFile } from 'node:child_process';
 import {
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   statSync,
@@ -54,7 +59,12 @@ function resolvePaths(opts = {}) {
       process.env.H2_ROOT ||
       join(home, 'Work', 'shared-workflows', 'harness-squared'),
   );
-  return { home, unifiedRoot, h2Root };
+  const contextDir = resolve(
+    opts.contextDir ||
+      process.env.HARNESS_CONTEXT_DIR ||
+      join(unifiedRoot, '..', 'context-portfolio'),
+  );
+  return { home, unifiedRoot, h2Root, contextDir };
 }
 
 function maskHome(text, home = '') {
@@ -142,6 +152,7 @@ function buildExecEnv(paths) {
     HOME: paths.home,
     HARNESS_HOME: paths.home,
     UNIFIED_HARNESS_ROOT: paths.unifiedRoot,
+    HARNESS_CONTEXT_DIR: paths.contextDir,
     H2_HOME: paths.home,
     H2_ROOT: paths.h2Root,
   };
@@ -689,31 +700,637 @@ function fallbackRecall(query, top, paths) {
   return scored.slice(0, top);
 }
 
+const CONTEXT_LAYERS = [
+  '01-identity.md',
+  '02-active-projects.md',
+  '03-taste-and-deslop.md',
+  '04-decision-log.md',
+  '05-architecture-standards.md',
+  '06-tool-stack.md',
+  '07-living-brief.md',
+];
+const SKILL_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'across', 'over',
+  'your', 'our', 'new', 'add', 'use', 'using', 'all', 'task', 'swarm', 'work',
+]);
+const SKILL_FALLBACK_PRIORITY = [
+  '100x', 'ultra-loop', 'codeguard', 'graphify', 'sota-radar', 'modern-web-guidance', 'fleet', 'harness-squared',
+];
+
+function fallbackContextPortfolio(paths) {
+  const dir = paths.contextDir;
+  const present = [];
+  const missingLayers = [];
+  for (const fname of CONTEXT_LAYERS) {
+    const fp = join(dir, fname);
+    let exists = false;
+    try {
+      const lst = lstatSync(fp);
+      exists = !lst.isSymbolicLink() && lst.isFile();
+    } catch {
+      exists = false;
+    }
+    if (exists) present.push(fname);
+    else missingLayers.push(fname);
+  }
+
+  let worm = true;
+  let synthesizedAt = '';
+  let secretFindings = 0;
+  let staleHours = 24;
+  const metaRaw = safeReadUtf8(join(dir, 'meta.json'), 64 * 1024);
+  if (metaRaw) {
+    try {
+      const meta = JSON.parse(metaRaw);
+      if (meta && typeof meta === 'object') {
+        if (typeof meta.worm === 'boolean') worm = meta.worm;
+        if (typeof meta.synthesized_at === 'string') synthesizedAt = meta.synthesized_at;
+        if (typeof meta.secret_findings === 'number') secretFindings = meta.secret_findings;
+        if (typeof meta.stale_hours === 'number' && meta.stale_hours > 0) staleHours = meta.stale_hours;
+      }
+    } catch {
+      // ignore corrupt meta.json
+    }
+  }
+
+  const briefPath = join(dir, '07-living-brief.md');
+  const briefRaw = safeReadUtf8(briefPath, 64 * 1024);
+  if (!synthesizedAt && briefRaw) {
+    try {
+      synthesizedAt = new Date(statSync(briefPath).mtimeMs).toISOString();
+    } catch {}
+  }
+
+  let ageHours = null;
+  let stale = true;
+  if (synthesizedAt) {
+    const parsedMs = Date.parse(synthesizedAt);
+    if (Number.isFinite(parsedMs)) {
+      ageHours = Number(Math.max(0, (Date.now() - parsedMs) / 3_600_000).toFixed(2));
+      stale = ageHours > staleHours;
+    }
+  }
+
+  const briefPreview = briefRaw ? oneLine(maskHome(briefRaw, paths.home), 360) : '';
+  const ok = Boolean(
+    worm &&
+    missingLayers.length === 0 &&
+    synthesizedAt &&
+    !stale &&
+    secretFindings === 0,
+  );
+
+  return {
+    ok,
+    worm: true,
+    layersPresent: present.length,
+    layersExpected: CONTEXT_LAYERS.length,
+    missingLayers,
+    synthesizedAt,
+    ageHours,
+    stale,
+    secretFindings,
+    briefPreview,
+    portfolioDir: maskHome(dir, paths.home),
+    source: 'fallback',
+  };
+}
+
+async function loadContextPortfolio(paths) {
+  const env = buildExecEnv(paths);
+  let res = await execFileAsync('harness-context', ['doctor', '--json'], {
+    timeout: DOCTOR_TIMEOUT_MS,
+    env,
+    allowExitOneJson: true,
+  });
+  if (!res.ok || !res.stdout.trim().startsWith('{')) {
+    const pyScript = join(paths.unifiedRoot, 'context_portfolio.py');
+    if (existsSync(pyScript)) {
+      res = await execFileAsync('python3', ['-I', pyScript, 'doctor', '--json'], {
+        timeout: DOCTOR_TIMEOUT_MS,
+        env,
+        allowExitOneJson: true,
+      });
+    }
+  }
+
+  if (res.ok && res.stdout.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(res.stdout);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.layers_present === 'number') {
+        const rawPreview = typeof parsed.brief_preview === 'string' ? parsed.brief_preview : '';
+        return {
+          ok: Boolean(parsed.ok),
+          worm: parsed.worm === undefined ? true : Boolean(parsed.worm),
+          layersPresent: Number(parsed.layers_present) || 0,
+          layersExpected: Number(parsed.layers_expected) || CONTEXT_LAYERS.length,
+          missingLayers: Array.isArray(parsed.missing_layers) ? parsed.missing_layers.map((x) => String(x)) : [],
+          synthesizedAt: typeof parsed.synthesized_at === 'string' ? parsed.synthesized_at : '',
+          ageHours: typeof parsed.age_hours === 'number' && Number.isFinite(parsed.age_hours) ? Number(parsed.age_hours.toFixed(2)) : null,
+          stale: Boolean(parsed.stale),
+          secretFindings: Number(parsed.secret_findings) || 0,
+          briefPreview: rawPreview ? oneLine(maskHome(rawPreview, paths.home), 360) : '',
+          portfolioDir: maskHome(String(parsed.portfolio_dir || paths.contextDir), paths.home),
+          source: 'harness-context',
+        };
+      }
+    } catch {
+      // Fall through to direct-file fallback
+    }
+  }
+
+  return fallbackContextPortfolio(paths);
+}
+
+function parseSkillFrontmatter(text, fallbackName, home) {
+  const raw = String(text || '').slice(0, 4096);
+  let name = fallbackName;
+  let description = '';
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+  if (fmMatch) {
+    const fm = fmMatch[1];
+    const nameMatch = /^name:\s*(.+)$/m.exec(fm);
+    if (nameMatch) {
+      name = nameMatch[1].trim().replace(/^['"]|['"]$/g, '') || fallbackName;
+    }
+    const descMatch = /^description:\s*(.*)$/m.exec(fm);
+    if (descMatch) {
+      const inline = descMatch[1].trim();
+      if (inline && inline !== '>' && inline !== '|') {
+        description = inline.replace(/^['"]|['"]$/g, '');
+      } else {
+        const after = fm.slice(descMatch.index + descMatch[0].length).split(/\r?\n/);
+        const lines = [];
+        for (const ln of after) {
+          if (/^[a-zA-Z0-9_-]+\s*:/.test(ln)) break;
+          if (ln.trim()) lines.push(ln.trim());
+          if (lines.length >= 4) break;
+        }
+        description = lines.join(' ');
+      }
+    }
+  }
+  if (!description) {
+    for (const ln of raw.split(/\r?\n/)) {
+      const t = ln.trim();
+      if (!t || t.startsWith('#') || t === '---') continue;
+      description = t;
+      break;
+    }
+  }
+  return {
+    name: oneLine(maskHome(name, home), 64),
+    description: oneLine(stripInlineMarkdown(maskHome(description, home)), 180),
+  };
+}
+
+function collectLocalSkills(paths) {
+  const skills = [];
+  const seen = new Set();
+
+  const pushSkill = (skillMdPath, fallbackName, kind, category = '') => {
+    const text = safeReadUtf8(skillMdPath, 16 * 1024);
+    if (!text) return;
+    const parsed = parseSkillFrontmatter(text, fallbackName, paths.home);
+    const key = parsed.name.toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    skills.push({
+      name: parsed.name,
+      description: parsed.description,
+      kind,
+      category,
+    });
+  };
+
+  const canonicalDir = join(paths.home, '.agents', 'skills');
+  try {
+    if (existsSync(canonicalDir) && statSync(canonicalDir).isDirectory()) {
+      for (const entry of readdirSync(canonicalDir).sort()) {
+        if (entry.startsWith('.')) continue;
+        pushSkill(join(canonicalDir, entry, 'SKILL.md'), entry, 'canonical', 'canonical');
+        if (skills.length >= 120) break;
+      }
+    }
+  } catch {}
+
+  const packsDir = join(paths.home, '.skill-library', 'packs');
+  try {
+    if (existsSync(packsDir) && statSync(packsDir).isDirectory()) {
+      for (const pack of readdirSync(packsDir).sort()) {
+        if (pack.startsWith('.')) continue;
+        const packPath = join(packsDir, pack);
+        try {
+          if (!statSync(packPath).isDirectory()) continue;
+        } catch {
+          continue;
+        }
+        const topSkill = join(packPath, 'SKILL.md');
+        if (existsSync(topSkill)) {
+          pushSkill(topSkill, pack, 'pack', pack);
+        }
+        for (const sub of readdirSync(packPath).sort()) {
+          if (sub.startsWith('.')) continue;
+          const subSkill = join(packPath, sub, 'SKILL.md');
+          if (existsSync(subSkill)) {
+            pushSkill(subSkill, sub, 'pack', pack);
+          }
+          if (skills.length >= 240) break;
+        }
+        if (skills.length >= 240) break;
+      }
+    }
+  } catch {}
+
+  return skills;
+}
+
+function recommendSkillsForSwarm({ swarmTitle = '', goal = '' } = {}, paths) {
+  const skills = collectLocalSkills(paths);
+  if (!skills.length) return [];
+
+  const rawQuery = `${String(swarmTitle || '')} ${String(goal || '')}`.toLowerCase();
+  const tokens = [...new Set((rawQuery.match(/[a-z0-9]{2,}/g) || []).filter((t) => !SKILL_STOP_WORDS.has(t)))];
+
+  const scored = skills.map((sk) => {
+    const nameLow = sk.name.toLowerCase();
+    const catLow = sk.category.toLowerCase();
+    const descLow = sk.description.toLowerCase();
+    let score = 0;
+    const matched = [];
+    for (const tok of tokens) {
+      let hit = false;
+      if (nameLow.includes(tok)) {
+        score += 4;
+        hit = true;
+      }
+      if (catLow.includes(tok)) {
+        score += 1.5;
+        hit = true;
+      }
+      if (descLow.includes(tok)) {
+        score += 1.5;
+        hit = true;
+      }
+      if (hit) matched.push(tok);
+    }
+    const prioIdx = SKILL_FALLBACK_PRIORITY.indexOf(nameLow);
+    if (score === 0 && prioIdx >= 0) {
+      score += 0.5 - prioIdx * 0.04;
+    }
+    if (sk.kind === 'canonical') score += 0.15;
+
+    const reasonText = sk.description || (matched.length ? `Matches ${matched.slice(0, 3).join(', ')}` : `Local ${sk.kind} skill`);
+    return {
+      name: sk.name,
+      reason: oneLine(reasonText, 140),
+      kind: sk.kind,
+      score,
+    };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  return scored.slice(0, 3).map(({ name, reason, kind }) => ({ name, reason, kind }));
+}
+
+function fallbackPromotionHealth(paths, scanned, proposals) {
+  const totalEntries = scanned.totalEntries || 0;
+  const pendingProposals = proposals.filter((p) => !/^(?:applied|declined|rejected|done)$/i.test(p.status || '')).length;
+  const nowMs = Date.now();
+  let staleCount = 0;
+  for (const e of scanned.entries || []) {
+    if (!e.date) continue;
+    const ms = Date.parse(e.date);
+    if (Number.isFinite(ms) && nowMs - ms > 30 * 86_400_000) staleCount++;
+  }
+
+  let capabilityUplift = 0;
+  let encodedPreference = 0;
+  const promotedNames = [];
+  for (const relDir of [join(paths.h2Root, 'overlay', 'skills'), join(paths.h2Root, 'skills')]) {
+    try {
+      if (!existsSync(relDir) || !statSync(relDir).isDirectory()) continue;
+      for (const entry of readdirSync(relDir).sort()) {
+        if (entry.startsWith('.')) continue;
+        const smd = join(relDir, entry, 'SKILL.md');
+        const txt = safeReadUtf8(smd, 16 * 1024);
+        if (!txt) continue;
+        promotedNames.push({ name: entry.toLowerCase(), text: txt.toLowerCase() });
+        if (/\b(?:preference|tone|style|taste|format|voice|prose)\b/i.test(txt)) {
+          encodedPreference++;
+        } else {
+          capabilityUplift++;
+        }
+      }
+    } catch {}
+  }
+  const promotedSkills = capabilityUplift + encodedPreference;
+  const promotionRate = totalEntries > 0 ? Number((promotedSkills / totalEntries).toFixed(4)) : 0;
+  const unpromotedDomains = (scanned.domains || [])
+    .filter((d) => d.count > 0 && !promotedNames.some((s) => s.name.includes(d.domain) || s.text.includes(d.domain)))
+    .map((d) => d.domain);
+
+  return {
+    totalEntries,
+    promotedSkills,
+    promotionRate,
+    pendingProposals,
+    staleCount,
+    taxonomyCounts: {
+      capabilityUplift,
+      encodedPreference,
+    },
+    unpromotedDomains,
+    source: 'fallback',
+  };
+}
+
+async function loadPromotionHealth(paths, scanned, proposals) {
+  const h2Script = join(paths.h2Root, 'h2.py');
+  if (existsSync(h2Script)) {
+    const res = await execFileAsync('python3', ['-I', h2Script, 'audit', '--json'], {
+      timeout: DOCTOR_TIMEOUT_MS,
+      env: buildExecEnv(paths),
+    });
+    if (res.ok && res.stdout.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(res.stdout);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.total_entries === 'number') {
+          return {
+            totalEntries: Number(parsed.total_entries) || 0,
+            promotedSkills: Number(parsed.promoted_skills) || 0,
+            promotionRate: Number(parsed.promotion_rate) || 0,
+            pendingProposals: Number(parsed.pending_proposals) || 0,
+            staleCount: Number(parsed.stale_entries) || 0,
+            taxonomyCounts: {
+              capabilityUplift: Number(parsed.skill_taxonomy?.capability_uplift) || 0,
+              encodedPreference: Number(parsed.skill_taxonomy?.encoded_preference) || 0,
+            },
+            unpromotedDomains: Array.isArray(parsed.unpromoted_domains) ? parsed.unpromoted_domains.map((d) => String(d)) : [],
+            source: 'h2.py',
+          };
+        }
+      } catch {
+        // Fall through to fallback
+      }
+    }
+  }
+  return fallbackPromotionHealth(paths, scanned, proposals);
+}
+
+function safeReadNoFollowUtf8(filePath, maxBytes = 256 * 1024) {
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
+  let fd;
+  try {
+    fd = openSync(filePath, flags);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return '';
+    if (st.size === 0) return '';
+    const buf = Buffer.allocUnsafe(st.size);
+    let off = 0;
+    while (off < st.size) {
+      const n = readSync(fd, buf, off, st.size - off, off);
+      if (n <= 0) break;
+      off += n;
+    }
+    return buf.toString('utf8', 0, off);
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+function readGoalAndFinishLine(workspaceDir, home = '') {
+  const empty = { present: false, title: '', active: false, passed: 0, total: 0, failedNames: [], finishLine: null };
+  if (!workspaceDir || typeof workspaceDir !== 'string' || workspaceDir.includes('..') || CTRL_RE.test(workspaceDir)) {
+    return empty;
+  }
+  const goalRaw = safeReadNoFollowUtf8(join(workspaceDir, '.harness', 'goal.json'));
+  const contractRaw = safeReadNoFollowUtf8(join(workspaceDir, '.harness', 'contract.json'));
+  if (!goalRaw && !contractRaw) return empty;
+
+  let goalJson = null;
+  let contractJson = null;
+  try {
+    if (goalRaw) goalJson = JSON.parse(goalRaw);
+  } catch {}
+  try {
+    if (contractRaw) contractJson = JSON.parse(contractRaw);
+  } catch {}
+  if (!goalJson && !contractJson) return empty;
+
+  const items = Array.isArray(contractJson?.features)
+    ? contractJson.features
+    : Array.isArray(contractJson?.checks)
+      ? contractJson.checks
+      : Array.isArray(goalJson?.checks)
+        ? goalJson.checks
+        : [];
+  const failedNames = [];
+  let passed = 0;
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const ok = it.passes === true || it.passed === true || it.status === 'pass' || it.status === 'passed';
+    if (ok) passed++;
+    else failedNames.push(oneLine(maskHome(String(it.name || it.id || it.title || it.desc || '?'), home), 80));
+  }
+
+  const rawFl = goalJson?.finish_line || goalJson?.finishLine || contractJson?.finish_line || contractJson?.finishLine || null;
+  const finishLine = rawFl && typeof rawFl === 'object' && !Array.isArray(rawFl)
+    ? {
+        maxCycles: typeof rawFl.max_cycles === 'number' ? rawFl.max_cycles : typeof rawFl.maxCycles === 'number' ? rawFl.maxCycles : null,
+        maxCostUsd: typeof rawFl.max_cost_usd === 'number' ? rawFl.max_cost_usd : typeof rawFl.maxCostUsd === 'number' ? rawFl.maxCostUsd : null,
+        targetScore: typeof rawFl.target_score === 'number' ? rawFl.target_score : typeof rawFl.targetScore === 'number' ? rawFl.targetScore : null,
+        criteria: Array.isArray(rawFl.criteria) ? rawFl.criteria.slice(0, 8).map((c) => oneLine(maskHome(String(c), home), 100)) : [],
+      }
+    : null;
+
+  return {
+    present: true,
+    title: oneLine(maskHome(String(goalJson?.title || goalJson?.goal || contractJson?.title || ''), home), 140),
+    active: Boolean(goalJson?.active ?? contractJson?.active),
+    passed,
+    total: items.length,
+    failedNames,
+    finishLine,
+  };
+}
+
+function resolveTargetWorkspace(paths, workspaceDir = '') {
+  if (typeof workspaceDir === 'string' && workspaceDir.trim()) {
+    const clean = workspaceDir.trim();
+    if (!clean.includes('..') && !CTRL_RE.test(clean)) {
+      const r = resolve(clean);
+      try {
+        if (existsSync(r) && statSync(r).isDirectory()) return r;
+      } catch {}
+    }
+  }
+  const fleetProj = resolve(paths.home, 'Work', 'projects', 'fleet');
+  try {
+    if (existsSync(fleetProj) && statSync(fleetProj).isDirectory()) return fleetProj;
+  } catch {}
+  return paths.home;
+}
+
+function fallbackMaturityScore(paths, targetDir, goalCard) {
+  const hasPortfolio = CONTEXT_LAYERS.every((f) => existsSync(join(paths.contextDir, f)));
+  const hasAgentsDoc = existsSync(join(targetDir, 'AGENTS.md')) || existsSync(join(targetDir, 'README.md'));
+  const hasSota = existsSync(join(paths.unifiedRoot, 'SOTA-ARCHITECTURE.md'));
+  const contextReadiness = Math.min(100, (hasPortfolio ? 65 : 20) + (hasAgentsDoc ? 20 : 0) + (hasSota ? 15 : 0));
+
+  const hasContract = existsSync(join(targetDir, '.harness', 'contract.json'));
+  const hasLedger = existsSync(join(targetDir, 'verify', 'ledger.tsv')) || existsSync(join(targetDir, 'verify', 'autoresearch.tsv'));
+  const hasTests = existsSync(join(targetDir, 'tests')) || existsSync(join(targetDir, 'sidecars')) || existsSync(join(targetDir, 'package.json'));
+  const verificationContracts = Math.min(100, (hasContract ? 40 : 0) + (hasLedger ? 25 : 0) + (hasTests ? 35 : 0));
+
+  const hasLocalSkills = existsSync(join(targetDir, 'skills'));
+  const hasGlobalSkills = existsSync(join(paths.home, '.agents', 'skills'));
+  const skillCoverage = Math.min(100, (hasLocalSkills ? 45 : 0) + (hasGlobalSkills ? 55 : 0));
+
+  const hasGuard = existsSync(join(paths.unifiedRoot, 'hooks', 'guard.py'));
+  const hasStopGate = existsSync(join(paths.unifiedRoot, 'hooks', 'stop_gate.py'));
+  const hasDeslop = existsSync(join(paths.unifiedRoot, 'deslop_check.py'));
+  const runtimeGuardrails = Math.min(100, (hasGuard ? 40 : 0) + (hasStopGate ? 25 : 0) + (hasDeslop ? 35 : 0));
+
+  const hasTriage = existsSync(join(paths.unifiedRoot, 'triage_classifier.py'));
+  const hasBench = existsSync(join(paths.unifiedRoot, 'blind_bench.py'));
+  const hasSync = existsSync(join(paths.unifiedRoot, 'harness-sync'));
+  const costAndRouting = Math.min(100, (hasTriage ? 35 : 0) + (hasBench ? 35 : 0) + (hasSync ? 30 : 0));
+
+  const hasLoop = existsSync(join(targetDir, 'program.md')) || existsSync(join(paths.unifiedRoot, 'autoresearch_loop.py'));
+  const hasH2 = existsSync(join(paths.h2Root, 'h2.py'));
+  const autonomousLoops = Math.min(100, (hasLoop ? 35 : 0) + (hasLedger ? 30 : 0) + (hasH2 ? 35 : 0));
+
+  const dimensions = {
+    contextReadiness,
+    verificationContracts,
+    skillCoverage,
+    runtimeGuardrails,
+    costAndRouting,
+    autonomousLoops,
+  };
+  const vals = Object.values(dimensions);
+  const overall = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+  return {
+    ok: true,
+    workspace: maskHome(basename(targetDir) || targetDir, paths.home),
+    overall,
+    dimensions,
+    recommendations: [],
+    goalCard,
+    source: 'fallback',
+  };
+}
+
+async function loadMaturityScore(paths, workspaceDir = '') {
+  const targetDir = resolveTargetWorkspace(paths, workspaceDir);
+  const goalCard = readGoalAndFinishLine(targetDir, paths.home);
+  const env = buildExecEnv(paths);
+
+  let res = await execFileAsync('harness-maturity', ['--dir', targetDir, '--json'], {
+    timeout: DOCTOR_TIMEOUT_MS,
+    env,
+  });
+  if (!res.ok || !res.stdout.trim().startsWith('{')) {
+    const pyScript = join(paths.unifiedRoot, 'maturity_map.py');
+    if (existsSync(pyScript)) {
+      res = await execFileAsync('python3', ['-I', pyScript, '--dir', targetDir, '--json'], {
+        timeout: DOCTOR_TIMEOUT_MS,
+        env,
+      });
+    }
+  }
+
+  if (res.ok && res.stdout.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(res.stdout);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.dimensions && typeof parsed.dimensions === 'object') {
+        const d = parsed.dimensions;
+        return {
+          ok: Boolean(parsed.ok ?? true),
+          workspace: maskHome(String(parsed.workspace || basename(targetDir) || ''), paths.home),
+          overall: Number(parsed.overall_score ?? parsed.overall) || 0,
+          dimensions: {
+            contextReadiness: Number(d.context_readiness ?? d.contextReadiness) || 0,
+            verificationContracts: Number(d.verification_contracts ?? d.verificationContracts) || 0,
+            skillCoverage: Number(d.skill_coverage ?? d.skillCoverage) || 0,
+            runtimeGuardrails: Number(d.runtime_guardrails ?? d.runtimeGuardrails) || 0,
+            costAndRouting: Number(d.cost_and_routing ?? d.costAndRouting) || 0,
+            autonomousLoops: Number(d.autonomous_loops ?? d.autonomousLoops) || 0,
+          },
+          recommendations: Array.isArray(parsed.recommendations)
+            ? parsed.recommendations.slice(0, 6).map((r) => oneLine(maskHome(String(r), paths.home), 140))
+            : [],
+          goalCard,
+          source: 'harness-maturity',
+        };
+      }
+    } catch {
+      // Fall through to fallback
+    }
+  }
+
+  return fallbackMaturityScore(paths, targetDir, goalCard);
+}
+
+export async function getWorkspaceMaturity({
+  workspaceDir = '',
+  home,
+  unifiedRoot,
+  h2Root,
+  contextDir,
+} = {}) {
+  if (workspaceDir && (typeof workspaceDir !== 'string' || workspaceDir.includes('..') || CTRL_RE.test(workspaceDir))) {
+    return { ok: false, status: 400, error: 'Invalid workspace directory' };
+  }
+  const paths = resolvePaths({ home, unifiedRoot, h2Root, contextDir });
+  const maturityScore = await loadMaturityScore(paths, workspaceDir);
+  return { ok: true, status: 200, maturityScore };
+}
+
 export async function getHarnessState({
   swarmId = '',
+  swarmTitle = '',
+  goal = '',
+  workspaceDir = '',
   appDataDirs = [],
   resolveConversationSwarm = null,
   home,
   unifiedRoot,
   h2Root,
+  contextDir,
 } = {}) {
-  const paths = resolvePaths({ home, unifiedRoot, h2Root });
-  const [syncStatus, sota] = await Promise.all([
-    runDoctorSnapshot(paths),
-    Promise.resolve(loadSotaBaseline(paths)),
-  ]);
+  const paths = resolvePaths({ home, unifiedRoot, h2Root, contextDir });
   const scanned = scanAllExperienceEntries(paths);
   const proposals = parseProposals(safeReadUtf8(join(paths.h2Root, 'PROPOSALS.md')), paths.home);
+  const [syncStatus, sota, contextPortfolio, promotionHealth, maturityScore] = await Promise.all([
+    runDoctorSnapshot(paths),
+    Promise.resolve(loadSotaBaseline(paths)),
+    loadContextPortfolio(paths),
+    loadPromotionHealth(paths, scanned, proposals),
+    loadMaturityScore(paths, workspaceDir),
+  ]);
   const swarmTrace = extractSwarmHarness2Trace(swarmId, {
     appDataDirs,
     resolveConversationSwarm,
     home: paths.home,
   });
+  const recommendedSkills = recommendSkillsForSwarm({ swarmTitle, goal }, paths);
 
   return {
     ok: true,
     sync: syncStatus,
     sota,
+    contextPortfolio,
+    promotionHealth,
+    maturityScore,
+    recommendedSkills,
     harnessSquared: {
       present: scanned.present || proposals.length > 0,
       totalEntries: scanned.totalEntries,
@@ -722,6 +1339,38 @@ export async function getHarnessState({
       proposals,
       swarmTrace,
     },
+  };
+}
+
+export async function synthesizeContextPortfolio(opts = {}) {
+  const paths = resolvePaths(opts);
+  const env = buildExecEnv(paths);
+  let res = await execFileAsync('harness-context', ['synthesize', '--json'], {
+    timeout: ACTION_TIMEOUT_MS,
+    env,
+  });
+  if (!res.ok) {
+    const pyScript = join(paths.unifiedRoot, 'context_portfolio.py');
+    if (existsSync(pyScript)) {
+      res = await execFileAsync('python3', ['-I', pyScript, 'synthesize', '--json'], {
+        timeout: ACTION_TIMEOUT_MS,
+        env,
+      });
+    }
+  }
+  const contextPortfolio = await loadContextPortfolio(paths);
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: 502,
+      error: maskHome(res.error || res.stderr || 'harness-context unavailable', paths.home),
+      contextPortfolio,
+    };
+  }
+  return {
+    ok: true,
+    status: 200,
+    contextPortfolio,
   };
 }
 

@@ -1,6 +1,6 @@
 # Fleet Multi-Agent Orchestration Rules
 
-When executing swarms with Fleet v2.0.0:
+When executing swarms with Fleet v2.1.0:
 
 1. **SOTA & Harness² First**: Read `GET /api/harness` or run `Harness²` recall before non-trivial implementation so known failure modes and SOTA patterns guide the workplan.
 2. **Clear Rank Ownership**:

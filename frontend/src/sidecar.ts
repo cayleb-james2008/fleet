@@ -9,6 +9,7 @@ import type {
   HarnessRecallResponse,
   HarnessStateResponse,
   HarnessSyncActionResponse,
+  HarnessSynthesizeResponse,
   MentionEdge,
   NormalizedPlan,
   OpActionResponse,
@@ -27,6 +28,7 @@ import type {
   SwarmArchiveRequest,
   SwarmArchiveResponse,
   SwarmDeltaPayload,
+  SwarmHandoffResponse,
   SwarmPlan,
   SwarmSnapshot,
   SwarmSummary,
@@ -344,6 +346,10 @@ export function mergeSwarmDelta(
     ...(delta.triage !== undefined ? { triage: delta.triage } : {}),
     ...(delta.burnSummary !== undefined ? { burnSummary: delta.burnSummary } : {}),
     ...(delta.gateReadiness !== undefined ? { gateReadiness: delta.gateReadiness } : {}),
+    ...(delta.institutionalSignal !== undefined ? { institutionalSignal: delta.institutionalSignal } : {}),
+    ...(delta.economics !== undefined ? { economics: delta.economics } : {}),
+    ...(delta.handsOff !== undefined ? { handsOff: delta.handsOff } : {}),
+    ...(delta.ownershipChain !== undefined ? { ownershipChain: delta.ownershipChain } : {}),
     ...(delta.usage !== undefined ? { usage: delta.usage } : {}),
     ...(delta.contextLimit !== undefined ? { contextLimit: delta.contextLimit } : {}),
     ...(delta.contextPct !== undefined ? { contextPct: delta.contextPct } : {}),
@@ -826,6 +832,44 @@ export async function recallHarnessLessons(query: string, top = 8, signal?: Abor
   const data = (await res.json().catch(() => ({}))) as Partial<HarnessRecallResponse>;
   if (!res.ok) throw new Error(data.error || `Recall failed (${res.status})`);
   return data as HarnessRecallResponse;
+}
+
+export async function synthesizeContextPortfolio(signal?: AbortSignal): Promise<HarnessSynthesizeResponse> {
+  const res = await fetchWithTimeout(
+    "/api/harness/synthesize",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+      ...(signal ? { signal } : {}),
+    },
+    30_000,
+    "Refresh personal context",
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<HarnessSynthesizeResponse>;
+  if (!res.ok) throw new Error(data.error || `Refresh context failed (${res.status})`);
+  return data as HarnessSynthesizeResponse;
+}
+
+export async function fetchSwarmHandoff(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<SwarmHandoffResponse> {
+  if (!conversationId) throw new Error("No active swarm");
+  const res = await fetchWithTimeout(
+    "/api/swarm/handoff",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId }),
+      ...(signal ? { signal } : {}),
+    },
+    15_000,
+    "Build handoff summary",
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<SwarmHandoffResponse>;
+  if (!res.ok) throw new Error(data.error || `Handoff failed (${res.status})`);
+  return data as SwarmHandoffResponse;
 }
 
 export function isTriageItemAcked(

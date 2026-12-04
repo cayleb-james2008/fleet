@@ -190,7 +190,7 @@ export function seed({ fresh = true } = {}) {
       cache_read_tokens: 800,
       output_tokens: 190,
       thinking: "**Auditing Host-403 and CWE-59 frame guard**",
-      tool_calls: [{ name: "read_file", args: { AbsolutePath: "/home/demo/main.mjs" } }],
+      tool_calls: [{ name: "read_file", args: { AbsolutePath: "~/demo/main.mjs" } }],
       created_at: "2026-11-25T13:20:00Z",
     }),
   );
