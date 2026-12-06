@@ -232,7 +232,7 @@ export function seed({ fresh = true } = {}) {
     ".gemini/config/skills/fleet",
     ".config/opencode/skills/fleet",
     ".claude/skills/fleet",
-    ".hermes/skills/fleet",
+    ".codex/skills/fleet",
   ]) {
     fs.mkdirSync(path.join(fixtureHome, rel), { recursive: true });
     fs.writeFileSync(path.join(fixtureHome, rel, "SKILL.md"), "# Fleet\n");
@@ -240,7 +240,7 @@ export function seed({ fresh = true } = {}) {
   fs.writeFileSync(path.join(fixtureHome, ".gemini/config/AGENTS.md"), "# Agent Rules\n");
   fs.writeFileSync(path.join(fixtureHome, ".config/opencode/AGENTS.md"), "# Agent Rules\n");
   fs.writeFileSync(path.join(fixtureHome, ".claude/CLAUDE.md"), "# Agent Rules\n");
-  fs.writeFileSync(path.join(fixtureHome, ".hermes/SOUL.md"), "# Agent Rules\n");
+  fs.writeFileSync(path.join(fixtureHome, ".codex/AGENTS.md"), "# Agent Rules\n");
 
   fs.mkdirSync(fixtureUnified, { recursive: true });
   fs.writeFileSync(
@@ -364,13 +364,13 @@ export function seed({ fresh = true } = {}) {
       "      '.gemini/config/skills': { exists: true, symlink_count: 14, dir_count: 0, broken_symlinks: [], missing_canonical: [] },",
       "      '.config/opencode/skills': { exists: true, symlink_count: 14, dir_count: 0, broken_symlinks: [], missing_canonical: [] },",
       "      '.claude/skills': { exists: true, symlink_count: 14, dir_count: 0, broken_symlinks: [], missing_canonical: [] },",
-      "      '.hermes/skills': { exists: true, symlink_count: 14, dir_count: 0, broken_symlinks: [], missing_canonical: [] },",
+      "      '.codex/skills': { exists: true, symlink_count: 14, dir_count: 0, broken_symlinks: [], missing_canonical: [] },",
       "    },",
       "    adapters: {",
       "      '.gemini/config/AGENTS.md': { exists: true, in_sync: true },",
       "      '.config/opencode/AGENTS.md': { exists: true, in_sync: true },",
       "      '.claude/CLAUDE.md': { exists: true, in_sync: true },",
-      "      '.hermes/SOUL.md': { exists: true, in_sync: true },",
+      "      '.codex/AGENTS.md': { exists: true, in_sync: true },",
       "    },",
       "  }));",
       "} else {",

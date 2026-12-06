@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AgentDetailSheet } from "@/components/AgentDetailSheet";
+import { FrameImage } from "@/components/FrameImage";
 import { Pill } from "@/components/kibo-ui/pill";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
 import { RankAvatar } from "@/components/RankAvatar";
@@ -19,7 +20,6 @@ import {
   extractPlanGoal,
   extractTaskItems,
   formatRelativeTime,
-  frameUrl,
   humanizeTaskStatus,
   maskHome,
 } from "@/lib/humanize";
@@ -445,19 +445,27 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
           {compareOpen && baselineFrame && latestFrame ? (
             <div className="space-y-2" data-testid="progress-compare-view">
               <div className="relative aspect-[16/10] w-full overflow-hidden rounded-md bg-board">
-                <img
-                  src={frameUrl(swarmId, baselineFrame.path)}
+                <FrameImage
+                  swarmId={swarmId}
+                  path={baselineFrame.path}
+                  version={baselineFrame.mtimeMs || baselineFrame.seq}
                   alt="Earlier screenshot"
-                  className="absolute inset-0 size-full object-contain"
+                  priority="high"
+                  className="absolute inset-0 size-full"
+                  imgClassName="size-full object-contain"
                 />
                 <div
                   className="absolute inset-0 overflow-hidden"
                   style={{ clipPath: `inset(0 ${100 - compareSplit}% 0 0)` }}
                 >
-                  <img
-                    src={frameUrl(swarmId, latestFrame.path)}
+                  <FrameImage
+                    swarmId={swarmId}
+                    path={latestFrame.path}
+                    version={latestFrame.mtimeMs || latestFrame.seq}
                     alt="Latest screenshot"
-                    className="size-full object-contain bg-board"
+                    priority="high"
+                    className="size-full bg-board"
+                    imgClassName="size-full object-contain bg-board"
                   />
                 </div>
                 <span className="absolute left-2 top-2 rounded-chip bg-surface/90 px-2 py-0.5 text-[12px] font-medium text-ink">
@@ -478,23 +486,24 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
               />
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => onOpenLightbox(activeIdx)}
-              aria-label="Enlarge screenshot"
-              className="group relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-md bg-board p-0 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <img
-                src={frameUrl(swarmId, activeFrame.path)}
+            <div className="group relative aspect-[16/10] w-full overflow-hidden rounded-md bg-board">
+              <FrameImage
+                swarmId={swarmId}
+                path={activeFrame.path}
+                version={activeFrame.mtimeMs || activeFrame.seq}
                 alt={maskHome(activeFrame.caption || "Live progress screenshot")}
-                className="size-full object-contain"
+                priority="high"
+                testId="progress-live-preview-img"
+                className="size-full cursor-pointer"
+                imgClassName="size-full object-contain"
+                onClick={() => onOpenLightbox(activeIdx)}
               />
               {activeIdx === frames.length - 1 && (
-                <span className="absolute bottom-2 right-2 rounded-chip bg-ink-button px-2 py-0.5 text-[12px] font-medium text-ink-button-fg">
+                <span className="pointer-events-none absolute bottom-2 right-2 rounded-chip bg-ink-button px-2 py-0.5 text-[12px] font-medium text-ink-button-fg">
                   Latest
                 </span>
               )}
-            </button>
+            </div>
           )}
 
           <div className="flex items-center justify-between gap-2 text-[13px]">

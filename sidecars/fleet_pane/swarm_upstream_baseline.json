@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "files": {
+    "README.md": "b77ffa130a1268a596efbb2fcbc38902983867447474da497b61f052b0134678",
+    "app.js": "f71d0b310da15e34294136ceed062b3a3e323da40e076ea21a6f1911bef9d56e",
+    "board_cache.mjs": "d37f15926bc5801af333913f88def587f68e574bd969df3c809fef139d757615",
+    "channels.mjs": "30d0a8f646ef69fa3e07a16197e95dae9f90bd4002fc2be09ef3f78ab16bfc02",
+    "gif.js": "ee8000859d39fffd31d97a2b34c309855140b3358cf0860fcee1f9a2f722e26f",
+    "hive.css": "9c02e9d3e09a55ff26e964abd95a0307012b8c1f44b4e636a8437c5a238fb7ad",
+    "hive.js": "d690482e37b3074166fc5b7981878d36891d2c717eb2272d97c81c1689b4cb8f",
+    "index.html": "1b91d4a62ce50203c4a2199fbf4c1dfe131e663cc69a9d8b2f81bdf2d5a9399e",
+    "main.mjs": "ba7af5366f0bc38faacf806c18c76dcaa7eefa572d6e2fcfd6ddba849a71307a",
+    "narrator_bootstrap.js": "1a31f8c2f623a0f05eccccc588d9fabb0a6bc088ca77caf3806ce1854c41c4a7",
+    "package.json": "3fd619df42459ea6537017d4d0a67a8d1e5ebc889c2bcc82fd151dc893559d34",
+    "sidecar.json": "025741e4fcff65af30ef0be5fd823a77387d636827e9582e7ff715242a8c2ca4",
+    "styles.css": "d9c85ed05b1237409618c540ea5c6b3f1ebceb654b121a572acc73c5d7c82637"
+  },
+  "routes": [
+    "/api/frame",
+    "/api/swarm",
+    "/api/swarm/messages",
+    "/api/swarm/raw"
+  ],
+  "envFlags": [
+    "SWARM_GRAPH_TAB=${flag:enable-swarm-graph-tab}",
+    "SWARM_OVERVIEW=${flag:enable-swarm-overview}",
+    "SWARM_RAW_TAB=${flag:enable-swarm-raw-tab}"
+  ],
+  "readmeHeadings": [
+    "## Which swarm is shown",
+    "## Data sources (read-only)",
+    "### Remote boards (swarms with members on several machines)",
+    "## Narrator Overview",
+    "### File contract (read-only, untrusted)",
+    "### System items and narrator state (from rosters and transcripts only)",
+    "### The frame (`NarratorFrameHost` in app.js)",
+    "### Bootstrap API (`narrator_bootstrap.js`, untrusted)",
+    "## HTTP API",
+    "## Views",
+    "## Design",
+    "## Develop",
+    "## Install"
+  ]
+}

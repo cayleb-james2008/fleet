@@ -1,0 +1,101 @@
+{
+ "library": "COSS UI (coss.com/ui, formerly Origin UI)",
+ "what_it_is": "A React component library from coss.com, \"the official design system of Cal.com\" (https://github.com/cosscom/ui). The components are built on Base UI (@base-ui/react) and styled with Tailwind CSS v4. They are copied into your project through the shadcn CLI, so you own the source (https://coss.com/ui, https://coss.com/ui/docs/get-started.md). The repo says it is the successor of Origin UI, and the old Origin components remain in apps/origin with \"limited support and maintenance\".",
+ "licence": "MIT. The README says \"This entire repository is licensed under the MIT License.\" The LICENSE file reads \"Copyright (c) 2025 coss.com and Origin UI\": https://github.com/cosscom/ui/blob/main/LICENSE (raw: https://raw.githubusercontent.com/cosscom/ui/main/LICENSE). The repo page names no paid or restricted part. NOTE: a different repo, cosscom/coss, is an unrelated email/SMS API product under AGPL-3.0 (https://github.com/cosscom/coss). A third-party aggregator listed the UI library as AGPL, which is wrong for cosscom/ui (UNVERIFIED source, contradicted by the repo's own LICENSE). Use cosscom/ui only.",
+ "install": "The commands below are from https://coss.com/ui/docs/get-started.md. Components are copied into the project, and no runtime package is published. I did not find an npm package for the components. The /r/*.json registry files do exist on the site, but I did not see a package name.\n- New project: `npx shadcn@latest init @coss/style`. This installs every UI component, the neutral colour system, sidebar variables, base styles and the fonts, and configures layout.tsx.\n- One component: `npx shadcn@latest add @coss/<name>`, for example `@coss/input-group`, from https://coss.com/ui/docs/components/input-group. All primitives: `npx shadcn@latest add @coss/ui`. Theme: `@coss/style`. Tokens only: `@coss/ui @coss/colors-neutral`.\n- Manual: copy the file into components/ui and install the dependencies listed on the component page.\nWhat `@coss/style` pulls in (https://coss.com/ui/r/style.json):\n- dependencies: `@base-ui/react`, `class-variance-authority`, `lucide-react`\n- devDependency: `tw-animate-css`\n- registry items: `utils`, `@coss/ui`, `@coss/fonts` (Inter plus Geist Mono)\nOther facts:\n- Every component imports `cn` from `@/registry/default/lib/utils`. The shadcn CLI rewrites that path on install.\n- The registry JSON for tabs lists `@base-ui/react` plus `@coss/segmented-control` (https://coss.com/ui/r/tabs.json). Toast adds `@coss/button` (https://coss.com/ui/r/toast.json).\n- Base UI is `@base-ui/react`, pinned at 1.9.0 in apps/ui/package.json (https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/package.json). That file also shows `motion` 14.0.0, but it belongs to the docs app. None of the component sources I read import the motion library.\n- Icons come from `lucide-react`. Buttons use `class-variance-authority`.\n- Source files sit at apps/ui/registry/default/ui/<name>.tsx in https://github.com/cosscom/ui.",
+ "requires": "- React: the docs app uses react ^19.2.6. The get-started page says only \"A React project\" (https://coss.com/ui/docs/get-started.md). Base UI's quick-start does not state a React version or peer range (https://base-ui.com/react/overview/quick-start), so the supported range is UNVERIFIED.\n- Tailwind CSS v4 (\"the components are built with\" it). They rely on v4-only syntax: `h-(--var)`, `--spacing()`, `shadow-sm/5`, `data-checked:` variants, and `in-[...]:` variants.\n- Base UI (`@base-ui/react`), not Radix.\n- class-variance-authority, lucide-react and tw-animate-css, plus the fonts and the token set from `@coss/style`.\n- shadcn CLI. Next.js is not required, though the font setup uses next/font examples.\n- The font variables must be named `--font-sans`, `--font-mono` and `--font-heading`, or fonts break.\n- Extra tokens such as `--info`, `--success` and `--warning` (with their foregrounds) and `--destructive-foreground` must be in the CSS.\n- The Base UI quick-start says to give the app root `isolation: isolate` so popups stay on top. It also says iOS 26 Safari needs `body { position: relative }` for backdrops.",
+ "take_for_the_fleet": [
+  {
+   "component": "Input Group with Kbd hint",
+   "url": "https://coss.com/ui/docs/components/input-group",
+   "use": "The ticket search bar with a \u2318K hint. The docs example puts `<Kbd>\u2318K</Kbd>` inside an `InputGroupAddon align=\"inline-end\"` next to `InputGroupInput type=\"search\"`. The same group handles inline icons, buttons, spinners and a block-start/end textarea variant, such as a model prompt box. Kbd source (https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/kbd.tsx): `inline-flex h-5 min-w-5 rounded-[.25rem] bg-muted px-1 text-xs font-medium text-muted-foreground`. A Kbd page also exists at https://coss.com/ui/docs/components/kbd.",
+   "motion": "none (no transition or duration classes; the docs page shows no source for the group)"
+  },
+  {
+   "component": "Button",
+   "url": "https://coss.com/ui/docs/components/button",
+   "use": "Every action: assign agent, run check round, approve, stop. Variants: default, destructive, destructive-outline, ghost, link, outline, secondary. Sizes: xs, sm, default, lg, xl and icon-* sizes. It has a loading state through `data-loading` and uses the Spinner component. Heights are 28-44px on touch and about 4px smaller at sm: and above, so it stays dense on desktop. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/button.tsx.",
+   "motion": "Only `transition-shadow` with no duration or ease. The pressed state is `[:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)]`. No scale and no spring."
+  },
+  {
+   "component": "Tabs and Segmented Control",
+   "url": "https://coss.com/ui/docs/components/tabs",
+   "use": "Ticket-board view switching (All / Active / Blocked) and a model-setting selector. Tabs have `default` and `underline` variants, three sizes, and horizontal or vertical layout. The docs page has NO count-badge example. A count chip would be a Badge placed inside TabsTab, which I could not verify from the source. Segmented Control (https://coss.com/ui/docs/components/segmented-control) gives the pill-in-tray toggle: `rounded-lg bg-muted p-0.5`, with the checked item as `bg-background shadow-sm/5`. Sources: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/tabs.tsx and segmented-control.tsx in the same folder.",
+   "motion": "The sliding indicator is CSS only, with no spring. Tabs indicator: `transition-[width,translate] duration-200 ease-in-out motion-reduce:transition-none`, driven by `--active-tab-left`, `--active-tab-width`, `--active-tab-height` and `--active-tab-bottom`. Segmented Control indicator: `transition-[width,height,translate] duration-200 ease-in-out motion-reduce:transition-none`, driven by `--active-item-left/top/width/height` read from the measured rect. Tab text and background: `transition-[color,background-color,box-shadow]` with no duration stated. Item: `transition-[color,outline-color]`."
+  },
+  {
+   "component": "Badge",
+   "url": "https://coss.com/ui/docs/components/badge",
+   "use": "Status and tag pills and count chips. Variants: default, secondary, outline, destructive, error, info, success, warning. Sizes: sm (h-5), default (h-5.5, h-4.5 at sm:), lg (h-6.5). The tinted variants are `bg-success/8 text-success-foreground` in light and `/16` in dark, which suits status pills. There is NO dot or status-indicator element, so status dots must be hand-built. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/badge.tsx.",
+   "motion": "Only `transition-shadow`, no duration or ease."
+  },
+  {
+   "component": "Avatar and AvatarGroup",
+   "url": "https://coss.com/ui/docs/components/avatar",
+   "use": "The agent avatars on a ticket, and a stacked group of the agents working it. Exports Avatar, AvatarImage, AvatarFallback, AvatarGroup and AvatarGroupCount. AvatarGroup overlaps avatars with edge masking, and a `topmost` prop (first or last) sets which one sits on top. Size comes from the `--avatar-size` variable, and the initials font scales to 0.375 of it. Built on Base UI Avatar. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/avatar.tsx.",
+   "motion": "none (no transition or animate classes; only `data-error:invisible` and `data-loading:invisible` toggles)"
+  },
+  {
+   "component": "Select",
+   "url": "https://coss.com/ui/docs/components/select",
+   "use": "The model, temperature and provider pickers in the model settings. Exports Select, SelectTrigger, SelectValue, SelectPopup, SelectItem, SelectGroup and SelectLabel. Popup surface: `rounded-lg border bg-popover shadow-lg/5`, with `min-w-(--anchor-width)`. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/select.tsx.",
+   "motion": "Trigger `transition-shadow` only. The popup has `origin-(--transform-origin)` and no duration, ease or starting/ending-style classes in the file, so open and close are not animated in this source."
+  },
+  {
+   "component": "Menu (dropdown)",
+   "url": "https://coss.com/ui/docs/components/menu",
+   "use": "The ticket and agent row actions menu, with a keyboard-shortcut slot (MenuShortcut), checkbox and radio items and sub-menus. Also exported under DropdownMenu aliases. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/menu.tsx.",
+   "motion": "The popup has only `origin-(--transform-origin)`, with no duration, ease or starting/ending-style classes. A menu checkbox item can render as a switch with `transition-[background-color,box-shadow] duration-200`. Its thumb uses `[transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]` and a stretch to `scale-x-110` while pressed."
+  },
+  {
+   "component": "Dialog (and Sheet, Alert Dialog, Drawer)",
+   "url": "https://coss.com/ui/docs/components/dialog",
+   "use": "The ticket detail modal, confirm-stop-agent (Alert Dialog, https://coss.com/ui/docs/components/alert-dialog), and a side panel for ticket details (Sheet, https://coss.com/ui/docs/components/sheet). Dialog supports nested dialogs, a DialogPanel scroll body, and a bottom-stick option on mobile. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/dialog.tsx.",
+   "motion": "Backdrop: `bg-black/32 backdrop-blur-sm transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0`. Popup: `transition-[scale,opacity,translate] duration-200 ease-in-out will-change-transform`, fading with `data-*-style:opacity-0` and scaling with `motion-safe:sm:data-*-style:scale-98`, which is 2% of travel. Nested dialogs: `sm:scale-[calc(1-0.1*var(--nested-dialogs))]` and `opacity-[calc(1-var(--nested-dialogs))]`. Mobile bottom-stick: `motion-safe:max-sm:data-*-style:translate-y-4`. All CSS, no springs."
+  },
+  {
+   "component": "Tooltip",
+   "url": "https://coss.com/ui/docs/components/tooltip",
+   "use": "Hints on icon-only buttons and status dots, and full model names that get truncated. It morphs between triggers when hovering across them, and the shared handle is exported as TooltipCreateHandle. `sideOffset` defaults to 4. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/tooltip.tsx.",
+   "motion": "Positioner: `transition-[top,left,right,bottom,transform] data-instant:transition-none`. Popup: `transition-[width,height,scale,opacity]` with `data-*-style:scale-98` and `opacity-0`, and `data-instant:duration-0`. Viewport content cross-fades with `transition-opacity`. No duration or ease class is stated, so the Tailwind default transition timing applies (UNVERIFIED: the defaults come from the Tailwind theme, not this file). No delay value appears in the file."
+  },
+  {
+   "component": "Toast",
+   "url": "https://coss.com/ui/docs/components/toast",
+   "use": "Agent finished, check round failed, ticket moved. A stacked, swipe-to-dismiss toast with an anchored variant. Exports ToastProvider, toastManager and AnchoredToastProvider. Types: loading, success, error, info, warning. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/toast.tsx and the registry item https://coss.com/ui/r/toast.json.",
+   "motion": "Slide/stack: `[transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s,background-color_.5s]`. The reduced-motion variant is `[transition:opacity_.5s,height_.15s,background-color_.5s]`. Entering toasts start at `translateY(calc(-100% - var(--toast-inset)))` for top positions and `translateY(calc(100% + var(--toast-inset)))` for bottom, and they scale to 0.98 on start and end. Stack depth: `--toast-scale: max(0, 1 - index*.1)`, gap `--spacing(3)`, peek `--spacing(3)`, z-index `calc(9999 - index)`. Content cross-fade: `transition-opacity duration-250`. Success keyframes: scale 1 to 1.025 to 0.99 to 1 over 0.32s `cubic-bezier(0.5,1,0.89,1)`. Error keyframes: translate x 0, -3px, 3px, -3px, 0 over 0.28s with the same ease. The toast timeout default is not in this file, so it comes from Base UI (UNVERIFIED)."
+  },
+  {
+   "component": "Switch",
+   "url": "https://coss.com/ui/docs/components/switch",
+   "use": "Settings toggles such as auto-run, auto-approve and check rounds on or off. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/switch.tsx.",
+   "motion": "Track: `transition-[background-color,box-shadow] duration-200`. Thumb: `[transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]`. While pressed it stretches to `scale-x-110` with a morphing radius, then travels `translate-x-[calc(var(--thumb-size)-4px)]` when checked. There is a right-to-left variant."
+  },
+  {
+   "component": "Toggle Group",
+   "url": "https://coss.com/ui/docs/components/toggle-group",
+   "use": "Compact multi-select filters, such as filter by status, and view-mode toggles. Items sit gap-0.5 apart, or joined with square inner corners and shared borders for the outline style. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/toggle-group.tsx.",
+   "motion": "none (no transition or duration classes in the group file; the Toggle file was not read)"
+  },
+  {
+   "component": "Table",
+   "url": "https://coss.com/ui/docs/components/table",
+   "use": "Dense lists such as a ticket table or run history. It is a plain styled HTML table, not a data grid, with `default` and `card` variants. Rows are about 40px for the header and `p-2.5` for cells. Hover: `bg-[color-mix(in_srgb,var(--background),var(--color-black)_2%)]`. Sorting and selection must be built separately with @tanstack/react-table, which the docs app uses. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/table.tsx.",
+   "motion": "none (no transition, duration or ease classes)"
+  },
+  {
+   "component": "Frame",
+   "url": "https://coss.com/ui/docs/components/frame",
+   "use": "The soft rounded panel or board-column container. A grey `rounded-2xl bg-muted/72 p-1` tray holds white `rounded-xl border` panels. This is the closest match to the Square-UI card-in-tray look. Source: https://raw.githubusercontent.com/cosscom/ui/main/apps/ui/registry/default/ui/frame.tsx.",
+   "motion": "none"
+  },
+  {
+   "component": "Other candidates (not read at source)",
+   "url": "https://coss.com/ui/docs/components/popover",
+   "use": "Popover, Command (palette, https://coss.com/ui/docs/components/command), Progress and Meter (https://coss.com/ui/docs/components/progress, /meter, for progress chips), Combobox and Autocomplete, Field, Skeleton and Empty exist in the nav list at https://coss.com/ui. I read none of their sources, so their motion is UNVERIFIED.",
+   "motion": ""
+  }
+ ],
+ "look_notes": "Quiet, neutral and compact, in the shadcn manner. The theme: `--radius` 0.625rem, neutral-800 as primary in light mode and neutral-100 in dark. Borders are alpha hairlines (black at 8% in light, white at 6% in dark). Muted is a 4% alpha wash. Popups are `rounded-lg border bg-popover shadow-lg/5` with an inner 1px highlight. Frame is a `rounded-2xl` tray with `rounded-xl` panels. Controls are 28px high on desktop and 36px on touch. Inter and Geist Mono. Status colours are tinted pills (success, warning, info, error at 8% in light and 16% in dark). It is a Cal.com-like restrained look. The Square-UI extras are missing: no sidebar or icon-rail component in the nav list I read, no dot badge, and no count-badge tab example. Motion is plain CSS at 150-200ms with no spring physics, apart from the toast.",
+ "bundling_risks": "- Source-copy, not a package. There are about 56 files, each importing `@/registry/default/lib/utils` and sibling files, so the bundler needs a path alias or the shadcn CLI must rewrite them.\n- React from the host. `@base-ui/react` and `lucide-react` use React, so the bundle must mark `react`, `react-dom` and `react/jsx-runtime` as externals mapped to `require(\"react\")`. A duplicated React would break hooks and context. The `useRender` and `mergeProps` helpers also come from Base UI. React 19 is what the docs app uses; whether Base UI 1.9.0 works on the host's React version is UNVERIFIED.\n- Tailwind v4 CSS must be scoped. `@coss/style` writes `@layer base` rules such as `* { @apply border-border outline-ring/50 }` and `body { @apply bg-background text-foreground }`. It also sets code/kbd/samp fonts and global tokens on `:root`. Loaded into a host app, these restyle everything around the panel, so the stylesheet should not use Tailwind's global preflight or those base rules, or it should be prefixed and scoped to a panel root. Tailwind v4 has no `important` selector option like v3, so scoping needs `@layer` ordering, a prefix, or a container reset. This is a general Tailwind note, not from the coss source (UNVERIFIED).\n- Portals and stacking. Dialog, Menu, Select, Tooltip and Toast render in portals, normally to document.body, outside the panel root. Tokens and scoped classes then do not apply to them unless the portal container is the panel root. Base UI says to set `isolation: isolate` on the app root and, for iOS 26, `body { position: relative }` (https://base-ui.com/react/overview/quick-start). That is a host-body change the panel should avoid.\n- Toast keyframes (`toast-success-*`, `toast-error-*`) live in `cssVars.theme` entries of the registry item (https://coss.com/ui/r/toast.json). They must be copied into the compiled CSS, or `animate-toast-*` does nothing.\n- Fonts are set by next/font in the docs. A single script file does not load Inter or Geist Mono unless they are bundled or linked, and the variable names `--font-sans`, `--font-mono` and `--font-heading` must match.\n- Dark mode uses `dark:` classes. How the variant is wired (class or media query) needs matching to the host's theming; it was not read.\n- Tailwind v4 class names such as `h-(--var)` and `in-[...]:` need the v4 compiler. Because classes are discovered by scanning source, the panel's CSS build must scan the copied component files.\n- Size: Base UI is tree-shakable, so import only the parts used (tabs, dialog, menu, select, tooltip, toast, avatar, switch). One script file carries the lot, so measure it."
+}

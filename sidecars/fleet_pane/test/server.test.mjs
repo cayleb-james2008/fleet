@@ -283,7 +283,7 @@ test('install.sh --dest deploys plugin bundle cleanly and installed main.mjs boo
     const json = await health.json();
     assert.equal(json.ok, true);
     assert.equal(json.name, 'fleet');
-    assert.equal(json.version, '2.1.0');
+    assert.equal(json.version, '3.0.0');
     assert.equal(json.idleSleep, true);
     assert.equal(json.sseClients, 0);
   } finally {
@@ -3556,5 +3556,76 @@ test('GET /api/swarm masks absolute host paths in appData, dir, view.dir, and et
   } finally {
     await srv.close();
     rmSync(fx.dir, { recursive: true, force: true });
+  }
+});
+
+test('GET /api/frame serves workspace screenshots, sets versioned ETag/Cache-Control, and rejects invalid images', async () => {
+  const dir = makeScratchDir('srv-frame-');
+  const appData = join(dir, 'appdata');
+  const distDir = join(dir, 'dist');
+  const repoDir = join(dir, 'repo');
+  const coord = 'dddd4444-4444-4444-8444-444444444444';
+  const worker = 'eeee5555-5555-4555-8555-555555555555';
+  const swDir = join(appData, 'brain', coord, '.system_generated', 'swarm');
+  mkdirSync(swDir, { recursive: true });
+  mkdirSync(distDir, { recursive: true });
+  mkdirSync(join(repoDir, 'assets'), { recursive: true });
+  execFileSync('git', ['init', '-b', 'main', repoDir], { stdio: 'ignore' });
+  writeFileSync(join(distDir, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  const wsPng = join(repoDir, 'assets', 'preview.png');
+  const fakePng = join(repoDir, 'assets', 'broken.png');
+  writeFileSync(wsPng, pngBytes);
+  writeFileSync(fakePng, 'not-an-image');
+
+  writeFileSync(
+    join(swDir, 'members.json'),
+    JSON.stringify({
+      title: 'Frame Cache Swarm',
+      members: {
+        coordinator: { role: 'coordinator', status: 'waiting', conversation_id: coord },
+        artist: { role: 'worker', status: 'working', conversation_id: worker, workspace: repoDir },
+      },
+    }),
+  );
+  writeFileSync(
+    join(swDir, 'board.jsonl'),
+    JSON.stringify({
+      seq: 1,
+      agent: 'artist',
+      time: '2026-12-06 10:00:00',
+      text: `Screenshot: ${wsPng} | Workspace shot\nScreenshot: ${fakePng} | Broken shot`,
+    }) + '\n',
+  );
+
+  const srv = await startStandaloneServer({
+    port: 0,
+    distDir,
+    appDataDir: appData,
+    defaultConversationId: coord,
+  });
+  try {
+    const rVersioned = await fetch(`${srv.url}/api/frame?conversationId=${coord}&path=${encodeURIComponent(wsPng)}&v=12345`);
+    assert.equal(rVersioned.status, 200);
+    assert.equal(rVersioned.headers.get('content-type'), 'image/png');
+    assert.equal(rVersioned.headers.get('cache-control'), 'private, max-age=3600');
+    const etag = rVersioned.headers.get('etag');
+    assert.ok(etag && etag.startsWith('W/"'), `expected weak ETag, got ${etag}`);
+
+    const r304 = await fetch(`${srv.url}/api/frame?conversationId=${coord}&path=${encodeURIComponent(wsPng)}&v=12345`, {
+      headers: { 'If-None-Match': etag },
+    });
+    assert.equal(r304.status, 304);
+
+    const rUnversioned = await fetch(`${srv.url}/api/frame?conversationId=${coord}&path=${encodeURIComponent(wsPng)}`);
+    assert.equal(rUnversioned.status, 200);
+    assert.equal(rUnversioned.headers.get('cache-control'), 'no-cache');
+
+    const rFake = await fetch(`${srv.url}/api/frame?conversationId=${coord}&path=${encodeURIComponent(fakePng)}`);
+    assert.equal(rFake.status, 404);
+  } finally {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

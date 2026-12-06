@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   ALL,
@@ -44,6 +44,21 @@ import {
 } from './channels.mjs';
 
 export const ID_RE = /^[a-z0-9._-]{3,128}$/i;
+const V1_REALM_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const V1_ACTOR_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?:@[A-Za-z0-9][A-Za-z0-9_.-]{0,63})?$/;
+const V1_LEAF_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+export function isQualifiedId(id) {
+  if (typeof id !== 'string' || !id.startsWith('v1/') || id.includes('..')) return false;
+  const parts = id.split('/');
+  return parts.length === 4 && V1_REALM_RE.test(parts[1]) && V1_ACTOR_RE.test(parts[2]) && V1_LEAF_RE.test(parts[3]);
+}
+
+export function isValidSwarmId(id) {
+  if (typeof id !== 'string' || !id || id === '.' || id === '..') return false;
+  return ID_RE.test(id) || isQualifiedId(id);
+}
+
 const VIEW_MAX_BYTES = 128 * 1024;
 const STUCK_MS = 10 * 60 * 1000;
 const STEP_ERROR_SETTLE_MS = 60 * 1000;
@@ -51,7 +66,7 @@ const QUOTA_RE = /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.
 const NARRATOR_RE = /^narrator(?:-(\d+))?$/;
 const ROLE_WORKER_RE = /^(?:narrator|monitor)(?:-\d+)?$/;
 const SHOT_RE = /^\s*(?:[-*]\s*)?screenshot:\s*`?(\/[^\s`|()<>]+\.(?:png|jpe?g|webp))`?\s*(?:\|\s*(.+?)|\(([^)\r\n]+)\))?\s*$/gim;
-const MAX_POSTED_FRAMES = 24;
+const MAX_POSTED_FRAMES = 32;
 const FRAME_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const BRAIN_IMG_RE = /(\/[^\s`'"()<>]+?\/(?:screenshots|browser_sandbox)\/[^\s`'"()<>]+?\.(?:png|jpe?g|webp))/gi;
@@ -512,8 +527,20 @@ export function findAppDataDirs(overrideAppDataDir = '') {
     .filter((c) => existsSync(join(c, 'brain')));
 }
 
-export const swarmDir = (appData, conv) => join(appData, 'brain', conv, '.system_generated', 'swarm');
-export const transcriptPath = (appData, conv) => join(appData, 'brain', conv, '.system_generated', 'logs', 'transcript.jsonl');
+function safeBrainSubpath(appData, conv, ...rel) {
+  if (!appData || !isValidSwarmId(conv)) return null;
+  const brainRoot = resolvePath(appData, 'brain');
+  const sub = resolvePath(brainRoot, ...conv.split('/'));
+  const prefix = brainRoot.endsWith(sep) ? brainRoot : brainRoot + sep;
+  if (!sub.startsWith(prefix)) return null;
+  return rel.length ? join(sub, ...rel) : sub;
+}
+
+export const swarmDir = (appData, conv) =>
+  safeBrainSubpath(appData, conv, '.system_generated', 'swarm') || join(appData, 'brain', conv, '.system_generated', 'swarm');
+export const transcriptPath = (appData, conv) =>
+  safeBrainSubpath(appData, conv, '.system_generated', 'logs', 'transcript.jsonl') ||
+  join(appData, 'brain', conv, '.system_generated', 'logs', 'transcript.jsonl');
 
 export function roleOf(name, m) {
   const r = typeof m?.role === 'string' ? m.role : '';
@@ -707,7 +734,7 @@ function parseTailActivitySteps(buf, len, partialStart) {
  * with `/home/` and `/Users/` paths masked as `~/`.
  */
 export function readTranscriptActivityTail(appData, conv) {
-  if (typeof appData !== 'string' || !appData || typeof conv !== 'string' || !conv || !ID_RE.test(conv)) return null;
+  if (typeof appData !== 'string' || !appData || !isValidSwarmId(conv)) return null;
   const path = transcriptPath(appData, conv);
   let st;
   try {
@@ -1048,7 +1075,7 @@ function addByModel(a, modelId, inp, cac, out) {
  *   `activity`, `turnEnded`, `finalReply`, and `lastContextTokens`.
  */
 export function summarizeTranscript(appData, conv) {
-  if (typeof appData !== 'string' || !appData || typeof conv !== 'string' || !conv || !ID_RE.test(conv)) return NO_TRANSCRIPT;
+  if (typeof appData !== 'string' || !appData || !isValidSwarmId(conv)) return NO_TRANSCRIPT;
   const path = transcriptPath(appData, conv);
   let state = transcriptCache.get(path);
   if (!state) {
@@ -1426,7 +1453,166 @@ function systemAttention(members, now) {
   return out;
 }
 
-function postedFrames(roster, msgs) {
+function hasValidImageMagic(filePath, ext) {
+  let fd;
+  try {
+    fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0));
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_FRAME_BYTES) return null;
+    const buf = Buffer.allocUnsafe(12);
+    const n = readSync(fd, buf, 0, 12, 0);
+    if (ext === '.png') {
+      if (n < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47 || buf[4] !== 0x0d || buf[5] !== 0x0a || buf[6] !== 0x1a || buf[7] !== 0x0a) {
+        return null;
+      }
+    } else if (ext === '.jpg' || ext === '.jpeg') {
+      if (n < 3 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) return null;
+    } else if (ext === '.webp') {
+      if (n < 12 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return null;
+    } else {
+      return null;
+    }
+    return { size: st.size, mtimeMs: Math.round(st.mtimeMs || 0) };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+const SENSITIVE_FRAME_ROOTS = new Set(['/', '/etc', '/var', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/proc', '/sys', '/dev', '/boot', '/root', '/tmp', '/run']);
+const SENSITIVE_HOME_SUBDIRS = ['.ssh', '.gnupg', '.config', '.aws', '.bifrost', '.mahoraga-backup', '.talos-wallet', '.hermes', '.kube', '.docker'];
+
+function isSensitiveFramePath(real) {
+  for (const r of SENSITIVE_FRAME_ROOTS) {
+    if (r === '/') continue;
+    if (real === r || real.startsWith(`${r}/`)) return true;
+  }
+  let homeReal = '';
+  try {
+    homeReal = realpathSync(homedir());
+  } catch {
+    homeReal = homedir();
+  }
+  for (const sub of SENSITIVE_HOME_SUBDIRS) {
+    const p = join(homeReal, sub);
+    if (real === p || real.startsWith(`${p}/`)) return true;
+  }
+  return false;
+}
+
+function collectWorkspaceRoots(roster, plan) {
+  const roots = new Set();
+  const add = (cand) => {
+    if (typeof cand !== 'string' || !cand || !isAbsolute(cand)) return;
+    try {
+      const rp = realpathSync(cand);
+      if (statSync(rp).isDirectory()) roots.add(rp);
+    } catch {}
+  };
+  add(plan?.repo);
+  for (const m of Object.values(roster?.members || {})) {
+    if (m && typeof m === 'object') add(m.workspace);
+  }
+  return [...roots];
+}
+
+function findEnclosingGitRepoRoot(fileReal) {
+  let homeReal = '';
+  try {
+    homeReal = realpathSync(homedir());
+  } catch {
+    homeReal = homedir();
+  }
+  let dir = dirname(fileReal);
+  for (let depth = 0; depth < 16 && dir && dir !== dirname(dir); depth++) {
+    if (dir === homeReal || SENSITIVE_FRAME_ROOTS.has(dir)) return null;
+    if (basename(dir).startsWith('.')) return null;
+    if (existsSync(join(dir, '.git'))) return dir;
+    dir = dirname(dir);
+  }
+  return null;
+}
+
+function resolveWorkspaceFrameFile(targetPath, allowedRepoRoots = []) {
+  if (!targetPath || typeof targetPath !== 'string' || targetPath.length > 4096 || !isAbsolute(targetPath)) return null;
+  if (/[%\0\\]/.test(targetPath)) return null;
+  const segs = targetPath.split('/');
+  if (segs.some((seg) => seg === '.' || seg === '..')) return null;
+  let lst;
+  try {
+    lst = lstatSync(targetPath);
+  } catch {
+    return null;
+  }
+  if (lst.isSymbolicLink() || !lst.isFile()) return null;
+  let real;
+  try {
+    real = realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+  if (isSensitiveFramePath(real)) return null;
+
+  let homeReal = '';
+  try {
+    homeReal = realpathSync(homedir());
+  } catch {
+    homeReal = homedir();
+  }
+
+  let matchedRoot = null;
+  for (const root of allowedRepoRoots) {
+    const prefix = root.endsWith(sep) ? root : root + sep;
+    if (real.startsWith(prefix)) {
+      matchedRoot = root;
+      break;
+    }
+  }
+  if (!matchedRoot) {
+    matchedRoot = findEnclosingGitRepoRoot(real);
+  }
+  if (!matchedRoot || matchedRoot === '/' || matchedRoot === homeReal) return null;
+  const prefix = matchedRoot.endsWith(sep) ? matchedRoot : matchedRoot + sep;
+  if (!real.startsWith(prefix)) return null;
+  const relSegs = real.slice(prefix.length).split('/');
+  if (!relSegs.length || relSegs.some((seg) => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) return null;
+  return real;
+}
+
+function resolveServableFrame(appData, targetPath, allowedRepoRoots = []) {
+  if (!appData || typeof targetPath !== 'string' || !targetPath) return null;
+  const extMatch = targetPath.match(/\.[a-z]+$/i);
+  const ext = extMatch ? extMatch[0].toLowerCase() : '';
+  const contentType = ext ? FRAME_EXT[ext] : null;
+  if (!contentType) return null;
+
+  let brainReal = '';
+  try {
+    brainReal = realpathSync(join(appData, 'brain'));
+  } catch {
+    brainReal = '';
+  }
+  let real = null;
+  if (brainReal) {
+    const brainPrefix = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
+    real = canonicalFile(targetPath, brainPrefix);
+    if (real && isSensitiveFramePath(real)) real = null;
+  }
+  if (!real) {
+    real = resolveWorkspaceFrameFile(targetPath, allowedRepoRoots);
+  }
+  if (!real) return null;
+  const meta = hasValidImageMagic(real, ext);
+  if (!meta) return null;
+  return { real, contentType, size: meta.size, mtimeMs: meta.mtimeMs };
+}
+
+function postedFrames(roster, msgs, { limit = MAX_POSTED_FRAMES } = {}) {
   const out = new Map();
   for (const m of msgs || []) {
     if (!m || typeof m !== 'object') continue;
@@ -1446,7 +1632,8 @@ function postedFrames(roster, msgs) {
       out.set(path, { path, seq: safeSeq(m.seq), caption, agent, mtimeMs, source: 'board' });
     }
   }
-  return [...out.values()].slice(-MAX_POSTED_FRAMES);
+  const vals = [...out.values()];
+  return Number.isFinite(limit) ? vals.slice(-limit) : vals;
 }
 
 const LIVE_CAPTURE_SUBDIRS = ['screenshots', 'browser_sandbox'];
@@ -1454,7 +1641,7 @@ function swarmConvOwners(swarmId, roster) {
   const owners = [];
   const seen = new Set();
   const add = (convId, agent) => {
-    if (typeof convId !== 'string' || !convId || !ID_RE.test(convId) || seen.has(convId)) return;
+    if (!isValidSwarmId(convId) || seen.has(convId)) return;
     seen.add(convId);
     owners.push({ convId, agent });
   };
@@ -1472,7 +1659,8 @@ function computeLiveFramesKey(appData, swarmId, roster) {
   if (!appData || !swarmId) return '';
   const parts = [];
   for (const { convId } of swarmConvOwners(swarmId, roster)) {
-    const baseDir = join(appData, 'brain', convId);
+    const baseDir = safeBrainSubpath(appData, convId);
+    if (!baseDir) continue;
     for (const sub of LIVE_CAPTURE_SUBDIRS) {
       const d = join(baseDir, sub);
       const st = statOf(d);
@@ -1521,8 +1709,14 @@ function scanCaptureSubdir(dirPath, rootReal, agent, limitPerDir = 16) {
 }
 
 /** Merge board, view.json, transcript media, and live screenshot subdirs chronologically. */
-export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts = null, msgs = null, viewJson = null } = {}) {
+export function collectLiveBrainFrames(
+  appData,
+  swarmId,
+  roster,
+  { transcripts = null, msgs = null, viewJson = null, plan = null, limit = MAX_POSTED_FRAMES } = {},
+) {
   const merged = new Map();
+  const allowedRepoRoots = collectWorkspaceRoots(roster, plan);
   let rootReal = '';
   try {
     const brainReal = realpathSync(join(appData, 'brain'));
@@ -1533,9 +1727,12 @@ export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts =
 
   const upsert = (frame) => {
     if (!frame || typeof frame.path !== 'string' || !frame.path) return;
+    const servable = resolveServableFrame(appData, frame.path, allowedRepoRoots);
+    if (!servable) return;
     const prev = merged.get(frame.path);
+    const resolvedMtime = servable.mtimeMs || Number(frame.mtimeMs) || 0;
     if (!prev) {
-      merged.set(frame.path, frame);
+      merged.set(frame.path, { ...frame, mtimeMs: resolvedMtime });
       return;
     }
     merged.set(frame.path, {
@@ -1543,14 +1740,15 @@ export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts =
       seq: frame.seq || prev.seq || 0,
       caption: frame.caption || prev.caption || '',
       agent: frame.agent || prev.agent || '',
-      mtimeMs: Math.max(Number(frame.mtimeMs) || 0, Number(prev.mtimeMs) || 0),
+      mtimeMs: Math.max(resolvedMtime, Number(prev.mtimeMs) || 0),
       source: frame.source === 'board' || frame.source === 'view' ? frame.source : prev.source || frame.source || 'live',
     });
   };
 
   if (rootReal) {
     for (const { convId, agent } of swarmConvOwners(swarmId, roster)) {
-      const baseDir = join(appData, 'brain', convId);
+      const baseDir = safeBrainSubpath(appData, convId);
+      if (!baseDir) continue;
       for (const sub of LIVE_CAPTURE_SUBDIRS) {
         const subDir = join(baseDir, sub);
         if (statOf(subDir).size >= 0) {
@@ -1580,7 +1778,7 @@ export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts =
     }
   }
 
-  for (const f of postedFrames(roster, msgs)) upsert(f);
+  for (const f of postedFrames(roster, msgs, { limit: Infinity })) upsert(f);
   if (Array.isArray(viewJson?.reel?.frames)) {
     for (const f of viewJson.reel.frames) {
       if (!f || typeof f.path !== 'string' || !f.path.startsWith('/')) continue;
@@ -1596,9 +1794,8 @@ export function collectLiveBrainFrames(appData, swarmId, roster, { transcripts =
     }
   }
 
-  return [...merged.values()]
-    .sort((a, b) => (a.mtimeMs || 0) - (b.mtimeMs || 0) || (a.seq || 0) - (b.seq || 0))
-    .slice(-MAX_POSTED_FRAMES);
+  const sorted = [...merged.values()].sort((a, b) => (a.mtimeMs || 0) - (b.mtimeMs || 0) || (a.seq || 0) - (b.seq || 0));
+  return Number.isFinite(limit) ? sorted.slice(-limit) : sorted;
 }
 
 const smallFileCache = new Map();
@@ -1982,8 +2179,9 @@ function readView(appData, id, dir, narrator) {
   let source = 'swarm';
   let jf = readSmallCached(join(dir, 'view.json'), smallFileCache, VIEW_MAX_BYTES);
   const conv = narrator?.conversation_id;
-  if (typeof conv === 'string' && ID_RE.test(conv)) {
-    const alt = join(appData, 'brain', conv, 'swarm_view');
+  if (isValidSwarmId(conv)) {
+    const altBase = safeBrainSubpath(appData, conv, 'swarm_view');
+    const alt = altBase || join(appData, 'brain', conv, 'swarm_view');
     const altJson = readSmallCached(join(alt, 'view.json'), smallFileCache, VIEW_MAX_BYTES);
     if (altJson.size >= 0 && (jf.size < 0 || altJson.mtime > jf.mtime)) {
       vdir = alt;
@@ -2036,7 +2234,7 @@ function readPlan(dir) {
  * with optimistic ETag CAS, strict path confinement, and native-schema preservation.
  */
 export function writeSwarmPlan(appData, swarmId, { ifMatch = '', mode = 'patch', patch = {} } = {}) {
-  if (!appData || typeof swarmId !== 'string' || !ID_RE.test(swarmId) || swarmId === '.' || swarmId === '..') {
+  if (!appData || typeof swarmId !== 'string' || !isValidSwarmId(swarmId)) {
     return { ok: false, status: 400, error: 'Valid swarmId required' };
   }
   if (mode !== 'patch' && mode !== 'replace') {
@@ -2376,7 +2574,7 @@ function parseOpsText(text, sourceLabel = 'fleet_ops.json') {
 }
 
 function resolveConfinedSwarmFile(appData, swarmId, fileName, label = 'Operator file') {
-  if (!appData || typeof appData !== 'string' || typeof swarmId !== 'string' || !ID_RE.test(swarmId) || swarmId === '.' || swarmId === '..') {
+  if (!appData || typeof appData !== 'string' || !isValidSwarmId(swarmId)) {
     return { ok: false, status: 400, error: 'Valid swarmId required' };
   }
   let brainReal;
@@ -2386,13 +2584,14 @@ function resolveConfinedSwarmFile(appData, swarmId, fileName, label = 'Operator 
     return { ok: false, status: 404, error: 'Swarm not found' };
   }
   const brainRoot = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
-  const swarmPath = join(appData, 'brain', swarmId);
+  const parts = swarmId.split('/');
+  const swarmPath = join(appData, 'brain', ...parts);
   const sysPath = join(swarmPath, '.system_generated');
   const dirPath = join(sysPath, 'swarm');
   const targetPath = join(dirPath, fileName);
   const membersPath = join(dirPath, 'members.json');
 
-  const expectedSwarm = join(brainReal, swarmId);
+  const expectedSwarm = join(brainReal, ...parts);
   const expectedSys = join(expectedSwarm, '.system_generated');
   const expectedDir = join(expectedSys, 'swarm');
   const expectedTarget = join(expectedDir, fileName);
@@ -3274,7 +3473,7 @@ export function reconcileOperatorOps(appData, swarmId, { meta = null, messages =
 
 /** Return lightweight dispatch baseline and live coordinator state for operator commands. */
 export function getSwarmOpContext(appData, swarmId, now = Date.now()) {
-  if (!appData || !swarmId || !ID_RE.test(swarmId)) return null;
+  if (!appData || !isValidSwarmId(swarmId)) return null;
   const dir = swarmDir(appData, swarmId);
   const roster = getSwarmRoster(appData, swarmId);
   if (!roster) return null;
@@ -3339,7 +3538,7 @@ export function findCoordinatorConvId(swarmDirOrMembers, swarmId = '') {
   } else if (Array.isArray(swarmDirOrMembers)) {
     for (const m of swarmDirOrMembers) {
       if (!m || typeof m !== 'object' || m.killed) continue;
-      if ((m.role === 'coordinator' || m.name === 'coordinator') && typeof m.conversation_id === 'string' && ID_RE.test(m.conversation_id)) {
+      if ((m.role === 'coordinator' || m.name === 'coordinator') && isValidSwarmId(m.conversation_id)) {
         return m.conversation_id;
       }
     }
@@ -3353,7 +3552,7 @@ export function findCoordinatorConvId(swarmDirOrMembers, swarmId = '') {
   if (!roster?.members || typeof roster.members !== 'object') return null;
   for (const [name, m] of Object.entries(roster.members)) {
     if (!m || typeof m !== 'object' || m.killed) continue;
-    if ((m.role === 'coordinator' || name === 'coordinator') && typeof m.conversation_id === 'string' && ID_RE.test(m.conversation_id)) {
+    if ((m.role === 'coordinator' || name === 'coordinator') && isValidSwarmId(m.conversation_id)) {
       return m.conversation_id;
     }
   }
@@ -4804,6 +5003,22 @@ export function computeBurnSummary(members, totalTokens = 0) {
 
 const REF_SEQ_RE = /(?:^|[^A-Za-z0-9_@#&])#(\d+)\b/g;
 
+function readSwarmAnchor(dir) {
+  const sf = readSmallCached(join(dir, 'swarm.json'), smallFileCache, 16 * 1024);
+  if (!sf.text) return null;
+  try {
+    const raw = JSON.parse(stripJsonBom(sf.text));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const backend = typeof raw.backend === 'string' ? raw.backend.trim() : '';
+    const swarmId = typeof raw.swarm_id === 'string' ? raw.swarm_id.trim() : '';
+    const db = typeof raw.db === 'string' ? raw.db.trim() : '';
+    if (!backend && !swarmId) return null;
+    return { backend, swarmId, ...(db ? { db } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 function readSwarmMeta(appData, id, now = Date.now()) {
   const dir = swarmDir(appData, id);
   const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
@@ -4822,6 +5037,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, id, dir, narratorName ? roster.members[narratorName] : null);
   const { plan, key: planKey, statKey: planStatKey, mtime: planMtime } = readPlan(dir);
+  const remoteAnchor = readSwarmAnchor(dir);
   const failures = new Map(names.map((n) => [n, stepFailure(transcripts.get(n).summary, now)]));
   const stuckKeys = names
     .map((n) => {
@@ -4872,6 +5088,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     failures,
     etag,
     member,
+    remoteAnchor,
   };
 }
 
@@ -4908,6 +5125,7 @@ function createBoardAcc() {
     channelMsgMeta: [],
     trackChannels: false,
     recentMsgs: [],
+    postedMsgs: [],
     evictedMaxSeq: 0,
   };
 }
@@ -5008,6 +5226,10 @@ function applyBoardBatch(acc, rawObjs, roster, names, matchMentions) {
 
     const tags = parseBoardStatusTags(m, text);
     if (!tags.isBrief) {
+      if (/screenshot:/i.test(text)) {
+        acc.postedMsgs.push({ seq, agent, text, time });
+        if (acc.postedMsgs.length > 200) acc.postedMsgs.shift();
+      }
       recordGateTags(acc.gateAcc, tags, { seq, agent, text, ts });
       const trimmed = text.trim();
       if (tags.verified) {
@@ -5634,10 +5856,10 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees 
     return null;
   }
 
-  const { dir, boardPath, boardStat, membersFile, roster, title, names, rosterSig, transcripts, vf } = meta;
+  const { dir, boardPath, boardStat, membersFile, roster, title, names, rosterSig, transcripts, vf, plan, remoteAnchor } = meta;
   const allowedFiles = allowedFilesOf(appData, vf.view.json);
   const { res, parsed: msgs } = boardStat.size > 0 ? streamBoardLines(boardPath, null) : { res: { exists: false, meta: null }, parsed: [] };
-  const frames = collectLiveBrainFrames(appData, id, roster, { transcripts, msgs, viewJson: vf.view.json });
+  const frames = collectLiveBrainFrames(appData, id, roster, { transcripts, msgs, viewJson: vf.view.json, plan });
   const matchMentions = createMentionsMatcher(names);
   const acc = createBoardAcc();
   applyBoardBatch(acc, msgs, roster, names, matchMentions);
@@ -5705,6 +5927,7 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees 
     edges,
     view: telemetry.view,
     plan: telemetry.plan,
+    ...(remoteAnchor ? { remoteAnchor } : {}),
     ops,
     frames,
     allowedFiles,
@@ -5756,7 +5979,7 @@ export function getBoardTailStats(appData, id) {
  * Build incremental swarm delta or full snapshot using byte-offset `board.jsonl` tail caching.
  */
 export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag = '' } = {}) {
-  if (!appData || typeof conversationId !== 'string' || !ID_RE.test(conversationId)) return null;
+  if (!appData || !isValidSwarmId(conversationId)) return null;
 
   let swarmId = conversationId;
   let resolvedMember = null;
@@ -5984,10 +6207,12 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     members: telemetry.members,
     messages: acc.recentMsgs,
   });
+  const frameSourceMsgs = acc.postedMsgs.length ? [...acc.postedMsgs, ...acc.recentMsgs] : acc.recentMsgs;
   const frames = collectLiveBrainFrames(appData, swarmId, roster, {
     transcripts: meta.transcripts,
-    msgs: acc.recentMsgs,
+    msgs: frameSourceMsgs,
     viewJson: meta.vf.view?.json,
+    plan: telemetry.plan,
   });
 
   return {
@@ -6006,6 +6231,7 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     members: telemetry.members,
     ...(telemetry.channels.length ? { channels: telemetry.channels } : {}),
     plan: telemetry.plan,
+    ...(meta.remoteAnchor ? { remoteAnchor: meta.remoteAnchor } : {}),
     ops,
     view: telemetry.view,
     frames,
@@ -6029,6 +6255,38 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
 
 const swarmIdsScanCache = new Map(); // rootKey -> { at, entries }
 
+function listQualifiedIds(appData, matchLeaf = null) {
+  const out = [];
+  const v1Dir = join(appData, 'brain', 'v1');
+  try {
+    if (lstatSync(v1Dir).isSymbolicLink() || !statSync(v1Dir).isDirectory()) return out;
+  } catch {
+    return out;
+  }
+  for (const realm of safeReaddir(v1Dir)) {
+    if (!V1_REALM_RE.test(realm)) continue;
+    const realmDir = join(v1Dir, realm);
+    try {
+      if (lstatSync(realmDir).isSymbolicLink() || !statSync(realmDir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    for (const actor of safeReaddir(realmDir)) {
+      if (actor.includes('..') || !V1_ACTOR_RE.test(actor)) continue;
+      const actorDir = join(realmDir, actor);
+      try {
+        if (lstatSync(actorDir).isSymbolicLink() || !statSync(actorDir).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      for (const leaf of matchLeaf ? [matchLeaf] : safeReaddir(actorDir)) {
+        if (V1_LEAF_RE.test(leaf)) out.push(`v1/${realm}/${actor}/${leaf}`);
+      }
+    }
+  }
+  return out;
+}
+
 function scanSwarmIds(appDataDirs) {
   const rootKey = appDataDirs.join('\0');
   const now = Date.now();
@@ -6039,17 +6297,24 @@ function scanSwarmIds(appDataDirs) {
   const entries = [];
   for (const appData of appDataDirs) {
     const brainPath = join(appData, 'brain');
-    for (const id of safeReaddir(brainPath)) {
-      if (seen.has(id) || !ID_RE.test(id) || id === '.' || id === '..') continue;
+    const checkCandidate = (id) => {
+      if (seen.has(id) || !isValidSwarmId(id)) return;
       try {
-        const swRoot = join(brainPath, id);
-        if (lstatSync(swRoot).isSymbolicLink()) continue;
+        const swRoot = safeBrainSubpath(appData, id);
+        if (!swRoot || lstatSync(swRoot).isSymbolicLink()) return;
         const memPath = join(swarmDir(appData, id), 'members.json');
         const memLst = lstatSync(memPath);
-        if (memLst.isSymbolicLink() || !memLst.isFile()) continue;
+        if (memLst.isSymbolicLink() || !memLst.isFile()) return;
         seen.add(id);
         entries.push({ appData, id });
       } catch {}
+    };
+    for (const id of safeReaddir(brainPath)) {
+      if (id === 'v1') {
+        for (const qid of listQualifiedIds(appData)) checkCandidate(qid);
+        continue;
+      }
+      checkCandidate(id);
     }
   }
   lruSet(swarmIdsScanCache, rootKey, { at: now, entries }, 16);
@@ -6058,7 +6323,7 @@ function scanSwarmIds(appDataDirs) {
 
 /** Resolve which swarm a conversation belongs to (coordinator dir or member roster). */
 export function resolveConversationSwarm(appDataDirs, conv) {
-  if (typeof conv !== 'string' || !conv || !ID_RE.test(conv)) return { appData: null, swarm: null, member: null };
+  if (!isValidSwarmId(conv)) return { appData: null, swarm: null, member: null };
   for (const appData of appDataDirs) {
     const membersFile = readSmallCached(join(swarmDir(appData, conv), 'members.json'), smallFileCache, 1024 * 1024);
     if (membersFile.text != null) {
@@ -6066,6 +6331,23 @@ export function resolveConversationSwarm(appDataDirs, conv) {
       const member = Object.entries(roster?.members || {}).find(([, m]) => m?.conversation_id === conv)?.[0] || null;
       return { appData, swarm: conv, member };
     }
+  }
+  if (ID_RE.test(conv)) {
+    let found = null;
+    for (const appData of appDataDirs) {
+      for (const qid of listQualifiedIds(appData, conv)) {
+        const membersFile = readSmallCached(join(swarmDir(appData, qid), 'members.json'), smallFileCache, 1024 * 1024);
+        if (membersFile.text == null) continue;
+        if (found) {
+          found = null;
+          break;
+        }
+        const roster = parseRoster(membersFile.text);
+        const member = Object.entries(roster?.members || {}).find(([, m]) => m?.conversation_id === conv)?.[0] || null;
+        found = { appData, swarm: qid, member };
+      }
+    }
+    if (found) return found;
   }
   for (const { appData, id } of scanSwarmIds(appDataDirs)) {
     const membersFile = readSmallCached(join(swarmDir(appData, id), 'members.json'), smallFileCache, 1024 * 1024);
@@ -6168,9 +6450,9 @@ export function getPortfolio(appDataDirs) {
   };
 }
 
-/** Validate and resolve a screenshot frame path listed on the board/view under `<appData>/brain/`. */
+/** Validate and resolve a screenshot frame path listed on the board/view under `<appData>/brain/` or a workspace git repo. */
 export function resolveAllowedFrame(appData, swarmId, targetPath) {
-  if (!appData || !swarmId || !ID_RE.test(swarmId) || typeof targetPath !== 'string' || !targetPath) return null;
+  if (!appData || !isValidSwarmId(swarmId) || typeof targetPath !== 'string' || !targetPath) return null;
   const extMatch = targetPath.match(/\.[a-z]+$/i);
   const contentType = extMatch ? FRAME_EXT[extMatch[0].toLowerCase()] : null;
   if (!contentType) return null;
@@ -6180,36 +6462,31 @@ export function resolveAllowedFrame(appData, swarmId, targetPath) {
   const roster = parseRoster(membersFile.text || '');
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, swarmId, dir, narratorName ? roster?.members?.[narratorName] : null);
+  const { plan } = readPlan(dir);
+  const allowedRepoRoots = collectWorkspaceRoots(roster, plan);
   const viewFrames = Array.isArray(vf.view?.json?.reel?.frames) ? vf.view.json.reel.frames : [];
   let listed = viewFrames.some((f) => f && f.path === targetPath);
   if (!listed) {
     const msgs = streamAllJsonLines(join(dir, 'board.jsonl'));
-    const transcripts = new Map(
-      Object.entries(roster?.members || {})
-        .filter(([, m]) => m && typeof m === 'object' && m.conversation_id)
-        .map(([n, m]) => [n, summarizeTranscript(appData, m.conversation_id)]),
-    );
-    listed = collectLiveBrainFrames(appData, swarmId, roster, { transcripts, msgs, viewJson: vf.view?.json }).some(
-      (f) => f && f.path === targetPath,
-    );
+    listed = postedFrames(roster, msgs, { limit: Infinity }).some((f) => f.path === targetPath);
+    if (!listed) {
+      const transcripts = new Map(
+        Object.entries(roster?.members || {})
+          .filter(([, m]) => m && typeof m === 'object' && m.conversation_id)
+          .map(([n, m]) => [n, summarizeTranscript(appData, m.conversation_id)]),
+      );
+      listed = collectLiveBrainFrames(appData, swarmId, roster, {
+        transcripts,
+        msgs,
+        viewJson: vf.view?.json,
+        plan,
+        limit: Infinity,
+      }).some((f) => f && f.path === targetPath);
+    }
   }
   if (!listed) return null;
 
-  let brainReal;
-  try {
-    brainReal = realpathSync(join(appData, 'brain'));
-  } catch {
-    return null;
-  }
-  const real = canonicalFile(targetPath, brainReal.endsWith(sep) ? brainReal : brainReal + sep);
-  if (!real) return null;
-  try {
-    const st = statSync(real);
-    if (st.size > MAX_FRAME_BYTES) return null;
-    return { real, contentType, size: st.size };
-  } catch {
-    return null;
-  }
+  return resolveServableFrame(appData, targetPath, allowedRepoRoots);
 }
 
 export function unseenBy(snap, member) {
@@ -6424,12 +6701,13 @@ function resolveConfinedTranscriptPath(appData, swarmId, memberConv) {
     return { ok: false, status: 404, error: 'Swarm not found' };
   }
 
-  const memberDir = join(appData, 'brain', memberConv);
+  const convParts = memberConv.split('/');
+  const memberDir = join(appData, 'brain', ...convParts);
   const sysDir = join(memberDir, '.system_generated');
   const logsDir = join(sysDir, 'logs');
   const trPath = join(logsDir, 'transcript.jsonl');
 
-  const expectedMember = join(brainReal, memberConv);
+  const expectedMember = join(brainReal, ...convParts);
   const expectedSys = join(expectedMember, '.system_generated');
   const expectedLogs = join(expectedSys, 'logs');
   const expectedTr = join(expectedLogs, 'transcript.jsonl');
@@ -6853,7 +7131,7 @@ export function readTranscriptSteps(appDataDirs, opts = {}) {
   const o = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
 
   const conversationId = typeof o.conversationId === 'string' ? o.conversationId.trim() : '';
-  if (!conversationId || conversationId === '.' || conversationId === '..' || !ID_RE.test(conversationId)) {
+  if (!isValidSwarmId(conversationId)) {
     return { ok: false, status: 400, error: 'Invalid conversationId' };
   }
 
@@ -6909,7 +7187,7 @@ export function readTranscriptSteps(appDataDirs, opts = {}) {
 
   const mObj = roster.members[member];
   const memberConv = typeof mObj?.conversation_id === 'string' ? mObj.conversation_id.trim() : '';
-  if (!memberConv || memberConv === '.' || memberConv === '..' || !ID_RE.test(memberConv) || /[\\/%]/.test(memberConv)) {
+  if (!isValidSwarmId(memberConv) || /[\\]/.test(memberConv) || (!isQualifiedId(memberConv) && memberConv.includes('/'))) {
     return { ok: false, status: 400, error: 'Invalid member conversationId' };
   }
 

@@ -1,0 +1,20 @@
+{
+  "name": "fleet-local",
+  "interface": {
+    "displayName": "Fleet"
+  },
+  "plugins": [
+    {
+      "name": "fleet",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

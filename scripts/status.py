@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Show whether Fleet is live in each app on this machine. Read-only; exits 1 if anything is missing."""
+import argparse
+import errno
+import json
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hindsight_setup  # noqa: E402
+import install  # noqa: E402
+import swarm_upstream  # noqa: E402
+
+PLUGIN = install.PLUGIN
+sys.path.insert(0, str(PLUGIN))
+from harness_runtime.core import state_dir  # noqa: E402
+BINARY = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode'}
+LABELS = {
+    'claude': 'Claude Code',
+    'codex': 'Codex',
+    'antigravity': 'Antigravity',
+    'opencode': 'OpenCode',
+}
+
+
+def read(path):
+    try:
+        return Path(path).read_text(encoding='utf-8')
+    except OSError:
+        return ''
+
+
+def version(path):
+    try:
+        return json.loads(read(path))['version']
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+BLOCKED = (errno.EPERM, errno.EACCES)
+HERE = 'cannot be checked from this sandbox; run `fleet status` in a normal terminal'
+
+
+def timer_active():
+    """True or False, or None when this process may not ask systemd (a sandbox)."""
+    try:
+        done = subprocess.run(['systemctl', '--user', 'is-active', 'harness-evolve.timer'],
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    word = done.stdout.strip()
+    return None if not word else word == 'active'
+
+
+def memory_up(url):
+    """True or False, or None when this process may not open sockets (a sandbox)."""
+    if hindsight_setup.healthy(url):
+        return True
+    parts = urlparse(url)
+    try:
+        socket.create_connection((parts.hostname, parts.port or 80), 2).close()
+    except OSError as exc:
+        return None if exc.errno in BLOCKED else False
+    return False
+
+
+def checks():
+    """Yield (name, ok, detail); ok None means the app is not installed here."""
+    home = Path.home()
+    where = install.locations(home)
+    want = version(PLUGIN / 'plugin.json')
+    core = read(PLUGIN / 'CORE.md').rstrip('\n')
+    skills = sorted(p.name for p in (PLUGIN / 'skills').iterdir() if (p / 'SKILL.md').is_file())
+    present = {app: bool(shutil.which(BINARY[app]) or where[app].is_dir()) for app in install.APPS}
+
+    stale = [app for app in install.APPS if present[app]
+             and core not in read(where[app] / ('CLAUDE.md' if app == 'claude' else 'AGENTS.md'))]
+    yield 'rules', not stale and core in read(where['shared']), \
+        'the core rules are in every app\'s instruction file' if not stale else 'not in: ' + ', '.join(stale)
+
+    if not present['claude']:
+        yield 'claude', None, 'not installed'
+    else:
+        enabled = json.loads(read(where['claude'] / 'settings.json') or '{}').get('enabledPlugins', {})
+        yield 'claude', bool(enabled.get(install.PLUGIN_ID)), f'plugin enabled, reads {want} from the source' \
+            if enabled.get(install.PLUGIN_ID) else f'{install.PLUGIN_ID} is not enabled'
+    if not present['codex']:
+        yield 'codex', None, 'not installed'
+    else:
+        found = (where['codex'] / 'plugins' / 'cache' / install.MARKET / install.NAME / (want or '-')).is_dir()
+        yield 'codex', found, f'copy {want}' if found else f'no copy of {want}'
+    if not present['antigravity']:
+        yield 'antigravity', None, 'not installed'
+    else:
+        have = version(where['antigravity'] / 'plugins' / install.NAME / 'plugin.json')
+        yield 'antigravity', have == want, f'copy {have}' if have == want else f'copy is {have}, source is {want}'
+    if not present['opencode']:
+        yield 'opencode', None, 'not installed'
+    else:
+        links = [where['opencode'] / 'skills' / name for name in skills]
+        linked = all(link.resolve() == (PLUGIN / 'skills' / link.name).resolve() for link in links)
+        server = str(PLUGIN / 'harness.py') in ''.join(read(where['opencode'] / n) for n in ('opencode.json', 'opencode.jsonc'))
+        yield 'opencode', linked and server, f'{len(skills)} skills linked, memory server set' if linked and server \
+            else ('skill links missing' if not linked else 'memory server missing from opencode.json')
+    desktop = install.desktop_config(home)
+    if not desktop.parent.is_dir():
+        yield 'desktop', None, 'not installed'
+    else:
+        entry = (json.loads(read(desktop) or '{}').get('mcpServers') or {}).get(install.NAME)
+        yield 'desktop', bool(entry), 'memory and library tools set (restart the app after updates)' if entry else 'tools not set'
+
+    config = hindsight_setup.load_config(hindsight_setup.paths())
+    up = memory_up(config['url'])
+    llm = (config.get('llm') or {}).get('model')
+    yield 'memory', up, HERE if up is None else f'{config["url"]}, bank {config["bank"]}, ' + (f'reflect on {llm}' if llm else 'recall and retain only') \
+        if up else f'not answering at {config["url"]}'
+
+    state = json.loads(read(state_dir() / 'evolve' / 'state.json') or '{}')
+    last = max(state.get('areas', {}).values(), default=None)
+    ticking = timer_active()
+    yield 'updates', ticking, HERE if ticking is None else ('self-update every 3 days, last run ' + (last[:10] if last else 'not yet')) if ticking \
+        else 'the 3-day update timer is not active'
+
+    upstream = swarm_upstream.check(swarm_upstream.default_swarm_dir(), swarm_upstream.DEFAULT_BASELINE)
+    up_ok = None if upstream['status'] == 'unavailable' else upstream['status'] == 'synced'
+    yield 'swarm_upstream', up_ok, upstream['summary']
+
+    yield 'command', bool(shutil.which('fleet')), '`fleet status` and `fleet setup` are on PATH' if shutil.which('fleet') \
+        else 'the `fleet` command is not on PATH'
+
+
+def build_json_report():
+    rows = []
+    missing = 0
+    for name, ok, detail in checks():
+        if ok is False:
+            missing += 1
+        rows.append({'name': name, 'ok': ok, 'status': 'skip' if ok is None else ('ok' if ok else 'missing'), 'detail': detail})
+    by_name = {r['name']: r for r in rows}
+    harnesses = []
+    for app_id in ('antigravity', 'claude', 'codex', 'opencode'):
+        row = by_name.get(app_id, {'ok': None, 'detail': 'not installed'})
+        rules_ok = bool(by_name.get('rules', {}).get('ok'))
+        synced = bool(row['ok'] is True and rules_ok)
+        harnesses.append({
+            'id': app_id,
+            'label': LABELS[app_id],
+            'installed': row['ok'] is not None,
+            'synced': synced,
+            'detail': row['detail'],
+        })
+    return {
+        'ok': missing == 0,
+        'version': version(PLUGIN / 'plugin.json'),
+        'checks': rows,
+        'harnesses': harnesses,
+        'memory': by_name.get('memory'),
+        'updates': by_name.get('updates'),
+        'swarmUpstream': by_name.get('swarm_upstream'),
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--json', action='store_true', help='Emit machine-readable status JSON')
+    args = parser.parse_args(argv)
+    if args.json:
+        report = build_json_report()
+        print(json.dumps(report, indent=2))
+        return 0 if report['ok'] else 1
+    print(f'Fleet {version(PLUGIN / "plugin.json")}')
+    missing = 0
+    for name, ok, detail in checks():
+        mark = 'skip   ' if ok is None else 'ok     ' if ok else 'MISSING'
+        missing += ok is False
+        print(f'  {name:<15}{mark}  {detail}')
+    if missing:
+        print('\nRun `fleet setup` to fix what is missing.')
+    return 1 if missing else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

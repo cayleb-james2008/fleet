@@ -59,6 +59,12 @@ jobs:
           node-version: '22'
       - name: Test sidecar backend
         run: cd sidecars/fleet_pane && npm test
+      - name: Test Fleet harness runtime and doctor
+        env:
+          CI: "true"
+        run: |
+          python3 -m unittest discover -s tests
+          python3 scripts/doctor.py --no-hindsight
       - name: Build sidecar UI and live-web preview
         run: |
           cd frontend
@@ -92,17 +98,18 @@ jobs:
           ver="$VERSION"
           stage="fleet-antigravity-plugin-${ver}"
           rm -rf "$stage" dist
-          mkdir -p "$stage/sidecars/fleet_pane/dist" "$stage/skills/fleet" "$stage/rules" dist
-          cp plugin.json README.md CHANGELOG.md LICENSE install.sh "$stage/"
+          mkdir -p "$stage/sidecars/fleet_pane/dist" dist
+          cp plugin.json mcp.json mcp_config.json .mcp.json CORE.md THIRD-PARTY-NOTICES.md README.md CHANGELOG.md LICENSE install.sh harness.py "$stage/"
+          cp -r .claude-plugin .codex-plugin .agents skills rules agents licenses harness_runtime scripts "$stage/"
+          find "$stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
           cp sidecars/fleet_pane/sidecar.json sidecars/fleet_pane/package.json \
              sidecars/fleet_pane/main.mjs sidecars/fleet_pane/server_core.mjs \
              sidecars/fleet_pane/swarm_store.mjs sidecars/fleet_pane/harness_store.mjs \
              sidecars/fleet_pane/git_probe.mjs sidecars/fleet_pane/channels.mjs \
+             sidecars/fleet_pane/swarm_upstream_baseline.json \
              "$stage/sidecars/fleet_pane/"
           cp -r sidecars/fleet_pane/dist/* "$stage/sidecars/fleet_pane/dist/"
-          cp -r skills/fleet/* "$stage/skills/fleet/"
-          cp rules/AGENTS.md "$stage/rules/AGENTS.md"
-          chmod +x "$stage/install.sh"
+          chmod +x "$stage/install.sh" "$stage/harness.py"
           tar -czf "dist/${stage}.tar.gz" "$stage"
           zip -rq "dist/${stage}.zip" "$stage"
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)

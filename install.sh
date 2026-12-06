@@ -72,6 +72,20 @@ cleanup() {
 trap cleanup EXIT
 
 cp "${SRC_DIR}/plugin.json" "${STAGE_DIR}/plugin.json"
+cp "${SRC_DIR}/CORE.md" "${STAGE_DIR}/CORE.md"
+cp "${SRC_DIR}/harness.py" "${STAGE_DIR}/harness.py"
+cp "${SRC_DIR}/THIRD-PARTY-NOTICES.md" "${STAGE_DIR}/THIRD-PARTY-NOTICES.md"
+cp "${SRC_DIR}/mcp.json" "${STAGE_DIR}/mcp.json"
+cp "${SRC_DIR}/.mcp.json" "${STAGE_DIR}/.mcp.json"
+cp "${SRC_DIR}/mcp_config.json" "${STAGE_DIR}/mcp_config.json"
+cp -R "${SRC_DIR}/.claude-plugin" "${STAGE_DIR}/.claude-plugin"
+cp -R "${SRC_DIR}/.codex-plugin" "${STAGE_DIR}/.codex-plugin"
+cp -R "${SRC_DIR}/licenses" "${STAGE_DIR}/licenses"
+cp -R "${SRC_DIR}/agents" "${STAGE_DIR}/agents"
+cp -R "${SRC_DIR}/harness_runtime" "${STAGE_DIR}/harness_runtime"
+rm -rf "${STAGE_DIR}/harness_runtime/__pycache__"
+cp -R "${SRC_DIR}/scripts" "${STAGE_DIR}/scripts"
+rm -rf "${STAGE_DIR}/scripts/__pycache__"
 cp -R "${SRC_DIR}/assets" "${STAGE_DIR}/assets"
 cp -R "${SRC_DIR}/skills" "${STAGE_DIR}/skills"
 cp -R "${SRC_DIR}/rules" "${STAGE_DIR}/rules"
@@ -85,6 +99,7 @@ cp "${SRC_DIR}/sidecars/fleet_pane/channels.mjs" "${STAGE_DIR}/sidecars/fleet_pa
 cp "${SRC_DIR}/sidecars/fleet_pane/git_probe.mjs" "${STAGE_DIR}/sidecars/fleet_pane/git_probe.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/swarm_store.mjs" "${STAGE_DIR}/sidecars/fleet_pane/swarm_store.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/harness_store.mjs" "${STAGE_DIR}/sidecars/fleet_pane/harness_store.mjs"
+cp "${SRC_DIR}/sidecars/fleet_pane/swarm_upstream_baseline.json" "${STAGE_DIR}/sidecars/fleet_pane/swarm_upstream_baseline.json"
 cp -R "${SRC_DIR}/sidecars/fleet_pane/dist" "${STAGE_DIR}/sidecars/fleet_pane/dist"
 
 BACKUP_DIR=""
@@ -143,6 +158,20 @@ exec node "\$FLEET_MAIN" --standalone "\$@"
 EOF
   chmod 755 "${LAUNCHER}"
   echo "Installed standalone UI launcher: ${LAUNCHER}"
+
+  FLEET_CLI="${BIN_DIR}/fleet"
+  cat > "${FLEET_CLI}" <<EOF
+#!/usr/bin/env sh
+set -eu
+FLEET_HARNESS="${DEST_ABS}/harness.py"
+if [ ! -f "\$FLEET_HARNESS" ]; then
+  echo "error: Fleet harness entrypoint missing at \$FLEET_HARNESS" >&2
+  exit 1
+fi
+exec python3 "\$FLEET_HARNESS" "\$@"
+EOF
+  chmod 755 "${FLEET_CLI}"
+  echo "Installed Fleet CLI launcher: ${FLEET_CLI}"
   if [[ ${#SYNCED_SKILLS[@]} -gt 0 ]]; then
     echo "Synced Fleet skill to: ${SYNCED_SKILLS[*]}"
   fi

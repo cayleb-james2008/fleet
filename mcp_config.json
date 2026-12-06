@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fleet": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/harness.py",
+        "mcp"
+      ]
+    }
+  }
+}

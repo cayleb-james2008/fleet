@@ -1,0 +1,29 @@
+{
+  "size_cap": 524000,
+  "areas": [
+    "build-and-verify",
+    "orchestration",
+    "agent-security",
+    "house-frontend",
+    "memory-and-improvement",
+    "agent-product",
+    "ultra-design",
+    "repository-stewardship",
+    "media-production",
+    "swarm-parity"
+  ],
+  "models": {
+    "scout": "claude-sonnet-5-5",
+    "editor": "claude-opus-5-5",
+    "reviewer": "claude-opus-5-5",
+    "eval": "claude-sonnet-5-5"
+  },
+  "budgets": {
+    "scout": 3,
+    "editor": 5,
+    "reviewer": 3,
+    "eval": 5
+  },
+  "eval_runs": 2,
+  "eval_tolerance": 0.25
+}

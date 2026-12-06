@@ -26,6 +26,12 @@ jobs:
           node-version: "22"
       - name: Test sidecar backend
         run: cd sidecars/fleet_pane && npm test
+      - name: Test Fleet harness runtime and doctor
+        env:
+          CI: "true"
+        run: |
+          python3 -m unittest discover -s tests
+          python3 scripts/doctor.py --no-hindsight
       - name: Build sidecar UI and live-web preview
         run: |
           cd frontend

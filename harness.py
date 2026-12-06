@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Command-line entry point for Fleet, the unified portable agent harness and swarm workbench."""
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+from pathlib import Path
+import sys
+from harness_runtime.core import dispatch_research, memory_call, registry, review_callback, state_dir
+from harness_runtime.hindsight import HindsightError
+from harness_runtime.research import ResearchBusy
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--state', type=Path, help='Use a specified local state directory')
+    commands = p.add_subparsers(dest='command', required=True)
+    commands.add_parser('mcp', help='Run the local MCP server over standard input/output')
+    status = commands.add_parser('status', help='Show whether Fleet is live in each app')
+    status.add_argument('--json', action='store_true', help='Only the runtime and state location, as JSON')
+    commands.add_parser('setup', help='Install or repair Fleet in every app on this machine (backed up, reversible)')
+    sdiff = commands.add_parser('swarm-diff', help='Check Antigravity built-in Swarm sidecar for upstream drift')
+    sdiff.add_argument('--json', action='store_true', help='Output JSON drift report')
+    sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
+    ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
+    ui.add_argument('ui_args', nargs=argparse.REMAINDER, help='Arguments forwarded to fleet_pane/main.mjs')
+    research = commands.add_parser('research', help='Check upstream sources or run the maintenance worker')
+    research.add_argument('action', choices=['check', 'watch', 'acknowledge', 'review', 'reviews'])
+    research.add_argument('--retry-failed', action='store_true', help='Explicitly retry failed review jobs')
+    research.add_argument('--retry-uncertain', action='store_true', help='Explicitly retry interrupted review jobs')
+    research.add_argument('--source-id', help='Reviewed source identifier')
+    research.add_argument('--sha256', help='Reviewed finding hash')
+    research.add_argument('--force', action='store_true', help='Check even when not yet due')
+    lib = commands.add_parser('library', help='Manage the versioned local capability library')
+    sub = lib.add_subparsers(dest='action', required=True)
+    sub.add_parser('drafts')
+    server = sub.add_parser('serve', help='Run the authenticated shared library service')
+    server.add_argument('--bind', default='127.0.0.1'); server.add_argument('--port', type=int, default=8734)
+    server.add_argument('--tls-cert'); server.add_argument('--tls-key')
+    lst = sub.add_parser('list'); lst.add_argument('--kind'); lst.add_argument('--name')
+    draft = sub.add_parser('draft')
+    for field in ('kind', 'name', 'version', 'source', 'provenance'):
+        draft.add_argument('--' + field, required=True)
+    draft.add_argument('--author', help='Required for local registry; remote identity comes from the credential')
+    review = sub.add_parser('review'); review.add_argument('draft_id'); review.add_argument('--reviewer', help='Required for local registry; remote identity comes from the credential'); review.add_argument('--notes', required=True)
+    publish = sub.add_parser('publish'); publish.add_argument('draft_id')
+    examine = sub.add_parser('inspect-draft'); examine.add_argument('draft_id')
+    draft_export = sub.add_parser('export-draft'); draft_export.add_argument('draft_id'); draft_export.add_argument('destination')
+    hist = sub.add_parser('history'); hist.add_argument('kind'); hist.add_argument('name')
+    for name in ('get', 'rollback', 'export'):
+        op = sub.add_parser(name); op.add_argument('kind'); op.add_argument('name')
+        if name == 'rollback': op.add_argument('version')
+        else: op.add_argument('--version')
+        if name == 'export': op.add_argument('destination')
+    mem = commands.add_parser('memory', help='Call the configured Hindsight server; read text from standard input')
+    mem.add_argument('action', choices=['recall', 'retain', 'reflect'])
+    mem.add_argument('--scope', choices=['default', 'personal', 'shared'], default='default')
+    return p
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    here = Path(__file__).resolve().parent
+    root = (args.state or state_dir()).expanduser().resolve()
+    try:
+        if args.command == 'mcp':
+            from harness_runtime.mcp_server import serve
+            sys.path.insert(0, str(here / 'scripts'))
+            import hindsight_setup
+            hindsight_setup.ensure_background()
+            serve(root)
+            return 0
+        if args.command == 'status' and args.json:
+            print(json.dumps({'state': str(root), 'library': 'configured remote service' if os.environ.get('HARNESS_REGISTRY_URL') else str(root / 'library.sqlite3'), 'memory': 'Hindsight (configured)' if os.environ.get('HINDSIGHT_API_URL') and os.environ.get('HINDSIGHT_BANK_ID') else 'Hindsight (local default or not configured)', 'research_interval_hours': 72}, indent=2))
+            return 0
+        if args.command in ('status', 'setup'):
+            script = 'status.py' if args.command == 'status' else 'install.py'
+            return subprocess.run([sys.executable, str(here / 'scripts' / script)]).returncode
+        if args.command == 'swarm-diff':
+            cmd = [sys.executable, str(here / 'scripts' / 'swarm_upstream.py'), 'update-baseline' if args.update_baseline else 'check']
+            if args.json:
+                cmd.append('--json')
+            return subprocess.run(cmd).returncode
+        if args.command == 'ui':
+            main_mjs = here / 'sidecars' / 'fleet_pane' / 'main.mjs'
+            if not main_mjs.is_file():
+                raise ValueError('Fleet sidecar UI entrypoint not found')
+            return subprocess.run(['node', str(main_mjs), '--standalone', *args.ui_args]).returncode
+        if args.command == 'research':
+            from harness_runtime.research import acknowledge, run_cycle, run_worker
+            if args.action == 'watch':
+                callback = review_callback(root)
+                run_worker(root / 'research', on_report=callback, max_sleep=300 if callback else 3600)
+                return 0
+            if args.action == 'review':
+                out = dispatch_research(root, retry_failed=args.retry_failed, retry_uncertain=args.retry_uncertain, max_jobs=3)
+            elif args.action == 'reviews':
+                from harness_runtime.maintenance import list_reviews
+                out = list_reviews(root / 'research')
+            elif args.action == 'acknowledge':
+                if not args.source_id or not args.sha256:
+                    raise ValueError('acknowledge requires --source-id and --sha256')
+                out = {'acknowledged': acknowledge(root / 'research', source_id=args.source_id, sha256=args.sha256)}
+            else:
+                out = run_cycle(root / 'research', force=args.force)
+                if review_callback(root): out['review_dispatch'] = dispatch_research(root, max_jobs=1)
+        elif args.command == 'memory':
+            text = sys.stdin.read(128 * 1024 + 1)
+            if len(text.encode('utf-8')) > 128 * 1024:
+                raise ValueError('input exceeds 128 KiB')
+            out = memory_call(args.action, text, args.scope)
+        else:
+            if args.action == 'serve':
+                from harness_runtime.registry_http import RegistryHTTPServer
+                credentials = json.loads(os.environ.get('HARNESS_REGISTRY_CREDENTIALS', '{}'))
+                root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                server = RegistryHTTPServer(root / 'library.sqlite3', credentials, host=args.bind, port=args.port, tls_cert=args.tls_cert, tls_key=args.tls_key)
+                print(f'Registry serving on {server.server_address}', file=sys.stderr, flush=True)
+                try: server.serve_forever()
+                finally: server.server_close()
+                return 0
+            store = registry(root)
+            if args.action == 'drafts': out = store.list_drafts()
+            elif args.action == 'list': out = store.list_revisions(args.kind, args.name)
+            elif args.action == 'draft': out = store.create_draft(args.kind, args.name, args.version, args.source, args.provenance, args.author)
+            elif args.action == 'review': out = store.review(args.draft_id, args.reviewer, args.notes)
+            elif args.action == 'publish': out = store.publish(args.draft_id)
+            elif args.action == 'inspect-draft': out = store.get_draft(args.draft_id)
+            elif args.action == 'export-draft': out = store.export_draft(args.draft_id, args.destination)
+            elif args.action == 'get': out = store.get(args.kind, args.name, args.version)
+            elif args.action == 'history': out = store.history(args.kind, args.name)
+            elif args.action == 'rollback': out = store.rollback(args.kind, args.name, args.version)
+            elif args.action == 'export': out = store.export(args.kind, args.name, args.destination, args.version)
+            else: raise ValueError('unknown action')
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+    except (ValueError, OSError, HindsightError, ResearchBusy) as exc:
+        print(f'Error: {exc}', file=sys.stderr)
+        return 1
+    except sqlite3.Error:
+        print('Error: the local registry database could not be accessed', file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

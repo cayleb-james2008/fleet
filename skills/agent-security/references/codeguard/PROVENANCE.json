@@ -1,0 +1,6 @@
+{
+  "upstream": "https://github.com/cosai-oasis/project-codeguard",
+  "source_path": "skills/codeguard",
+  "commit": "8c84806909a1b19562dde4c28726bdd0c0d22f86",
+  "license": "Apache-2.0"
+}

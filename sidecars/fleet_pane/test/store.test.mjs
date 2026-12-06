@@ -3154,3 +3154,155 @@ test('computeInstitutionalSignal detects overlaps, unverifiedDone, boundaryFlags
 
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('collectLiveBrainFrames and resolveAllowedFrame support workspace screenshots, filter invalid images, and avoid eviction', () => {
+  const dir = makeScratchDir('frames-fix-');
+  try {
+    const appData = join(dir, 'appdata');
+    const repoDir = join(dir, 'workspace-repo');
+    const coord = 'aaaa1111-1111-4111-8111-111111111111';
+    const worker = 'bbbb2222-2222-4222-8222-222222222222';
+    const swDir = join(appData, 'brain', coord, '.system_generated', 'swarm');
+    const logDir = join(appData, 'brain', worker, '.system_generated', 'logs');
+    const shotsDir = join(appData, 'brain', worker, 'screenshots');
+    mkdirSync(swDir, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+    mkdirSync(shotsDir, { recursive: true });
+    mkdirSync(join(repoDir, 'assets'), { recursive: true });
+    execFileSync('git', ['init', '-b', 'main', repoDir], { stdio: 'ignore' });
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    const contactPng = join(repoDir, 'assets', 'contact.png');
+    const emptyPng = join(repoDir, 'assets', 'empty.png');
+    const fakePng = join(repoDir, 'assets', 'fake.png');
+    const missingPng = join(repoDir, 'assets', 'missing.png');
+    const outsidePng = join(dir, 'outside-secret.png');
+    const escapedSymPng = join(repoDir, 'assets', 'escape-sym.png');
+    const earlyBrainPng = join(appData, 'brain', coord, 'early-board.png');
+
+    writeFileSync(contactPng, pngBytes);
+    writeFileSync(emptyPng, Buffer.alloc(0));
+    writeFileSync(fakePng, 'not actually a png');
+    writeFileSync(outsidePng, pngBytes);
+    symlinkSync(outsidePng, escapedSymPng);
+    writeFileSync(earlyBrainPng, pngBytes);
+
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Frame Fix Swarm',
+        members: {
+          coordinator: { role: 'coordinator', status: 'waiting', conversation_id: coord },
+          artist: { role: 'worker', status: 'working', conversation_id: worker, workspace: repoDir },
+        },
+      }),
+    );
+
+    const boardLines = [
+      JSON.stringify({
+        seq: 1,
+        agent: 'artist',
+        time: '2026-12-06 10:00:00',
+        text: [
+          `Screenshot: ${earlyBrainPng} | Early board shot`,
+          `Screenshot: ${contactPng} | Workspace contact sheet`,
+          `Screenshot: ${emptyPng} | Empty file`,
+          `Screenshot: ${fakePng} | Fake text png`,
+          `Screenshot: ${missingPng} | Missing file`,
+          `Screenshot: ${escapedSymPng} | Escaped symlink`,
+        ].join('\n'),
+      }),
+    ];
+    for (let s = 2; s <= 15; s++) {
+      boardLines.push(JSON.stringify({ seq: s, agent: 'artist', time: `2026-12-06 10:00:${String(s).padStart(2, '0')}`, text: `Note ${s}` }));
+    }
+    writeFileSync(join(swDir, 'board.jsonl'), boardLines.join('\n') + '\n');
+
+    // Add 35 newer transcript media frames so MAX_POSTED_FRAMES would evict early board shots
+    const trLines = [];
+    for (let i = 0; i < 35; i++) {
+      const f = join(shotsDir, `live-${String(i).padStart(2, '0')}.png`);
+      writeFileSync(f, pngBytes);
+      const t = new Date(Date.UTC(2026, 11, 6, 10, 5, i)).toISOString();
+      trLines.push(
+        JSON.stringify({
+          step_index: i,
+          type: 'PLANNER_RESPONSE',
+          created_at: t,
+          thinking: `Step ${i}`,
+          media: [{ mime_type: 'image/png', uri: `file://${f}` }],
+          tool_calls: [],
+        }),
+      );
+    }
+    writeFileSync(join(logDir, 'transcript.jsonl'), trLines.join('\n') + '\n');
+
+    const snap = buildSwarmSnapshot(appData, coord);
+    const framePaths = (snap.frames || []).map((f) => f.path);
+
+    // 1. Valid workspace screenshot is included & allowed; invalid/missing/symlinked are excluded
+    assert.ok(framePaths.includes(contactPng), 'workspace screenshot inside git repo should be collected');
+    assert.equal(framePaths.includes(emptyPng), false, '0-byte file must be excluded from snap.frames');
+    assert.equal(framePaths.includes(fakePng), false, 'non-image magic bytes must be excluded from snap.frames');
+    assert.equal(framePaths.includes(missingPng), false, 'missing file must be excluded from snap.frames');
+    assert.equal(framePaths.includes(escapedSymPng), false, 'symlink escape must be excluded from snap.frames');
+
+    assert.ok(resolveAllowedFrame(appData, coord, contactPng), 'workspace screenshot must resolve');
+    assert.equal(resolveAllowedFrame(appData, coord, emptyPng), null);
+    assert.equal(resolveAllowedFrame(appData, coord, fakePng), null);
+    assert.equal(resolveAllowedFrame(appData, coord, missingPng), null);
+    assert.equal(resolveAllowedFrame(appData, coord, escapedSymPng), null);
+
+    // 2. Eviction regression: early board screenshot still resolves via resolveAllowedFrame even after 35 newer shots
+    assert.ok(resolveAllowedFrame(appData, coord, earlyBrainPng), 'earlier board screenshot must remain servable');
+
+    // 3. Delta retains board screenshots even when recentMsgs rolls over
+    const delta = buildSwarmDelta({ appData, conversationId: coord, since: 1 });
+    assert.ok(delta);
+    assert.ok(delta.frames.some((f) => f.path === contactPng), 'delta must retain workspace board screenshot');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Swarm parity: nested v1/ brain paths, view.json fallback without plan.json, and swarm.json anchor metadata', () => {
+  const dir = makeScratchDir('swarm-parity-');
+  try {
+    const appData = join(dir, 'appdata');
+    const qid = 'v1/prod-realm/alice@example.com/swarm-leaf-1';
+    const swDir = join(appData, 'brain', 'v1', 'prod-realm', 'alice@example.com', 'swarm-leaf-1', '.system_generated', 'swarm');
+    mkdirSync(swDir, { recursive: true });
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Qualified Swarm',
+        members: {
+          coordinator: { role: 'coordinator', status: 'waiting', conversation_id: qid },
+          worker: { role: 'worker', status: 'working', conversation_id: 'cccc3333-3333-4333-8333-333333333333' },
+        },
+      }),
+    );
+    writeFileSync(join(swDir, 'board.jsonl'), JSON.stringify({ seq: 1, agent: 'worker', time: '2026-12-06 10:00:00', text: 'Working' }) + '\n');
+    writeFileSync(
+      join(swDir, 'view.json'),
+      JSON.stringify({
+        headline: 'View headline',
+        phase: { label: 'Build', index: 1, total: 2 },
+        goal: { title: 'Ship parity', line: 'Keep view.json working without plan.json' },
+        running_summary: 'Worker building UI',
+        threads: [{ id: 't1', title: 'UI', state: 'running', workstreams: ['w1'] }],
+      }),
+    );
+    writeFileSync(join(swDir, 'swarm.json'), JSON.stringify({ backend: 'remote-cli', swarm_id: 'remote-123' }));
+
+    const listed = listSwarms([appData]);
+    assert.ok(listed.some((s) => s.id === qid), 'listSwarms must discover nested v1/ swarms');
+
+    const snap = buildSwarmSnapshot(appData, qid);
+    assert.ok(snap, 'buildSwarmSnapshot must resolve nested v1/ swarm');
+    assert.equal(snap.view?.json?.goal?.title, 'Ship parity');
+    assert.deepEqual(snap.remoteAnchor, { backend: 'remote-cli', swarmId: 'remote-123' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

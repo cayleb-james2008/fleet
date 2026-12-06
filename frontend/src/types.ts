@@ -187,9 +187,12 @@ export interface SwarmPlan {
 
 export interface NarratorViewJson {
   headline?: string;
-  phase?: string;
+  phase?: string | { label?: string; index?: number; total?: number };
+  goal?: string | { title?: string; line?: string };
   running_summary?: string;
   now?: Record<string, unknown>;
+  threads?: Array<{ id?: string; title?: string; state?: string; status?: string; goal?: string; workstreams?: string[] }>;
+  workstreams?: Array<{ id?: string; title?: string; state?: string; status?: string; owner?: string }>;
   attention?: Array<string | { title?: string; detail?: string; member?: string; severity?: string; text?: string }>;
   feedback_ack?: unknown;
 }
@@ -686,6 +689,7 @@ export interface SwarmSnapshot {
   edges?: MentionEdge[];
   view?: SwarmViewState | null;
   plan?: SwarmPlan | NormalizedPlan | null;
+  remoteAnchor?: { backend: string; swarmId: string; db?: string } | null;
   frames?: FrameAsset[];
   allowedFiles?: Record<string, string>;
   triage?: TriageItem[];
@@ -739,6 +743,7 @@ export interface SwarmDeltaPayload {
   members?: SwarmMember[];
   channels?: SwarmChannel[];
   plan?: SwarmPlan | NormalizedPlan | null;
+  remoteAnchor?: { backend: string; swarmId: string; db?: string } | null;
   view?: SwarmViewState | null;
   frames?: FrameAsset[];
   allowedFiles?: Record<string, string>;
@@ -934,7 +939,7 @@ export interface TranscriptResponse {
 }
 
 export interface HarnessInstallItem {
-  id: "antigravity" | "opencode" | "claude" | "hermes" | string;
+  id: "antigravity" | "opencode" | "claude" | "codex" | string;
   label: string;
   installed: boolean;
   synced: boolean;
@@ -948,6 +953,33 @@ export interface HarnessInstallItem {
   skillDir: string;
 }
 
+export interface HarnessRuntimeHealthItem {
+  name: string;
+  ok: boolean | null;
+  status: string;
+  detail: string;
+}
+
+export interface HarnessRuntimeHealth {
+  memory?: HarnessRuntimeHealthItem | null;
+  updates?: HarnessRuntimeHealthItem | null;
+}
+
+export interface SwarmUpstreamState {
+  ok: boolean;
+  status: "synced" | "drift" | "unavailable";
+  drifted: boolean;
+  changedFiles: string[];
+  addedFiles: string[];
+  removedFiles: string[];
+  newRoutes: string[];
+  removedRoutes: string[];
+  newFlags: string[];
+  newHeadings: string[];
+  summary: string;
+  checkedAt: string;
+}
+
 export interface HarnessSyncState {
   available: boolean;
   ok: boolean;
@@ -956,6 +988,7 @@ export interface HarnessSyncState {
   brokenSymlinksTotal: number;
   fleetUiInstalled: boolean;
   agentsSharedSkillLinked: boolean;
+  runtimeHealth?: HarnessRuntimeHealth | null;
   antigravityBudget?: {
     ok: boolean;
     enabledPlugins: string[];
@@ -1120,6 +1153,7 @@ export interface WorkspaceMaturityScore {
 export interface HarnessStateResponse {
   ok: boolean;
   sync: HarnessSyncState;
+  swarmUpstream?: SwarmUpstreamState;
   sota: HarnessSotaBaseline;
   contextPortfolio?: HarnessContextPortfolio;
   promotionHealth?: HarnessPromotionHealth;
@@ -1155,6 +1189,7 @@ export interface HarnessRadarActionResponse {
   ok: boolean;
   topic?: string;
   sota: HarnessSotaBaseline;
+  swarmUpstream?: SwarmUpstreamState;
   error?: string;
 }
 

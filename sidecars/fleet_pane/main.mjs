@@ -82,7 +82,7 @@ async function runCli() {
         bootHealthBuf = Buffer.from(JSON.stringify({
           ok: true,
           name: 'fleet',
-          version: '2.1.0',
+          version: '3.0.0',
           mode: 'standalone',
           canSendMessage: false,
           sseStream: true,

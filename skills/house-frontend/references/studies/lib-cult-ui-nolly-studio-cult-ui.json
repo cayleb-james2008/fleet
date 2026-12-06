@@ -1,0 +1,113 @@
+{
+ "library": "Cult UI (nolly-studio/cult-ui), https://www.cult-ui.com/ and https://github.com/nolly-studio/cult-ui",
+ "what_it_is": "A free, open-source shadcn-style registry of animated React components. The site says 154 components (https://www.cult-ui.com/); it is source you copy into your project, not an npm package, and the site says its separate paid \"AI SDK Agents\" product funds the library. The repo is a pnpm/Turborepo monorepo with the docs in apps/www; it shows 7.1k stars and 157 commits on main (https://github.com/nolly-studio/cult-ui).",
+ "licence": "MIT. The LICENSE.md copyright line reads \"Copyright (c) 2023 Jordan-Gilliam\", while the README footer reads \"MIT \u00a9 Nolly Studio\" (https://raw.githubusercontent.com/nolly-studio/cult-ui/main/LICENSE.md, https://github.com/nolly-studio/cult-ui). The only condition is keeping the copyright and permission notice in copies. No paid or restricted component tier is described on the site or repo. The home page promotes the paid AI SDK Agents product as separate. A repo image folder named \"cult-pro-component-images\" is unexplained on the page (UNVERIFIED meaning).",
+ "install": "The shadcn CLI copies the component file into components/ui and installs its npm dependencies. Namespaced form: `pnpm dlx shadcn@latest add @cult-ui/dynamic-island`. By URL: `npx shadcn@latest add https://www.cult-ui.com/r/shift-card.json`. To pin the registry in components.json: `\"@cult-ui\": \"https://www.cult-ui.com/r/{name}.json\"`. Update with `--overwrite`. Inspect first with `npx shadcn@latest view @cult-ui/<name>`. Source: https://www.cult-ui.com/docs/installation and the README. Package versions are not stated on the site; the repo's apps/www/package.json (https://raw.githubusercontent.com/nolly-studio/cult-ui/main/apps/www/package.json) gives motion ^12.35.2, react 19.2.4, tailwindcss ^4.2.2, @base-ui/react ^1.3.0, radix-ui ^1.4.3, class-variance-authority ^0.7.1, react-use-measure ^2.1.1, lucide-react 0.544.0, shadcn 3.5.0. Each item pulls in the following. dynamic-island: motion only (https://www.cult-ui.com/r/dynamic-island.json). kanban-board: motion only, no registry dependencies (https://www.cult-ui.com/r/kanban-board.json); the source also imports next/image. halo-badge: class-variance-authority, motion, and the shadcn `badge` item (https://www.cult-ui.com/r/halo-badge.json). expandable: motion, react-use-measure. direction-aware-tabs: motion, react-use-measure. popover: motion, lucide-react. texture-button: @radix-ui/react-slot, class-variance-authority. halo-progress and halo-tabs: @base-ui/react. halo-toast: sonner and sonner/dist/styles.css. toolbar-expandable: @radix-ui/react-scroll-area, shadcn badge. sortable-list: shadcn checkbox, lucide-react, react-use-measure. Imports were read from each file under https://raw.githubusercontent.com/nolly-studio/cult-ui/main/apps/www/registry/default/ui/. Every component imports `cn` from `@/lib/utils`.",
+ "requires": "The docs say only \"an existing shadcn/ui project\", working in Next.js, Vite or any React project with Tailwind and shadcn; they give no version numbers for React, Next or Tailwind (https://www.cult-ui.com/docs/installation). The repo's own app uses React 19.2.4, Tailwind ^4.2.x (the README states Tailwind v4) and Motion ^12 imported as `motion/react`. The Halo family (halo-tabs, halo-progress, halo-button-style items) is built on Base UI (@base-ui/react), while older items use Radix (@radix-ui/react-slot and others). So both primitive libraries can end up in one project. Components rely on shadcn theme variables such as var(--card), var(--muted), var(--border) and var(--destructive). Whether Tailwind v3 works: UNVERIFIED.",
+ "take_for_the_fleet": [
+  {
+   "component": "Dynamic Island",
+   "url": "https://www.cult-ui.com/docs/components/dynamic-island",
+   "use": "A top-centre live status pill for the whole fleet. It sits compact ('3 agents running'), grows to show a ticket's check round or a model switch, then settles back. Each state is its own DynamicContainer, and a scheduled-animation queue can run a timed sequence.",
+   "motion": "Shared constants stiffness 400, damping 30, no mass, bounce or ease. DynamicIslandContent animate: width, height and borderRadius use {type:'spring', stiffness:400, damping:30}. After the transition ends it applies clipPath url(#squircle-<size>) via transitionEnd. DynamicContainer: {type:'spring', stiffness:400, damping:30, duration: isSizeChanged ? 0.5 : 0.8}; it enters from opacity 0, scale 0.9, y 5 and exits to opacity 0, blur 10px, scale 0.95, y 20. DynamicDiv, DynamicTitle and DynamicDescription use the same spring and enter from scale 0 (DynamicDiv exits to blur 10px, scale 0). The base element also has the Tailwind class 'transition duration-300 ease-in-out'. 14 size presets. Widths are 150 (default), 235 (compact), 300, 351, 371 (long, medium, large, tall), 630 (ultra) and 891 by 1900 (massive); border radii run from 22 to 46. Constants MIN_WIDTH = 691, MAX_HEIGHT_MOBILE_ULTRA = 400 and MAX_HEIGHT_MOBILE_MASSIVE = 700. Example sequence delays: compact 800 ms, large 1200, tall 1400, medium 1000. Source: https://raw.githubusercontent.com/nolly-studio/cult-ui/main/apps/www/registry/default/ui/dynamic-island.tsx and https://www.cult-ui.com/r/dynamic-island.json. Note: the squircle SVG defs were not in the content I read, so check that the clipPath works."
+  },
+  {
+   "component": "Expandable Card (Expandable, ExpandableCard)",
+   "url": "https://www.cult-ui.com/docs/components/expandable",
+   "use": "A ticket card that grows in place to reveal agent activity, check rounds and model settings, with the content staggering in. hoverToExpand is available.",
+   "motion": "springConfig = {stiffness:200, damping:20, bounce:0.2}, fed to useSpring on the measured height/width (useMotionValue + react-use-measure) for ExpandableContent and ExpandableCard. Root defaults: transitionDuration 0.3, easeType 'easeInOut', initialDelay 0. Stagger: staggerChildren 0.1, children hidden {opacity:0, y:20} to visible {opacity:1, y:0}. Presets: fade; slide-up y 20; scale 0.8 to 1; rotate -10; blur 4/8/16px to 0. Card sizes: collapsed 320x211, expanded width 480 with auto height. The wrapper has 'transition-all duration-300 ease-in-out'. Layout on the header and content. Source: .../registry/default/ui/expandable.tsx. Caveats from the source: expandBehavior is typed but unused, and animateIn is not applied."
+  },
+  {
+   "component": "Popover (grows from trigger, shared-layout morph)",
+   "url": "https://www.cult-ui.com/docs/components/popover",
+   "use": "A model-settings or add-note popover that visibly grows out of its trigger button, with a form (PopoverForm, PopoverTextarea, PopoverSubmitButton). Good for the per-agent model picker.",
+   "motion": "One shared config: TRANSITION = {type:'spring', bounce:0.05, duration:0.3}, applied via MotionConfig in PopoverRoot. No ease. layoutId popover-${id} on trigger and content, plus popover-label-${id} on the label. Trigger borderRadius 8, content borderRadius 12, content size h-[200px] w-[364px]. AnimatePresence wraps the content. Source: .../ui/popover.tsx."
+  },
+  {
+   "component": "Morph Surface",
+   "url": "https://www.cult-ui.com/docs/components/morph-surface",
+   "use": "A small dock-to-panel feedback or command surface that morphs between a collapsed pill and an open panel; could serve for 'steer this agent' input.",
+   "motion": "Root width/height/borderRadius spring: stiffness 550, damping 45, mass 0.7, delay 0 when open and 0.08 when closed; borderRadius 14 open, 20 closed. Dot (layoutId) logoSpring: stiffness 350, damping 35. checkSpring: stiffness 500, damping 22; the success check enters from scale 0.5 with delay 0.3 on success. contentSpring: 550/45/0.7. Success state resets after 1500 ms. CSS: 200 ms on filter and on colors. Source: .../ui/morph-surface.tsx."
+  },
+  {
+   "component": "Texture Button",
+   "url": "https://www.cult-ui.com/docs/components/texture-button",
+   "use": "Tactile primary, accent and secondary action buttons (Approve, Retry, Stop agent). The raised look comes from a two-layer gradient shell, not from a spring.",
+   "motion": "No spring. CSS only: 'transition duration-300 ease-in-out' on outer and inner layers; hover and active swap gradients. The texture is a 1px padded outer gradient shell with an inner gradient fill, with border-black/10 or /20 and no box-shadow classes. Radii: outer 6 (sm), 12 (default, lg), inner 4 and 10, icon rounded-full. Variants: primary, accent (indigo), destructive (red), secondary, minimal, icon. Sizes sm, default, lg, icon. Source: .../ui/texture-button.tsx."
+  },
+  {
+   "component": "Rolling Number",
+   "url": "https://www.cult-ui.com/docs/components/rolling-number",
+   "use": "Animated counters for token counts, cost, ticket totals and tab count chips. The value tweens to the new number.",
+   "motion": "useSpring on a number with defaults mass 0.8, stiffness 75, damping 15 (props). No duration or ease. It displays via useTransform, with props precision (default 0) and format (default toLocaleString). onAnimationComplete fires when spring.get() equals value. Source: .../ui/rolling-number.tsx."
+  },
+  {
+   "component": "Kanban Board",
+   "url": "https://www.cult-ui.com/docs/components/kanban-board",
+   "use": "The ticket board: columns by status, cards with coloured tag pills, a count badge per column and avatar circles. It is a close match to the Square-UI-style board columns. Native HTML5 drag and drop; the parent owns the data.",
+   "motion": "springTransition stiffness 500, damping 30. gentleSpring stiffness 300, damping 26 (exported). Card initial {opacity:0, y:8, scale:0.97, blur 4px}, animate to rest, exit {opacity:0, y:-6, scale:0.98, blur 3px}; entry delay index*0.05 (0 under reduced motion); layout uses springTransition. whileHover y -2 with spring 400/20; whileTap scale 0.97. Drop indicator spring 500/28, scaleX 1/0.3. Column header gentleSpring with 0.05 delay. Count badge scale 0.6 to 1 with springTransition, re-keyed on count. Drag-over list background rgba(59,130,246,0.045) and scale 1.012 with spring 400/24. AnimatePresence initial={false} mode='popLayout'. useReducedMotion is respected. Look: card radius 14, padding 8px 10px, bg var(--muted), tag 10.5px bold, 6px radius, 10% alpha background; avatars 22px; done cards at 0.5 opacity with line-through. Source: .../ui/kanban-board.tsx. It imports next/image, so it needs a replacement outside Next."
+  },
+  {
+   "component": "Halo Badge",
+   "url": "https://www.cult-ui.com/docs/components/halo-badge",
+   "use": "Status pills and count chips with an optional pulsing 'live' dot (agent running) and tabular numbers for tab counts.",
+   "motion": "Layout spring {type:'spring', bounce:0, duration:0.32} for width changes. Live dot opacity keyframes [0.35, 1, 0.35], duration 1.15, easeInOut, infinite. Gradient rim blobs loop 6, 5 and 4 s (easeInOut, infinite); the rim fade is 0.25 s easeOut. Surface CSS: duration-200 with ease-[cubic-bezier(0.2,0,0,1)]; active:scale-[0.96]. Reduced motion stops loops (duration 0.01). Variants default, secondary, destructive, outline, ghost, link; height h-5, text 0.625rem. Source: .../ui/halo-badge.tsx."
+  },
+  {
+   "component": "Halo Progress",
+   "url": "https://www.cult-ui.com/docs/components/halo-progress",
+   "use": "Progress chip or bar for check rounds and ticket completion, with an indeterminate state when the total is unknown (value null).",
+   "motion": "layoutSpring {type:'spring', bounce:0.12, damping:34, stiffness:420}, applied to the determinate indicator as scaleX. Indeterminate bar x from -45% to 145%, duration 1.15, easeInOut, infinite. Glow blob left [-8%, 72%, -8%] over 5.5 s; glow fade 0.22 s easeOut. Built on @base-ui/react/progress. Source: .../ui/halo-progress.tsx."
+  },
+  {
+   "component": "Direction Aware Tabs",
+   "url": "https://www.cult-ui.com/docs/components/direction-aware-tabs",
+   "use": "A tab strip (for example Overview, Agents, Checks) whose active bubble glides and whose panel slides in the direction of travel with an animated height.",
+   "motion": "MotionConfig default {duration:0.4, type:'spring', bounce:0.2}. Bubble (layoutId 'bubble'): {type:'spring', bounce:0.19, duration:0.4}. Panel variants: initial x 300*direction, opacity 0, blur 4px; active x 0; exit x -300*direction. AnimatePresence mode='popLayout'. Height from react-use-measure. Source: .../ui/direction-aware-tabs.tsx. It has no count-chip support in the source I read (UNVERIFIED beyond that)."
+  },
+  {
+   "component": "Halo Tabs",
+   "url": "https://www.cult-ui.com/docs/components/halo-tabs",
+   "use": "Underline or pill tabs; pair with Halo Badge for count chips (the tabs themselves have no chip).",
+   "motion": "No spring. CSS transition on left/width (plus top/height for pill) for 300 ms ease-out; trigger colours 200 ms ease-out; motion-reduce:transition-none. No layoutId; positions from Base UI's --active-tab-* variables. Source: .../ui/halo-tabs.tsx."
+  },
+  {
+   "component": "Halo Notification and Halo Toast",
+   "url": "https://www.cult-ui.com/docs/components/halo-notification",
+   "use": "Event notices ('check round failed', 'agent finished'). Halo Toast wraps Sonner with a custom card, if toasts are wanted.",
+   "motion": "Notification enter/exit 0.2 s easeOut (0.12 s under reduced motion), slide offset 12 px; title text staggers per character at 0.018 s with 0.16 s each, easeOut; rim blobs 6, 5 and 4 s loops; border trail loop 5250 ms driven by requestAnimationFrame. No springs. Halo Toast default duration 4000 ms, position bottom-right, gap 12; its CSS transitions are transform 400 ms and height 400 ms. Source: .../ui/halo-notification.tsx and .../ui/halo-toast.tsx. Both are decorative and heavy for a dense panel."
+  },
+  {
+   "component": "Shift Card",
+   "url": "https://www.cult-ui.com/docs/components/shift-card",
+   "use": "A hover-reveal ticket summary card: a collapsed 38px strip expands to 194px to show details.",
+   "motion": "Content {opacity, height 38 to 194 on hover} with transition {duration:0.3, delay:0.1, ease:'circIn'}. Outer card enters {y:20, opacity:0} to rest, whileHover scale 1.02. No spring. Hover state sets true on click and false on onTap, so tap behaviour is unclear (from the source). Source: .../ui/shift-card.tsx."
+  },
+  {
+   "component": "Sortable List",
+   "url": "https://www.cult-ui.com/docs/components/sortable-list",
+   "use": "Reorderable queue of tickets or agent steps with expanding rows.",
+   "motion": "Uses Reorder.Group and Reorder.Item with layoutId item-{id}. Item animate {type:'spring', bounce:0, duration:0.4}; exit duration 0.05, bounce 0.1; delete tab spring bounce 0.6 duration 0.17 delay 0.17; delete panel bounce 0.9 duration 0.15 delay 0.3; blur 4 px text swaps. Source: .../ui/sortable-list.tsx."
+  },
+  {
+   "component": "Collab Avatar",
+   "url": "https://www.cult-ui.com/docs/components/collab-avatar",
+   "use": "A single initials avatar tinted by the agent's colour. It is not a stacked group and has no status dot, so stacking and the dot must be built around it.",
+   "motion": "Enter {opacity 0, scale 0.92} to rest with duration 0.22 and ease [0.2, 0, 0, 1]; no springs; instant under reduced motion. Props name, color, size (default 24). Source: .../ui/collab-avatar.tsx."
+  },
+  {
+   "component": "Toolbar Expandable",
+   "url": "https://www.cult-ui.com/docs/components/toolbar-expandable",
+   "use": "A step bar with numbered badges that opens a panel below; could drive a check-round stepper.",
+   "motion": "MotionConfig {type:'spring', bounce:0.1, duration:0.25}; panel height animates 0 to measured height; AnimatePresence mode='wait'; CSS 300 ms on masks. The 'icon' field is typed but never rendered. Source: .../ui/toolbar-expandable.tsx."
+  },
+  {
+   "component": "Agent Suggest Card Stack",
+   "url": "https://www.cult-ui.com/docs/components/agent-suggest-card-stack",
+   "use": "A static SVG illustration of a stacked agent-suggestion card; a visual reference rather than a live widget.",
+   "motion": "None. The source has no animation values. Source: .../ui/agent-suggest-card-stack.tsx."
+  }
+ ],
+ "look_notes": "The site's own DESIGN.md (https://raw.githubusercontent.com/nolly-studio/cult-ui/main/DESIGN.md) calls it \"Clean Modern Ledger\": soft paper-like surfaces, near-monochrome greys (#FAFAFA/#0A0A0A canvas, #171717 ink), cards with soft shadows and no hard borders, squircle corners, Geist fonts, accent colour kept to artwork and badges. That brief covers the docs site, not necessarily every component. The components themselves are tactile: gradient rims, frosted translucent fills, blurred gradient blobs and border trails (Halo family), 1px gradient shells (Texture Button), blur-in on enter, springs on layout. Radii run 6 to 14 on parts, up to rounded-2xl on cards. Text is small (10 to 13px in Kanban). The Halo family is decorative and can feel heavy in dense lists; the Kanban, Rolling Number, Popover and Expandable pieces are the plain ones. Light and dark both exist via shadcn tokens. UNVERIFIED how closely any of this matches the Square UI Figma kit.",
+ "bundling_risks": "1. React identity: the components import `react`, `react/jsx-runtime`, and dependencies (motion/react, @base-ui/react, radix, react-use-measure, lucide-react) that also import react. Mark `react`, `react-dom` and `react/jsx-runtime` external, or a second React copy will break hooks and context. A host that offers only require('react') may not expose jsx-runtime (UNVERIFIED for this host), so use the classic JSX transform or alias jsx-runtime to a shim. The repo targets React 19.2.4 while the host's React version is unknown; Motion 12 and Base UI 1.x React peer ranges were not checked (UNVERIFIED).\\n2. Source layout: files import `@/lib/utils` and `@/components/ui/*` (badge, button, checkbox), so the bundler needs those aliases; each item also pulls its own shadcn dependencies. `\\\"use client\\\"` directives are harmless but may produce bundler warnings. Components that read `window` (Dynamic Island, inside an effect) are safe in a browser script.\\n3. Non-portable imports: kanban-board imports next/image and needs a plain img replacement; halo-toast imports sonner/dist/styles.css, a side-effect CSS import that needs a CSS loader or it breaks the build, and injects a global <style> block.\\n4. Tailwind v4 as a stylesheet: Tailwind's preflight and :root/theme variables would restyle the host page. Compile without preflight, import only theme and utilities layers, scope everything under a root class or Shadow DOM, and prefix the shadcn tokens (--card, --muted, --border, --background, .dark) so they cannot overwrite the host's variables. Components read those tokens directly. Utilities such as `corner-squircle` and `shadow-soft` come from the cult-ui site's stylesheet, not the components (DESIGN.md), and may not exist in a fresh build (UNVERIFIED whether any component depends on them). Tailwind v4 source scanning needs the component files to be in its content paths.\\n5. Portals and overlays: Base UI and Radix render popups into document.body, outside a scoped root, so scoped CSS and theme classes will not apply to them. Dynamic Island's squircle clipPath references url(#squircle-<size>) SVG defs, and ids may collide with host ids; the defs were not in the content I read.\\n6. Global names: Motion layoutId strings (for example 'bubble', popover-${id}) are global per React tree, so duplicates across panel instances would cross-animate. Motion adds weight (size not measured here, UNVERIFIED); tree-shaking depends on keeping the `motion/react` entry and ESM.\\n7. Motion note (UNVERIFIED): Dynamic Island sets both stiffness/damping and duration in one transition; whether Motion then treats it as a duration-based spring was not checked.\\n8. Maintenance: the copy-in model means no package updates; reruns need `--overwrite` and would clobber local edits. Licence copyright names differ between files (see licence). Reduced-motion paths exist in newer Halo, Kanban and Collab Avatar components but not in all older ones.\""
+}

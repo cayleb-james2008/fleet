@@ -164,27 +164,35 @@ try {
       await page.locator("#team-quick-note").fill("Please prioritize keeping it simple.");
       await page.locator('[data-testid="team-note-form"] button[type="submit"]').click();
       await page.waitForSelector('[data-sonner-toast]');
+      await page.locator('[data-testid="team-graph-toggle"]').click();
+      await page.waitForSelector('[data-testid="team-graph-body"]');
+      const hasReplaySlider = (await page.locator('[data-testid="team-graph-replay"]').count()) === 1;
+      await page.locator('[data-testid="team-graph-toggle"]').click();
       const ovTeam = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       return (
         squadTxt.includes("coordinator") &&
         squadTxt.includes("verifier") &&
         !squadTxt.includes("old-helper") &&
         filteredTxt.includes("Built sidecar backend") &&
+        hasReplaySlider &&
         ovTeam <= 0
       );
     });
 
-    await check("Harness tab renders Synced everywhere, Research baseline disclosure, Lessons learned, and runs Sync/Check", async () => {
+    await check("Harness tab renders Synced everywhere, Swarm upstream parity, Research baseline, Lessons learned, and runs Sync/Check", async () => {
       await page.locator("#tab-harness").click();
       await page.waitForSelector('[data-testid="harness-sync-card"]');
+      await page.waitForSelector('[data-testid="harness-swarm-upstream-card"]');
       const hTxt = (await page.locator("#panel-harness").textContent()) || "";
       await page.locator("#panel-harness summary").click();
       await page.locator('[data-testid="harness-sync-all-btn"]').click();
       await page.waitForSelector('[data-sonner-toast]');
+      await page.locator('[data-testid="harness-check-parity-btn"]').click();
       await page.locator('[data-testid="harness-check-updates-btn"]').click();
       const ovHarness = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       return (
         hTxt.includes("Synced everywhere") &&
+        hTxt.includes("Swarm upstream parity") &&
         hTxt.includes("Research baseline") &&
         hTxt.includes("Lessons learned") &&
         hTxt.includes("Personal context") &&
@@ -244,6 +252,33 @@ try {
     });
 
     await ctx.close();
+
+    // Isolated context to test intentional 404 frame fallback + recovery without polluting main console errors
+    const fbCtx = await br.newContext({ viewport: { width: 380, height: 844 } });
+    const fbPage = await fbCtx.newPage();
+    let interceptFrame = true;
+    await fbPage.route("**/api/frame*", async (route) => {
+      if (interceptFrame) {
+        await route.fulfill({ status: 404, body: "missing" });
+      } else {
+        await route.continue();
+      }
+    });
+    await check("FrameImage handles 404 errors with fallback UI and recovers cleanly on Retry", async () => {
+      await fbPage.goto(BASE, { waitUntil: "networkidle" });
+      const fallback = fbPage.locator('[data-testid="progress-live-preview-img-fallback"]');
+      await fallback.waitFor({ state: "visible", timeout: 5000 });
+      const fallbackTxt = (await fallback.textContent()) || "";
+      interceptFrame = false;
+      await fallback.locator('button:has-text("Retry")').click();
+      await fbPage.waitForFunction(() => {
+        const img = document.querySelector('[data-testid="progress-live-preview-img"]');
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      });
+      return fallbackTxt.includes("Preview unavailable");
+    });
+    await fbPage.unroute("**/api/frame*");
+    await fbCtx.close();
 
     // Separate context testing strict sidebar session lock without standalone flag
     const sbCtx = await br.newContext({ viewport: { width: 380, height: 844 } });

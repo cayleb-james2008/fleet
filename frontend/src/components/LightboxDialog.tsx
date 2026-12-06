@@ -1,8 +1,9 @@
 import { ExternalLink, SkipBack, SkipForward, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FrameImage } from "@/components/FrameImage";
 import { RankAvatar } from "@/components/RankAvatar";
 import { Button } from "@/components/ui/button";
-import { formatRelativeTime, frameUrl, maskHome } from "@/lib/humanize";
+import { formatRelativeTime, maskHome } from "@/lib/humanize";
 import { openFileInAuxPane } from "@/sidecar";
 import type { BoardMessage, FrameAsset } from "@/types";
 
@@ -164,22 +165,20 @@ export function LightboxDialog({ swarmId, frames, messages, activeIndex, onStep,
           </div>
 
           <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-board p-3">
-            <button
-              type="button"
-              aria-label={zoomed ? "Zoom out screenshot" : "Zoom in screenshot"}
+            <FrameImage
+              swarmId={swarmId}
+              path={frame.path}
+              version={frame.mtimeMs || frame.seq}
+              alt={caption}
+              priority="high"
               onClick={() => setZoomed((z) => !z)}
-              className="cursor-pointer rounded-card border border-hairline bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <img
-                src={frameUrl(swarmId, frame.path)}
-                alt={caption}
-                className={
-                  zoomed
-                    ? "max-h-none max-w-none rounded-card object-contain"
-                    : "max-h-[64vh] max-w-full rounded-card object-contain"
-                }
-              />
-            </button>
+              className="cursor-pointer rounded-card border border-hairline"
+              imgClassName={
+                zoomed
+                  ? "max-h-none max-w-none rounded-card object-contain"
+                  : "max-h-[64vh] max-w-full rounded-card object-contain"
+              }
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline bg-surface px-4 py-2.5">

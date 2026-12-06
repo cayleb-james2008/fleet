@@ -1,0 +1,6 @@
+{
+  "name": "fleet",
+  "version": "3.0.0",
+  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode.",
+  "skills": "./skills/"
+}

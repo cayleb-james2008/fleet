@@ -1,0 +1,89 @@
+{
+ "library": "Motion Primitives (ibelick/motion-primitives)",
+ "what_it_is": "An open-source collection of animated React components built on the `motion` package (imported as 'motion/react') and Tailwind CSS, described by its README as \"Beautifully designed, easy-to-integrate motion components\"; marked beta, so new components and significant code changes are expected (https://github.com/ibelick/motion-primitives). Components are copied into your project as source files (shadcn-style), not consumed as a runtime package. The repo's components/core folder holds 33 files (https://api.github.com/repos/ibelick/motion-primitives/contents/components/core?ref=main).",
+ "licence": "MIT, \"Copyright (c) 2024 ibelick\" (https://raw.githubusercontent.com/ibelick/motion-primitives/main/LICENCE.md). The repo file is spelled LICENCE.md while the README links to LICENSE.md, so that link may be broken (https://github.com/ibelick/motion-primitives). The repo's package.json has no `license` field (https://raw.githubusercontent.com/ibelick/motion-primitives/main/package.json). I read nothing on a paid or restricted tier: the README does not mention one, but I could not read motion-primitives.com, which returned HTTP 403 on every page, so a pricing or Pro page is UNVERIFIED either way.",
+ "install": "Two routes appear in the docs source (https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/website/installation-cli.tsx): `npx motion-primitives@latest add <name>` (package version not read; UNVERIFIED) and `npx shadcn@latest add \"https://motion-primitives.com/c/<name>.json\"`. Manual route: copy the source into components/core/<name>.tsx and fix import paths (https://raw.githubusercontent.com/ibelick/motion-primitives/main/app/docs/morphing-dialog/page.mdx). The installation page (https://raw.githubusercontent.com/ibelick/motion-primitives/main/app/docs/installation/page.mdx) lists the base setup: Tailwind CSS, `npm install motion` (no version given), a `lib/utils.ts` class-merge helper (`cn`; body not shown on that page), and `npm install lucide-react`. Pulled in per component, from the imports I read: all use `cn` from '@/lib/utils' (clsx plus tailwind-merge; the docs-site package.json has both, ^2.1.1 and ^2.6.0). morphing-dialog and morphing-popover also import `@/hooks/useClickOutside` (a separate hook file to copy; its source was not read) and lucide-react's XIcon (dialog only). sliding-number imports `react-use-measure` (docs site pins ^2.1.1). accordion, disclosure, animated-background, transition-panel, in-view, text-morph, text-effect, animated-group, animated-number and text-shimmer need only motion plus cn. None of the files I read import Radix.",
+ "requires": "From the repo's package.json, which is the docs website and not a published library (https://raw.githubusercontent.com/ibelick/motion-primitives/main/package.json): motion ^11.12.0, react ^18, react-dom ^18, tailwindcss ^4.0.0 with @tailwindcss/postcss, next ^15.5.25, tailwind-merge ^2.6.0, clsx ^2.1.1, class-variance-authority ^0.7.1, lucide-react ^0.400.0, react-use-measure ^2.1.1. Radix packages and tailwindcss-animate are in that file but are used by the docs site, not by the components I read. The README states no minimum versions (https://github.com/ibelick/motion-primitives). Components import from 'motion/react' (the `motion` package), not 'framer-motion'. Most files start with 'use client', which does nothing in a plain browser bundle.",
+ "take_for_the_fleet": [
+  {
+   "component": "Morphing Dialog",
+   "url": "https://motion-primitives.com/docs/morphing-dialog",
+   "use": "Click a ticket card on the board and have it grow into a detail dialog showing its agents, status and check rounds, then shrink back. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/morphing-dialog.tsx. Exports MorphingDialog, Trigger, Container, Content, Close, Title, Subtitle, Description, Image. It portals into document.body, sets overflow-hidden on body, and adds keydown listeners (Escape and Tab focus trap). It runs inside a host app, so check these against the host's own modals.",
+   "motion": "The component sets no default spring. `transition` is an optional prop on MorphingDialog with no default; the shared layoutId is `dialog-${uniqueId}` on trigger and content. The only hard-coded values are the backdrop opacity fade (initial 0, animate 1, exit 0) and AnimatePresence initial={false} mode='sync'. The docs demo morphing-dialog-basic-1.tsx passes transition { type: 'spring', bounce: 0.05, duration: 0.25 }, and description variants initial { opacity: 0, scale: 0.8, y: 100 }, animate { opacity: 1, scale: 1, y: 0 }, exit { opacity: 0, scale: 0.8, y: 100 } (https://raw.githubusercontent.com/ibelick/motion-primitives/main/app/docs/morphing-dialog/morphing-dialog-basic-1.tsx)."
+  },
+  {
+   "component": "Animated Background (sliding pill)",
+   "url": "https://motion-primitives.com/docs/animated-background",
+   "use": "A sliding highlight behind the active tab or sidebar item, or following hover over board rows and filter chips (Square UI tabs with count chips). Children need a `data-id`; the component clones them and adds `data-checked`. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/animated-background.tsx",
+   "motion": "No default transition (optional `transition` prop, no default). A single motion.div with layoutId `background-${useId()}` slides between children. Fade: initial opacity is 1 if a defaultValue is set, else 0; animate opacity 1; exit opacity 0; AnimatePresence initial={false}. Default enableHover = false. The demo's transition values were NOT read: both guessed demo file paths returned 404."
+  },
+  {
+   "component": "Sliding Number",
+   "url": "https://motion-primitives.com/docs/sliding-number",
+   "use": "Live counters on the panel: tickets per column, running agents, check round number, token or cost totals, tab count chips. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/sliding-number.tsx. Props: value, padStart=false, decimalSeparator='.'. It imports react-use-measure.",
+   "motion": "const TRANSITION = { type: 'spring', stiffness: 280, damping: 18, mass: 0.3 }, used in useSpring(initial, TRANSITION) per digit and as transition on the motion.span. No duration or ease."
+  },
+  {
+   "component": "Text Morph",
+   "url": "https://motion-primitives.com/docs/text-morph",
+   "use": "Status labels and model names changing in place (for example Running to Checking to Done, or a model setting switching) with the letters morphing. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/text-morph.tsx. Takes a string child; `as` defaults to 'p'.",
+   "motion": "Default transition { type: 'spring', stiffness: 280, damping: 18, mass: 0.3 }. Default variants initial { opacity: 0 }, animate { opacity: 1 }, exit { opacity: 0 }. AnimatePresence mode='popLayout' initial={false}. Each character span is inline-block with aria-hidden."
+  },
+  {
+   "component": "Transition Panel",
+   "url": "https://motion-primitives.com/docs/transition-panel",
+   "use": "Swapping the content of a detail pane between tabs (Overview, Agents, Checks, Settings) with a directional slide or fade. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/transition-panel.tsx. Props: activeIndex, children[], variants {enter, center, exit}, transition, plus MotionProps.",
+   "motion": "None in the source. `transition` and `variants` are optional props with no defaults, so the caller must supply them. Hard-coded: AnimatePresence initial={false} mode='popLayout' custom={motionProps.custom}; the motion.div uses initial='enter' animate='center' exit='exit'. The demo's values were NOT read (guessed demo path returned 404). Does not use react-use-measure or react to resize."
+  },
+  {
+   "component": "Animated Group",
+   "url": "https://motion-primitives.com/docs/animated-group",
+   "use": "Staggered entrance of ticket cards in a column, agent avatars, or the rows of a list when a board loads or a filter changes. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/animated-group.tsx",
+   "motion": "Container visible.transition.staggerChildren 0.1; item hidden opacity 0 to visible opacity 1. Presets (hidden to visible): fade {}; slide y 20 to 0; scale 0.8 to 1; blur blur(4px) to blur(0px); blur-slide blur(4px)+y 20 to blur(0px)+y 0; zoom scale 0.5 to 1 with spring stiffness 300 damping 20; flip rotateX -90 to 0 with spring stiffness 300 damping 20; bounce y -50 to 0 with spring stiffness 400 damping 10; rotate rotate -180 to 0 with spring stiffness 200 damping 15; swing rotate -10 to 0 with spring stiffness 300 damping 8. Container initial='hidden' animate='visible'. No duration or ease in the file."
+  },
+  {
+   "component": "Text Shimmer",
+   "url": "https://motion-primitives.com/docs/text-shimmer",
+   "use": "A 'working' indicator on agent names or status text while an agent is actively running or a check is in flight. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/text-shimmer.tsx",
+   "motion": "initial backgroundPosition '100% center', animate '0% center', transition { repeat: Infinity, duration: 2 (prop default), ease: 'linear' }. Prop spread defaults to 2, giving --spread = children.length * spread px. Uses motion.create(as) and React.memo. Colours: light --base-color #a1a1aa with --base-gradient-color #000; dark (dark: variant) #71717a with #ffffff. Uses arbitrary Tailwind classes (bg-[length:250%_100%,auto], [background-repeat:no-repeat,padding-box]) and dark: variants."
+  },
+  {
+   "component": "In View",
+   "url": "https://motion-primitives.com/docs/in-view",
+   "use": "Fade or reveal in rows and cards only when scrolled into a long board or log list. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/in-view.tsx",
+   "motion": "Default variants { hidden: { opacity: 0 }, visible: { opacity: 1 } }. No default transition, viewOptions or once. Uses useInView; animate is 'visible' when in view (or already viewed), initial is always 'hidden'; with once set, onAnimationComplete latches it visible."
+  },
+  {
+   "component": "Accordion",
+   "url": "https://motion-primitives.com/docs/accordion",
+   "use": "Collapsible sections in a ticket detail (check rounds, agent logs, model settings groups). Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/accordion.tsx. Exports Accordion, AccordionItem, AccordionTrigger, AccordionContent. Not Radix; built on motion and React context. Single expanded value, so it behaves as one-open-at-a-time. Internal state starts null.",
+   "motion": "Expanded { height: 'auto', opacity: 1 }; collapsed { height: 0, opacity: 0 }; custom `variants` prop is spread over these. Content uses initial='collapsed' animate='expanded' exit='collapsed'; AnimatePresence initial={false}; `transition` goes to MotionConfig with no default."
+  },
+  {
+   "component": "Disclosure",
+   "url": "https://motion-primitives.com/docs/disclosure",
+   "use": "Single expand/collapse blocks, for example a ticket card's inline 'show agents' row, independent of the one-open-at-a-time accordion. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/disclosure.tsx",
+   "motion": "Same as accordion: expanded { height: 'auto', opacity: 1 }, collapsed { height: 0, opacity: 0 }, initial='collapsed' animate='expanded' exit='collapsed', AnimatePresence initial={false}, MotionConfig transition with no default; wrapper div has overflow-hidden. Disclosure open defaults to false."
+  },
+  {
+   "component": "Animated Number",
+   "url": "https://motion-primitives.com/docs/animated-number",
+   "use": "Simple smooth-counting numbers for totals where the per-digit slide is not wanted. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/animated-number.tsx",
+   "motion": "No spring set in the file; `springOptions` is an optional SpringOptions prop passed to useSpring, so Motion's built-in spring defaults apply when it is omitted (those defaults were not read from motion.dev; UNVERIFIED). Displays Math.round(current).toLocaleString() with a tabular-nums class."
+  },
+  {
+   "component": "Morphing Popover",
+   "url": "https://motion-primitives.com/docs/morphing-popover",
+   "use": "A compact trigger (for example a model-settings chip or a status chip) that expands into a small settings popover. No portal, unlike the dialog. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/morphing-popover.tsx",
+   "motion": "Default TRANSITION = { type: 'spring', bounce: 0.1, duration: 0.4 }, applied through MotionConfig. layoutIds popover-trigger-${uniqueId} and popover-label-${uniqueId}. Content uses initial='initial' animate='animate' exit='exit' with variants supplied by the caller. Escape handled via a document keydown listener inside useEffect."
+  },
+  {
+   "component": "Text Effect",
+   "url": "https://motion-primitives.com/docs/text-effect",
+   "use": "Heading or empty-state text reveal, or a short line streaming in on a new event. Source: https://raw.githubusercontent.com/ibelick/motion-primitives/main/components/core/text-effect.tsx",
+   "motion": "Presets blur, fade-in-blur, scale, fade (default), slide; per 'word' (default), 'char', 'line'. Segment stagger (seconds, divided by speedReveal): char 0.03, word 0.05, line 0.1. Segment duration 0.3 / speedSegment. Container staggerChildren 0.05 (exit staggerDirection -1). Preset values: blur blur(12px) to blur(0px); fade-in-blur y 20 to 0 plus blur(12px) to blur(0px); scale 0 to 1; slide y 20 to 0. No springs. Props: delay 0, speedReveal 1, speedSegment 1, trigger true."
+  }
+ ],
+ "look_notes": "UNVERIFIED as a visual impression: motion-primitives.com returned HTTP 403 on every page, so I did not see the demos. From the source only: the library ships behaviour with almost no styling. Components take className and use `cn`, and the dialog, accordion, tabs and similar parts bring no colours, radii or borders of their own. The exceptions are text-shimmer (zinc greys #a1a1aa and #71717a with black or white highlight) and the docs site's own chrome. So the Square UI look (rounded shell, pills, dots, chips, avatars) has to come from your own Tailwind classes; the library supplies the motion. Several components rely on Tailwind dark: variants and the `dark` class. The docs site uses shadcn-style parts such as Radix tabs, tooltip and dropdown-menu, which are not part of the components I read.",
+ "bundling_risks": "All of this is inference from the source I read; nothing was built or run. (1) React: components import React hooks from 'react' and 'react-dom' (createPortal); with the host's require('react') this works only if the bundler marks react and react-dom as externals. If the build resolves its own copy, you get two Reactes and broken hooks. motion/react also imports react; it must resolve to the same external instance. Check that the host also exposes react-dom and a compatible jsx runtime (react/jsx-runtime): a build using the automatic JSX runtime requires it, and a classic runtime (React.createElement) avoids that. (2) React version: the repo pins react ^18; the host's version was not examined. (3) Motion adds to the bundle (layout animations, AnimatePresence, useSpring), and you pay for it inside the single script; the `motion` package size was not measured. Use named imports from 'motion/react' so tree shaking can work. (4) Tailwind: the components rely on arbitrary classes (text-shimmer uses bg-[length:250%_100%,auto] and [--base-color:...]) and dark: variants, so Tailwind's content scan must include those source files, and classes are only generated if scanned. Tailwind v4 (repo uses ^4.0.0) preflight resets global elements and would restyle the host; to avoid it, import theme and utilities layers without preflight, scope everything under a root selector or prefix, and check dark: strategy (class versus media) so the host's theme does not flip your panel. The panel carries its CSS inside the script today, so the compiled stylesheet must still be injected by the script. (5) Portals and global effects: morphing-dialog portals to document.body, adds overflow-hidden to body (which could break the host's own scroll lock), and adds document keydown listeners (Escape, Tab trap); portalled content lands outside your panel root, so scoped CSS or a Shadow root will not reach it. (6) useId-based layoutIds are per instance; two copies of motion (or the panel mounted twice) would conflict. (7) Path aliases: components import '@/lib/utils' and '@/hooks/useClickOutside'; the bundler needs the alias, or rewrite the imports. The useClickOutside source was not read. (8) 'use client' directives are inert in a plain bundle but may trigger bundler warnings. (9) Beta status: the README warns of significant code changes, so pin copied source versions. The docs-site package.json, not a published library manifest, is the only dependency source I read (https://raw.githubusercontent.com/ibelick/motion-primitives/main/package.json), so peer ranges are UNVERIFIED. (10) Timing and reduced motion: I did not check whether any component honours prefers-reduced-motion; with many live-updating cards, add MotionConfig reducedMotion='user' (an assumption about Motion's API, UNVERIFIED here).\""
+}

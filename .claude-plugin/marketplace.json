@@ -1,0 +1,15 @@
+{
+  "name": "fleet-local",
+  "description": "Local marketplace for the unified Fleet harness and swarm command center.",
+  "owner": {
+    "name": "local"
+  },
+  "plugins": [
+    {
+      "name": "fleet",
+      "source": "./",
+      "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode.",
+      "version": "3.0.0"
+    }
+  ]
+}

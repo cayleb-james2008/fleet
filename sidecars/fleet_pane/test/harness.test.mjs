@@ -27,14 +27,14 @@ function setupHarnessFixture() {
   const h2Root = join(dir, 'harness-squared');
   const appData = join(dir, 'appdata');
 
-  for (const rel of ['.gemini/config/skills', '.config/opencode/skills', '.claude/skills', '.hermes/skills', '.agents/skills']) {
+  for (const rel of ['.gemini/config/skills', '.config/opencode/skills', '.claude/skills', '.codex/skills', '.agents/skills']) {
     mkdirSync(join(home, rel, 'minimal-diff'), { recursive: true });
     writeFileSync(join(home, rel, 'minimal-diff', 'SKILL.md'), '---\nname: minimal-diff\ndescription: Small focused diffs\n---\n');
   }
   writeFileSync(join(home, '.gemini', 'config', 'AGENTS.md'), '# AGY\n');
   writeFileSync(join(home, '.config', 'opencode', 'AGENTS.md'), '# OC\n');
   writeFileSync(join(home, '.claude', 'CLAUDE.md'), '# CC\n');
-  writeFileSync(join(home, '.hermes', 'SOUL.md'), '# Hermes\n');
+  writeFileSync(join(home, '.codex', 'AGENTS.md'), '# Codex\n');
 
   mkdirSync(unifiedRoot, { recursive: true });
   writeFileSync(
@@ -238,6 +238,8 @@ test('GET /api/harness and POST /api/harness/recall return SOTA baseline, Harnes
     assert.equal(data.ok, true);
     assert.equal(data.sync.harnesses.length, 4);
     assert.ok(data.sync.harnesses.every((h) => h.installed === true));
+    assert.ok(data.sync.harnesses.some((h) => h.id === 'codex' && h.label === 'Codex'));
+    assert.ok(data.swarmUpstream && typeof data.swarmUpstream.summary === 'string');
     assert.equal(data.sota.present, true);
     assert.equal(data.sota.architecture.pillars.length, 2);
     assert.equal(
@@ -442,5 +444,66 @@ test('install.sh --all-harnesses links skill across Antigravity/OpenCode/Claude/
   } finally {
     if (!hadDist) rmSync(distDir, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET /api/harness and POST /api/harness/radar track Swarm upstream drift via ANTIGRAVITY_BUILTIN_SWARM_DIR', async () => {
+  const fx = setupHarnessFixture();
+  const mockSwarm = join(fx.dir, 'builtin-swarm');
+  mkdirSync(mockSwarm, { recursive: true });
+  writeFileSync(
+    join(mockSwarm, 'main.mjs'),
+    "app.api('/api/swarm', () => {});\napp.api('/api/upstream-new-endpoint', () => {});\n",
+  );
+  const prevEnv = {
+    HOME: process.env.HOME,
+    HARNESS_HOME: process.env.HARNESS_HOME,
+    UNIFIED_HARNESS_ROOT: process.env.UNIFIED_HARNESS_ROOT,
+    HARNESS_SQUARED_ROOT: process.env.HARNESS_SQUARED_ROOT,
+    HARNESS_CONTEXT_DIR: process.env.HARNESS_CONTEXT_DIR,
+    ANTIGRAVITY_BUILTIN_SWARM_DIR: process.env.ANTIGRAVITY_BUILTIN_SWARM_DIR,
+  };
+  process.env.HOME = fx.home;
+  process.env.HARNESS_HOME = fx.home;
+  process.env.UNIFIED_HARNESS_ROOT = fx.unifiedRoot;
+  process.env.HARNESS_SQUARED_ROOT = fx.h2Root;
+  process.env.HARNESS_CONTEXT_DIR = join(fx.dir, 'context-portfolio');
+  process.env.ANTIGRAVITY_BUILTIN_SWARM_DIR = mockSwarm;
+  clearHarnessCaches();
+
+  const srv = await startStandaloneServer({
+    port: 0,
+    distDir: fx.distDir,
+    appDataDir: fx.appData,
+    defaultConversationId: fx.coord,
+  });
+
+  try {
+    const res = await fetch(`${srv.url}/api/harness?swarm=${fx.coord}`);
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.swarmUpstream.ok, true);
+    assert.equal(data.swarmUpstream.status, 'drift');
+    assert.equal(data.swarmUpstream.drifted, true);
+    assert.ok(data.swarmUpstream.changedFiles.includes('main.mjs'));
+    assert.ok(data.swarmUpstream.newRoutes.includes('/api/upstream-new-endpoint'));
+
+    const radarRes = await fetch(`${srv.url}/api/harness/radar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic: 'swarm' }),
+    });
+    assert.equal(radarRes.status, 200);
+    const radarJson = await radarRes.json();
+    assert.equal(radarJson.ok, true);
+    assert.equal(radarJson.swarmUpstream.status, 'drift');
+  } finally {
+    await srv.close();
+    clearHarnessCaches();
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(fx.dir, { recursive: true, force: true });
   }
 });

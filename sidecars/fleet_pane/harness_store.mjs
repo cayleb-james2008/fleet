@@ -17,7 +17,11 @@ import {
   statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const FLEET_ROOT = resolve(__dirname, '..', '..');
 
 const DOCTOR_CACHE_TTL_MS = 15_000;
 const DOCTOR_TIMEOUT_MS = 5_000;
@@ -37,8 +41,13 @@ const KNOWN_HARNESSES = [
   { id: 'antigravity', label: 'Antigravity', skillRel: '.gemini/config/skills', adapterRel: '.gemini/config/AGENTS.md' },
   { id: 'opencode', label: 'OpenCode', skillRel: '.config/opencode/skills', adapterRel: '.config/opencode/AGENTS.md' },
   { id: 'claude', label: 'Claude Code', skillRel: '.claude/skills', adapterRel: '.claude/CLAUDE.md' },
-  { id: 'hermes', label: 'Hermes', skillRel: '.hermes/skills', adapterRel: '.hermes/SOUL.md' },
+  { id: 'codex', label: 'Codex', skillRel: '.codex/skills', adapterRel: '.codex/AGENTS.md' },
 ];
+
+function isIntegratedFleetMode(opts = {}) {
+  const customRoot = opts?.unifiedRoot || process.env.UNIFIED_HARNESS_ROOT;
+  return !customRoot && existsSync(join(FLEET_ROOT, 'scripts', 'status.py'));
+}
 
 let doctorCache = { key: '', at: 0, data: null };
 
@@ -193,9 +202,10 @@ function countSkillsInDir(dirPath) {
   }
 }
 
-async function runDoctorSnapshot(paths) {
+async function runDoctorSnapshot(paths, opts = {}) {
+  const integrated = isIntegratedFleetMode(opts);
   const now = Date.now();
-  const cacheKey = `${paths.home}\0${paths.unifiedRoot}`;
+  const cacheKey = `${paths.home}\0${paths.unifiedRoot}\0${integrated ? '1' : '0'}`;
   if (doctorCache.data && doctorCache.key === cacheKey && now - doctorCache.at < DOCTOR_CACHE_TTL_MS) {
     return doctorCache.data;
   }
@@ -204,63 +214,99 @@ async function runDoctorSnapshot(paths) {
   let doctorJson = null;
   let doctorAvailable = false;
   let doctorError = '';
+  let statusJson = null;
 
-  const binRes = await execFileAsync('harness-sync', ['doctor', '--json'], {
-    timeout: DOCTOR_TIMEOUT_MS,
-    env,
-    allowExitOneJson: true,
-  });
-  if (binRes.ok && binRes.stdout.trim()) {
-    try {
-      doctorJson = JSON.parse(binRes.stdout);
-      doctorAvailable = true;
-    } catch {
-      doctorError = 'Invalid doctor JSON';
-    }
-  } else {
-    const pyScript = join(paths.unifiedRoot, 'harness-sync');
-    if (existsSync(pyScript)) {
-      const pyRes = await execFileAsync('python3', ['-I', pyScript, 'doctor', '--json'], {
-        timeout: DOCTOR_TIMEOUT_MS,
-        env,
-        allowExitOneJson: true,
-      });
-      if (pyRes.ok && pyRes.stdout.trim()) {
-        try {
-          doctorJson = JSON.parse(pyRes.stdout);
-          doctorAvailable = true;
-        } catch {
-          doctorError = 'Invalid doctor JSON';
-        }
-      } else {
-        doctorError = pyRes.error || binRes.error || '';
+  if (integrated) {
+    const statusScript = join(FLEET_ROOT, 'scripts', 'status.py');
+    const stRes = await execFileAsync('python3', [statusScript, '--json'], {
+      timeout: DOCTOR_TIMEOUT_MS,
+      env,
+      allowExitOneJson: true,
+    });
+    if (stRes.ok && stRes.stdout.trim()) {
+      try {
+        statusJson = JSON.parse(stRes.stdout);
+        doctorAvailable = true;
+      } catch {
+        doctorError = 'Invalid Fleet status JSON';
       }
     } else {
-      doctorError = binRes.error || '';
+      doctorError = stRes.error || stRes.stderr || 'Fleet status check failed';
+    }
+  }
+
+  if (!statusJson) {
+    const binRes = await execFileAsync('harness-sync', ['doctor', '--json'], {
+      timeout: DOCTOR_TIMEOUT_MS,
+      env,
+      allowExitOneJson: true,
+    });
+    if (binRes.ok && binRes.stdout.trim()) {
+      try {
+        doctorJson = JSON.parse(binRes.stdout);
+        doctorAvailable = true;
+      } catch {
+        doctorError = 'Invalid doctor JSON';
+      }
+    } else {
+      const pyScript = join(paths.unifiedRoot, 'harness-sync');
+      if (existsSync(pyScript)) {
+        const pyRes = await execFileAsync('python3', ['-I', pyScript, 'doctor', '--json'], {
+          timeout: DOCTOR_TIMEOUT_MS,
+          env,
+          allowExitOneJson: true,
+        });
+        if (pyRes.ok && pyRes.stdout.trim()) {
+          try {
+            doctorJson = JSON.parse(pyRes.stdout);
+            doctorAvailable = true;
+          } catch {
+            doctorError = 'Invalid doctor JSON';
+          }
+        } else {
+          doctorError = pyRes.error || binRes.error || '';
+        }
+      } else {
+        doctorError = binRes.error || '';
+      }
     }
   }
 
   const skillDirsReport = doctorJson?.skill_dirs && typeof doctorJson.skill_dirs === 'object' ? doctorJson.skill_dirs : {};
   const adaptersReport = doctorJson?.adapters && typeof doctorJson.adapters === 'object' ? doctorJson.adapters : {};
+  const statusHarnessMap = new Map(
+    (Array.isArray(statusJson?.harnesses) ? statusJson.harnesses : []).map((row) => [row.id, row]),
+  );
   const agentsSkillsDir = join(paths.home, '.agents', 'skills');
   const agentsSkillCount = countSkillsInDir(agentsSkillsDir);
+  const fleetPluginSkillCount = countSkillsInDir(join(FLEET_ROOT, 'skills'));
 
   const harnesses = KNOWN_HARNESSES.map((h) => {
+    const statusRow = statusHarnessMap.get(h.id);
     const docDir = skillDirsReport[h.skillRel];
     const docAdapter = adaptersReport[h.adapterRel];
     const fsStats = countSkillsInDir(join(paths.home, h.skillRel));
     const agPluginFleet =
       h.id === 'antigravity' && existsSync(join(paths.home, '.gemini', 'config', 'plugins', 'fleet', 'skills', 'fleet', 'SKILL.md'));
-    const installed = Boolean(docDir ? docDir.exists : fsStats.exists);
+    const codexPluginFleet =
+      h.id === 'codex' &&
+      (statusRow?.synced || existsSync(join(paths.home, '.codex', 'config.toml')));
+    const installed = statusRow
+      ? Boolean(statusRow.installed)
+      : Boolean(docDir ? docDir.exists : fsStats.exists);
     const brokenCount = Array.isArray(docDir?.broken_symlinks) ? docDir.broken_symlinks.length : 0;
     const missingCount = Array.isArray(docDir?.missing_canonical) ? docDir.missing_canonical.length : 0;
     const symlinkCount = typeof docDir?.symlink_count === 'number' ? docDir.symlink_count : fsStats.symlinkCount;
     const dirCount = typeof docDir?.dir_count === 'number' ? docDir.dir_count : fsStats.dirCount;
-    const skillCount = fsStats.skillCount || symlinkCount + dirCount;
-    const adapterInSync = docAdapter
-      ? Boolean(docAdapter.exists && docAdapter.in_sync)
-      : existsSync(join(paths.home, h.adapterRel));
-    const synced = installed && brokenCount === 0 && missingCount === 0 && adapterInSync;
+    const skillCount = fsStats.skillCount || symlinkCount + dirCount || (agPluginFleet ? fleetPluginSkillCount.skillCount : 0);
+    const adapterInSync = statusRow
+      ? Boolean(statusRow.synced)
+      : docAdapter
+        ? Boolean(docAdapter.exists && docAdapter.in_sync)
+        : existsSync(join(paths.home, h.adapterRel));
+    const synced = statusRow
+      ? Boolean(statusRow.synced)
+      : installed && brokenCount === 0 && missingCount === 0 && adapterInSync;
     return {
       id: h.id,
       label: h.label,
@@ -272,23 +318,29 @@ async function runDoctorSnapshot(paths) {
       brokenCount,
       missingCount,
       adapterInSync,
-      fleetSkillLinked: Boolean(fsStats.fleetLinked || agPluginFleet),
+      fleetSkillLinked: Boolean(fsStats.fleetLinked || agPluginFleet || codexPluginFleet || (statusRow && statusRow.synced)),
       skillDir: maskHome(join(paths.home, h.skillRel), paths.home),
     };
   });
 
   const payload = {
     available: doctorAvailable,
-    ok: doctorJson ? Boolean(doctorJson.ok) : harnesses.some((h) => h.installed && h.synced),
+    ok: statusJson ? Boolean(statusJson.ok) : doctorJson ? Boolean(doctorJson.ok) : harnesses.some((h) => h.installed && h.synced),
     error: doctorAvailable ? '' : maskHome(doctorError, paths.home),
     canonicalSkillsCount:
       typeof doctorJson?.canonical_skills_count === 'number'
         ? doctorJson.canonical_skills_count
-        : agentsSkillCount.skillCount,
+        : Math.max(agentsSkillCount.skillCount, fleetPluginSkillCount.skillCount),
     brokenSymlinksTotal:
       typeof doctorJson?.broken_symlinks_total === 'number' ? doctorJson.broken_symlinks_total : 0,
     fleetUiInstalled: existsSync(join(paths.home, '.local', 'bin', 'fleet-ui')),
-    agentsSharedSkillLinked: agentsSkillCount.fleetLinked,
+    agentsSharedSkillLinked: agentsSkillCount.fleetLinked || existsSync(join(paths.home, '.agents', 'AGENTS.md')),
+    runtimeHealth: statusJson
+      ? {
+          memory: statusJson.memory || null,
+          updates: statusJson.updates || null,
+        }
+      : null,
     antigravityBudget: doctorJson?.antigravity_budget
       ? {
           ok: Boolean(doctorJson.antigravity_budget.ok),
@@ -515,30 +567,60 @@ function parseProposals(markdown, home) {
 
 function scanAllExperienceEntries(paths) {
   const libDir = join(paths.h2Root, 'library');
-  if (!existsSync(libDir)) return { present: false, domains: [], totalEntries: 0, entries: [] };
+  const lessonsDir = join(paths.home, '.local', 'share', 'unified-agent-harness', 'lessons');
+  const hasLib = existsSync(libDir);
+  const hasLessons = existsSync(lessonsDir);
+  if (!hasLib && !hasLessons) return { present: false, domains: [], totalEntries: 0, entries: [] };
 
   const domainCounts = [];
   const allEntries = [];
   try {
-    for (const domainName of readdirSync(libDir).sort()) {
-      const domainPath = join(libDir, domainName);
-      try {
-        if (!statSync(domainPath).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      const entriesDir = join(domainPath, 'entries');
-      let count = 0;
-      if (existsSync(entriesDir)) {
-        for (const slug of readdirSync(entriesDir).sort()) {
-          const expPath = join(entriesDir, slug, 'EXPERIENCE.md');
-          const text = safeReadUtf8(expPath);
-          if (!text) continue;
-          count += 1;
-          allEntries.push(parseExperienceEntry(domainName, slug, text, paths.home));
+    if (hasLib) {
+      for (const domainName of readdirSync(libDir).sort()) {
+        const domainPath = join(libDir, domainName);
+        try {
+          if (!statSync(domainPath).isDirectory()) continue;
+        } catch {
+          continue;
         }
+        const entriesDir = join(domainPath, 'entries');
+        let count = 0;
+        if (existsSync(entriesDir)) {
+          for (const slug of readdirSync(entriesDir).sort()) {
+            const expPath = join(entriesDir, slug, 'EXPERIENCE.md');
+            const text = safeReadUtf8(expPath);
+            if (!text) continue;
+            count += 1;
+            allEntries.push(parseExperienceEntry(domainName, slug, text, paths.home));
+          }
+        }
+        domainCounts.push({ domain: domainName, count });
       }
-      domainCounts.push({ domain: domainName, count });
+    }
+    if (hasLessons) {
+      let lessonCount = 0;
+      for (const fname of readdirSync(lessonsDir).sort()) {
+        if (!fname.endsWith('.md') || fname === 'README.md') continue;
+        const lessonPath = join(lessonsDir, fname);
+        try {
+          const lst = lstatSync(lessonPath);
+          if (lst.isSymbolicLink() || !lst.isFile()) continue;
+        } catch {
+          continue;
+        }
+        const text = safeReadUtf8(lessonPath);
+        if (!text) continue;
+        const slug = fname.replace(/\.md$/i, '');
+        const parsed = parseExperienceEntry('lessons', slug, text, paths.home);
+        if (!parsed.lesson) {
+          const plain = stripInlineMarkdown(maskHome(text, paths.home));
+          parsed.lesson = oneLine(plain, 280);
+        }
+        parsed.path = `lessons/${fname}`;
+        lessonCount += 1;
+        allEntries.push(parsed);
+      }
+      if (lessonCount > 0) domainCounts.push({ domain: 'lessons', count: lessonCount });
     }
   } catch {
     return { present: false, domains: [], totalEntries: 0, entries: [] };
@@ -628,7 +710,13 @@ function extractSwarmHarness2Trace(swarmId, { appDataDirs = [], resolveConversat
       const members = roster?.members && typeof roster.members === 'object' ? Object.entries(roster.members) : [];
       for (const [memberName, info] of members) {
         const cid = typeof info?.conversation_id === 'string' ? info.conversation_id.trim() : '';
-        if (!cid || cid.includes('..') || cid.includes('/')) continue;
+        if (
+          !cid ||
+          cid.includes('..') ||
+          (cid.includes('/') && !/^v1\/[A-Za-z0-9._:-]+\/[A-Za-z0-9._:-]+\/[A-Za-z0-9._:-]+$/.test(cid))
+        ) {
+          continue;
+        }
         const trPath = join(brainRoot, cid, '.system_generated', 'logs', 'transcript.jsonl');
         if (!isInsideBrain(trPath)) continue;
         const tail = safeReadTailUtf8(trPath);
@@ -1294,6 +1382,59 @@ export async function getWorkspaceMaturity({
   return { ok: true, status: 200, maturityScore };
 }
 
+async function loadSwarmUpstream(paths, opts = {}) {
+  const scriptPath = join(FLEET_ROOT, 'scripts', 'swarm_upstream.py');
+  if (!existsSync(scriptPath)) {
+    return {
+      ok: false,
+      status: 'unavailable',
+      drifted: false,
+      changedFiles: [],
+      addedFiles: [],
+      removedFiles: [],
+      newRoutes: [],
+      removedRoutes: [],
+      newFlags: [],
+      newHeadings: [],
+      summary: 'Swarm parity check script unavailable',
+      checkedAt: new Date().toISOString(),
+    };
+  }
+  const env = {
+    ...buildExecEnv(paths),
+    ANTIGRAVITY_BUILTIN_SWARM_DIR:
+      opts.swarmDir ||
+      process.env.ANTIGRAVITY_BUILTIN_SWARM_DIR ||
+      join(paths.home, '.gemini', 'antigravity', 'builtin', 'plugins', 'swarm', 'sidecars', 'swarm_board'),
+  };
+  const res = await execFileAsync('python3', ['-I', scriptPath, 'check', '--json'], {
+    timeout: DOCTOR_TIMEOUT_MS,
+    env,
+    allowExitOneJson: true,
+  });
+  if (res.stdout.trim().startsWith('{')) {
+    try {
+      return JSON.parse(res.stdout);
+    } catch {
+      // fall through
+    }
+  }
+  return {
+    ok: false,
+    status: 'unavailable',
+    drifted: false,
+    changedFiles: [],
+    addedFiles: [],
+    removedFiles: [],
+    newRoutes: [],
+    removedRoutes: [],
+    newFlags: [],
+    newHeadings: [],
+    summary: maskHome(res.error || res.stderr || 'Swarm parity check failed', paths.home),
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 export async function getHarnessState({
   swarmId = '',
   swarmTitle = '',
@@ -1305,12 +1446,15 @@ export async function getHarnessState({
   unifiedRoot,
   h2Root,
   contextDir,
+  swarmDir,
 } = {}) {
-  const paths = resolvePaths({ home, unifiedRoot, h2Root, contextDir });
+  const opts = { home, unifiedRoot, h2Root, contextDir, swarmDir };
+  const paths = resolvePaths(opts);
   const scanned = scanAllExperienceEntries(paths);
   const proposals = parseProposals(safeReadUtf8(join(paths.h2Root, 'PROPOSALS.md')), paths.home);
-  const [syncStatus, sota, contextPortfolio, promotionHealth, maturityScore] = await Promise.all([
-    runDoctorSnapshot(paths),
+  const [syncStatus, swarmUpstream, sota, contextPortfolio, promotionHealth, maturityScore] = await Promise.all([
+    runDoctorSnapshot(paths, opts),
+    loadSwarmUpstream(paths, opts),
     Promise.resolve(loadSotaBaseline(paths)),
     loadContextPortfolio(paths),
     loadPromotionHealth(paths, scanned, proposals),
@@ -1326,6 +1470,7 @@ export async function getHarnessState({
   return {
     ok: true,
     sync: syncStatus,
+    swarmUpstream,
     sota,
     contextPortfolio,
     promotionHealth,
@@ -1377,22 +1522,31 @@ export async function synthesizeContextPortfolio(opts = {}) {
 export async function syncHarnesses(opts = {}) {
   const paths = resolvePaths(opts);
   const env = buildExecEnv(paths);
+  let res;
 
-  let res = await execFileAsync('harness-sync', ['sync', '--json'], {
-    timeout: ACTION_TIMEOUT_MS,
-    env,
-  });
-  if (!res.ok) {
-    const pyScript = join(paths.unifiedRoot, 'harness-sync');
-    if (existsSync(pyScript)) {
-      res = await execFileAsync('python3', ['-I', pyScript, 'sync', '--json'], {
-        timeout: ACTION_TIMEOUT_MS,
-        env,
-      });
+  if (isIntegratedFleetMode(opts)) {
+    const installScript = join(FLEET_ROOT, 'scripts', 'install.py');
+    res = await execFileAsync('python3', [installScript, '--no-memory'], {
+      timeout: ACTION_TIMEOUT_MS,
+      env,
+    });
+  } else {
+    res = await execFileAsync('harness-sync', ['sync', '--json'], {
+      timeout: ACTION_TIMEOUT_MS,
+      env,
+    });
+    if (!res.ok) {
+      const pyScript = join(paths.unifiedRoot, 'harness-sync');
+      if (existsSync(pyScript)) {
+        res = await execFileAsync('python3', ['-I', pyScript, 'sync', '--json'], {
+          timeout: ACTION_TIMEOUT_MS,
+          env,
+        });
+      }
     }
   }
   clearHarnessCaches();
-  const status = await runDoctorSnapshot(paths);
+  const status = await runDoctorSnapshot(paths, opts);
 
   if (!res.ok) {
     return {
@@ -1433,10 +1587,51 @@ export async function refreshRadar(topic = '', opts = {}) {
       error: 'topic must be alphanumeric with hyphens or underscores (<= 48 chars)',
     };
   }
+  if (cleanTopic === 'swarm') {
+    const [sota, swarmUpstream] = await Promise.all([
+      Promise.resolve(loadSotaBaseline(paths)),
+      loadSwarmUpstream(paths, opts),
+    ]);
+    return {
+      ok: true,
+      status: 200,
+      topic: 'swarm',
+      sota,
+      swarmUpstream,
+    };
+  }
   const args = cleanTopic && cleanTopic !== 'all' ? ['--topic', cleanTopic, '--refresh'] : ['--refresh'];
   const env = buildExecEnv(paths);
+  let res;
 
-  let res = await execFileAsync('harness-radar', args, { timeout: ACTION_TIMEOUT_MS, env });
+  if (isIntegratedFleetMode(opts)) {
+    const swarmUpstream = await loadSwarmUpstream(paths, opts);
+    const harnessScript = join(FLEET_ROOT, 'harness.py');
+    if (existsSync(harnessScript)) {
+      res = await execFileAsync('python3', [harnessScript, 'research', 'check'], {
+        timeout: ACTION_TIMEOUT_MS,
+        env,
+        allowExitOneJson: true,
+      });
+      if (!res.ok && res.code === 1) {
+        // research check may return exit 1 when pending items exist
+        res = { ...res, ok: true };
+      }
+    } else {
+      res = { ok: true, stdout: '', stderr: '' };
+    }
+    const sota = loadSotaBaseline(paths);
+    return {
+      ok: Boolean(res?.ok ?? true),
+      status: res?.ok === false ? 502 : 200,
+      topic: cleanTopic || 'all',
+      sota,
+      swarmUpstream,
+      ...(res?.ok === false ? { error: maskHome(res.error || res.stderr || 'Research check failed', paths.home) } : {}),
+    };
+  }
+
+  res = await execFileAsync('harness-radar', args, { timeout: ACTION_TIMEOUT_MS, env });
   if (!res.ok) {
     const pyScript = join(paths.unifiedRoot, 'radar.py');
     if (existsSync(pyScript)) {
@@ -1446,13 +1641,17 @@ export async function refreshRadar(topic = '', opts = {}) {
       });
     }
   }
-  const sota = loadSotaBaseline(paths);
+  const [sota, swarmUpstream] = await Promise.all([
+    Promise.resolve(loadSotaBaseline(paths)),
+    loadSwarmUpstream(paths, opts),
+  ]);
   if (!res.ok) {
     return {
       ok: false,
       status: 502,
       error: maskHome(res.error || res.stderr || 'harness-radar unavailable', paths.home),
       sota,
+      swarmUpstream,
     };
   }
   return {
@@ -1460,6 +1659,7 @@ export async function refreshRadar(topic = '', opts = {}) {
     status: 200,
     topic: cleanTopic || 'all',
     sota,
+    swarmUpstream,
   };
 }
 

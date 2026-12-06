@@ -20,10 +20,29 @@ export function formatRelativeTime(tsMs: number | string | null | undefined): st
   return rtf.format(Math.round(diffSec / 86400), "day");
 }
 
-export function frameUrl(swarmId: string, filePath: string): string {
+declare global {
+  interface Window {
+    __ANTIGRAVITY_SIDECAR_CONFIG__?: { token?: string | null };
+  }
+}
+
+export function frameUrl(swarmId: string, filePath: string, version?: number | string, retry?: number): string {
   const q = new URLSearchParams();
   if (swarmId) q.set("conversationId", swarmId);
   q.set("path", filePath);
+  if (version !== undefined && version !== null && version !== "" && Number(version) !== 0) {
+    q.set("v", String(version));
+  }
+  if (retry && retry > 0) {
+    q.set("retry", String(retry));
+  }
+  if (typeof window !== "undefined") {
+    const tok =
+      window.__ANTIGRAVITY_SIDECAR_CONFIG__?.token ||
+      new URLSearchParams(window.location.search).get("token") ||
+      "";
+    if (tok) q.set("token", tok);
+  }
   return `/api/frame?${q.toString()}`;
 }
 
@@ -100,43 +119,70 @@ export function humanizeTaskStatus(status: SimpleTaskItem["status"]): string {
 
 export function extractTaskItems(snap: SwarmSnapshot | null | undefined): SimpleTaskItem[] {
   const plan = snap?.plan;
-  if (!plan) return [];
+  if (plan) {
+    if (Array.isArray(plan.workstreams) && plan.workstreams.length > 0) {
+      return plan.workstreams.map((ws, idx) => ({
+        id: ws.id || `task-${idx}`,
+        title: maskHome(ws.title || `Step ${idx + 1}`),
+        owner: ws.owner || "",
+        status: normalizeStatus(ws.status),
+      }));
+    }
 
-  if (Array.isArray(plan.workstreams) && plan.workstreams.length > 0) {
-    return plan.workstreams.map((ws, idx) => ({
-      id: ws.id || `task-${idx}`,
-      title: maskHome(ws.title || `Step ${idx + 1}`),
-      owner: ws.owner || "",
-      status: normalizeStatus(ws.status),
-    }));
-  }
+    if (plan.tasks && typeof plan.tasks === "object") {
+      const entries = Object.entries(plan.tasks);
+      if (entries.length > 0) {
+        return entries.map(([title, val], idx) => ({
+          id: `plan-task-${idx}`,
+          title: maskHome(title),
+          owner: "",
+          status: normalizeStatus(val),
+        }));
+      }
+    }
 
-  if (plan.tasks && typeof plan.tasks === "object") {
-    const entries = Object.entries(plan.tasks);
-    if (entries.length > 0) {
-      return entries.map(([title, val], idx) => ({
-        id: `plan-task-${idx}`,
-        title: maskHome(title),
+    if (Array.isArray(plan.milestones) && plan.milestones.length > 0) {
+      return plan.milestones.map((ms, idx) => ({
+        id: `milestone-${idx}`,
+        title: maskHome(ms.title || `Milestone ${idx + 1}`),
         owner: "",
-        status: normalizeStatus(val),
+        status: normalizeStatus(ms.status),
       }));
     }
   }
 
-  if (Array.isArray(plan.milestones) && plan.milestones.length > 0) {
-    return plan.milestones.map((ms, idx) => ({
-      id: `milestone-${idx}`,
-      title: maskHome(ms.title || `Milestone ${idx + 1}`),
-      owner: "",
-      status: normalizeStatus(ms.status),
-    }));
+  const vj = snap?.view?.json;
+  if (vj) {
+    if (Array.isArray(vj.workstreams) && vj.workstreams.length > 0) {
+      return vj.workstreams.map((ws, idx) => ({
+        id: ws.id || `view-ws-${idx}`,
+        title: maskHome(ws.title || `Step ${idx + 1}`),
+        owner: ws.owner || "",
+        status: normalizeStatus(ws.status ?? ws.state),
+      }));
+    }
+    if (Array.isArray(vj.threads) && vj.threads.length > 0) {
+      return vj.threads.map((th, idx) => ({
+        id: th.id || `view-thread-${idx}`,
+        title: maskHome(th.title || th.goal || `Thread ${idx + 1}`),
+        owner: "",
+        status: normalizeStatus(th.status ?? th.state),
+      }));
+    }
   }
 
   return [];
 }
 
 export function extractPlanGoal(snap: SwarmSnapshot | null | undefined): string {
-  const raw = snap?.plan?.goal || snap?.view?.json?.headline || snap?.title || "";
+  const vjGoal = snap?.view?.json?.goal;
+  const viewGoalText =
+    typeof vjGoal === "string"
+      ? vjGoal
+      : vjGoal && typeof vjGoal === "object"
+        ? vjGoal.title || vjGoal.line || ""
+        : "";
+  const raw = snap?.plan?.goal || viewGoalText || snap?.view?.json?.headline || snap?.title || "";
   return maskHome(raw);
 }
 

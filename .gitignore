@@ -4,3 +4,7 @@
 /dist-live-web
 sidecars/fleet_pane/test/.scratch
 graphify-out/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage

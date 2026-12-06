@@ -271,6 +271,7 @@ export function createFleetHandlers({
     updateOperatorOp,
     validatePlanPatch,
     writeSwarmPlan,
+    isValidSwarmId = (id) => typeof id === 'string' && SIDE_ID_RE.test(id),
   } = store;
   const assets = sharedAssets || loadDistAssets(distDir);
   let cachedDirs = { at: 0, dirs: null };
@@ -345,7 +346,7 @@ export function createFleetHandlers({
       healthPacked = pack({
         ok: true,
         name: 'fleet',
-        version: '2.1.0',
+        version: '3.0.0',
         mode: isSidecar ? 'sidecar' : 'standalone',
         canSendMessage: Boolean(sendMessageFn),
         sseStream: !isSidecar,
@@ -448,7 +449,7 @@ export function createFleetHandlers({
       }
     }
 
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return pack(
         maskClientPaths({
           conversationId: conv || null,
@@ -567,7 +568,7 @@ export function createFleetHandlers({
     if (q.conversationId !== undefined) {
       if (typeof q.conversationId !== 'string') return { ok: false, status: 400, error: 'Invalid conversationId' };
       requestedConv = q.conversationId.trim();
-      if (!requestedConv || !ID_RE.test(requestedConv)) {
+      if (!requestedConv || !isValidSwarmId(requestedConv)) {
         return { ok: false, status: 400, error: 'Invalid conversationId' };
       }
     }
@@ -616,7 +617,7 @@ export function createFleetHandlers({
       for (const m of Object.values(roster.members)) {
         if (!m || typeof m !== 'object' || m.killed) continue;
         const cid = typeof m.conversation_id === 'string' ? m.conversation_id.trim() : '';
-        if (!cid || !ID_RE.test(cid)) continue;
+        if (!cid || !isValidSwarmId(cid)) continue;
         const logsDir = join(appData, 'brain', cid, '.system_generated', 'logs');
         const trPath = join(logsDir, 'transcript.jsonl');
         if (existsSync(trPath)) paths.push(trPath);
@@ -773,7 +774,7 @@ export function createFleetHandlers({
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) conv = swarmsData[0].id;
     }
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return { status: 404, packed: pack({ ok: false, error: 'Swarm not found' }) };
     }
 
@@ -857,7 +858,7 @@ export function createFleetHandlers({
 
     function readSwarmRoots(appDataDirs, conversationId) {
       const conv = typeof conversationId === 'string' ? conversationId.trim() : '';
-      if (!conv || conv === '.' || conv === '..' || !ID_RE.test(conv)) return null;
+      if (!conv || conv === '.' || conv === '..' || !isValidSwarmId(conv)) return null;
       const resolved = resolveConversationSwarm(appDataDirs, conv);
       if (!resolved.swarm || !resolved.appData) return null;
       const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
@@ -992,7 +993,7 @@ export function createFleetHandlers({
     return { status: 200, packed: pack(res) };
   }
 
-  function getFrame(query = {}) {
+  function getFrame(query = {}, ifNoneMatch = '') {
     const appDataDirs = getAppDirs();
     let conv = typeof query.conversationId === 'string' && query.conversationId.trim() ? query.conversationId.trim() : defaultConversationId;
     if (!conv && !isSidecar) {
@@ -1000,7 +1001,7 @@ export function createFleetHandlers({
       if (available.length) conv = available[0].id;
     }
     const targetPath = typeof query.path === 'string' ? query.path : '';
-    if (!conv || !ID_RE.test(conv) || !targetPath) {
+    if (!conv || !isValidSwarmId(conv) || !targetPath) {
       return { status: 404, contentType: 'text/plain', body: 'not found' };
     }
     const resolved = resolveConversationSwarm(appDataDirs, conv);
@@ -1011,12 +1012,19 @@ export function createFleetHandlers({
     if (!frame) {
       return { status: 404, contentType: 'text/plain', body: 'not found' };
     }
+    const versioned = typeof query.v === 'string' && query.v.trim().length > 0;
+    const etag = `W/"${frame.mtimeMs || 0}-${frame.size}"`;
+    const cacheControl = versioned ? 'private, max-age=3600' : 'no-cache';
+    const headers = { 'Cache-Control': cacheControl, ETag: etag, ...SECURITY_HEADERS };
+    if (ifNoneMatch && String(ifNoneMatch).split(',').some((t) => t.trim() === etag)) {
+      return { status: 304, contentType: frame.contentType, body: Buffer.alloc(0), headers };
+    }
     try {
       return {
         status: 200,
         contentType: frame.contentType,
         body: readFileSync(frame.real),
-        headers: { 'Cache-Control': 'private, max-age=3600', ...SECURITY_HEADERS },
+        headers,
       };
     } catch {
       return { status: 404, contentType: 'text/plain', body: 'not found' };
@@ -1077,7 +1085,7 @@ export function createFleetHandlers({
       const seen = new Set();
       for (const item of rawIds) {
         const id = typeof item === 'string' ? item.trim() : '';
-        if (!id || !ID_RE.test(id)) {
+        if (!id || !isValidSwarmId(id)) {
           return { status: 400, json: { error: 'Valid target conversationIds required' } };
         }
         if (!seen.has(id)) {
@@ -1093,7 +1101,7 @@ export function createFleetHandlers({
       }
     } else {
       const targetConv = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
-      if (!targetConv || !ID_RE.test(targetConv)) {
+      if (!targetConv || !isValidSwarmId(targetConv)) {
         return { status: 400, json: { error: 'Valid target conversationId required' } };
       }
       if (!sendMessageFn) {
@@ -1193,7 +1201,7 @@ export function createFleetHandlers({
       return { status: 400, json: { error: 'Confirmation required (confirm: true)' } };
     }
     const conv = typeof body.conversationId === 'string' ? body.conversationId.trim() : '';
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return { status: 400, json: { error: 'Valid conversationId required' } };
     }
     if (body.ifMatch !== undefined && typeof body.ifMatch !== 'string') {
@@ -1388,7 +1396,7 @@ export function createFleetHandlers({
       return { status: 400, json: { error: 'Confirmation required (confirm: true)' } };
     }
     const convCheck = checkControlString(body.conversationId, 'conversationId', { required: true, maxLen: 128, singleLine: true });
-    if (!convCheck.ok || !ID_RE.test(convCheck.value)) {
+    if (!convCheck.ok || !isValidSwarmId(convCheck.value)) {
       return { status: 400, json: { error: 'Valid conversationId required' } };
     }
     const conv = convCheck.value;
@@ -1454,7 +1462,7 @@ export function createFleetHandlers({
       if (!modelChk.ok) return bad(modelChk.error);
       const forkChk = checkControlString(body.forkFrom, 'forkFrom', { required: false, maxLen: 128, singleLine: true });
       if (!forkChk.ok) return bad(forkChk.error);
-      if (forkChk.value && ((!MEMBER_REF_RE.test(forkChk.value) && !ID_RE.test(forkChk.value)) || RESERVED_MEMBER_REFS.has(forkChk.value.toLowerCase()))) {
+      if (forkChk.value && ((!MEMBER_REF_RE.test(forkChk.value) && !isValidSwarmId(forkChk.value)) || RESERVED_MEMBER_REFS.has(forkChk.value.toLowerCase()))) {
         return bad('Invalid forkFrom member');
       }
       target = name;
@@ -1680,7 +1688,7 @@ export function createFleetHandlers({
         return { status: 400, packed: pack({ ok: false, error: 'Valid conversationId required' }) };
       }
       requestedConv = q.conversationId.trim();
-      if (!requestedConv || !ID_RE.test(requestedConv)) {
+      if (!requestedConv || !isValidSwarmId(requestedConv)) {
         return { status: 400, packed: pack({ ok: false, error: 'Valid conversationId required' }) };
       }
     }
@@ -1690,7 +1698,7 @@ export function createFleetHandlers({
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) conv = swarmsData[0].id;
     }
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return { status: 404, packed: pack({ ok: false, error: 'Swarm not found' }) };
     }
     const res = resolveConversationSwarm(appDataDirs, conv);
@@ -1720,7 +1728,7 @@ export function createFleetHandlers({
       return { status: 400, json: { error: 'Confirmation required (confirm: true)' } };
     }
     const convChk = checkControlString(body.conversationId, 'conversationId', { required: true, maxLen: 128, singleLine: true });
-    if (!convChk.ok || !ID_RE.test(convChk.value)) {
+    if (!convChk.ok || !isValidSwarmId(convChk.value)) {
       return { status: 400, json: { error: 'Valid conversationId required' } };
     }
     const opIdChk = checkControlString(body.opId, 'opId', { required: true, maxLen: 128, singleLine: true });
@@ -1800,9 +1808,9 @@ export function createFleetHandlers({
 
     if (existing.op === 'nudge') {
       const pIds = Array.isArray(existing.payload?.conversationIds)
-        ? existing.payload.conversationIds.filter((x) => typeof x === 'string' && ID_RE.test(x))
+        ? existing.payload.conversationIds.filter((x) => typeof x === 'string' && isValidSwarmId(x))
         : [];
-      const convIds = pIds.length ? pIds : ID_RE.test(existing.target) ? [existing.target] : [];
+      const convIds = pIds.length ? pIds : isValidSwarmId(existing.target) ? [existing.target] : [];
       if (!convIds.length) {
         return { status: 400, json: { error: 'Cannot retry nudge without valid target conversationId' } };
       }
@@ -1874,7 +1882,7 @@ export function createFleetHandlers({
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) conv = swarmsData[0].id;
     }
-    if (!conv || !ID_RE.test(conv)) return null;
+    if (!conv || !isValidSwarmId(conv)) return null;
     const res = resolveConversationSwarm(appDataDirs, conv);
     if (!res.swarm || !res.appData) return null;
     const fp = computeSwarmFingerprint(res.appData, res.swarm);
@@ -1892,7 +1900,7 @@ export function createFleetHandlers({
       return { ok: false, status: 400, json: { error: 'Confirmation required (confirm: true)' } };
     }
     const convChk = checkControlString(body.conversationId, 'conversationId', { required: true, maxLen: 128, singleLine: true });
-    if (!convChk.ok || !ID_RE.test(convChk.value)) {
+    if (!convChk.ok || !isValidSwarmId(convChk.value)) {
       return { ok: false, status: 400, json: { error: 'Valid conversationId required' } };
     }
     const res = resolveConversationSwarm(getAppDirs(), convChk.value);
@@ -1910,7 +1918,7 @@ export function createFleetHandlers({
         return { ok: false, status: 400, error: 'Valid conversationId required' };
       }
       requestedConv = q.conversationId.trim();
-      if (!requestedConv || !ID_RE.test(requestedConv)) {
+      if (!requestedConv || !isValidSwarmId(requestedConv)) {
         return { ok: false, status: 400, error: 'Valid conversationId required' };
       }
     }
@@ -1920,7 +1928,7 @@ export function createFleetHandlers({
       const swarmsData = getSwarmsEntry().swarms;
       if (swarmsData.length) conv = swarmsData[0].id;
     }
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return { ok: false, status: 404, error: 'Swarm not found' };
     }
     const res = resolveConversationSwarm(appDataDirs, conv);
@@ -2116,7 +2124,7 @@ export function createFleetHandlers({
         return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
       }
       swarmId = rawSwarm.trim();
-      if (!ID_RE.test(swarmId)) {
+      if (!isValidSwarmId(swarmId)) {
         return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
       }
     }
@@ -2192,7 +2200,7 @@ export function createFleetHandlers({
     let swarmId = '';
     const rawSwarm = q.swarm !== undefined ? q.swarm : q.conversationId;
     if (rawSwarm !== undefined && rawSwarm !== '') {
-      if (typeof rawSwarm !== 'string' || !ID_RE.test(rawSwarm.trim())) {
+      if (typeof rawSwarm !== 'string' || !isValidSwarmId(rawSwarm.trim())) {
         return { status: 400, packed: pack({ ok: false, error: 'Invalid swarm id' }) };
       }
       swarmId = rawSwarm.trim();
@@ -2226,7 +2234,7 @@ export function createFleetHandlers({
       const available = listSwarms(appDataDirs);
       if (available.length) conv = available[0].id;
     }
-    if (!conv || !ID_RE.test(conv)) {
+    if (!conv || !isValidSwarmId(conv)) {
       return { status: 400, json: { ok: false, error: 'Valid conversationId required' } };
     }
     const resolved = resolveConversationSwarm(appDataDirs, conv);
@@ -2357,7 +2365,7 @@ export async function createStandaloneRouter({
     const packed = packJsonPayload({
       ok: true,
       name: 'fleet',
-      version: '2.1.0',
+      version: '3.0.0',
       mode: 'standalone',
       canSendMessage: Boolean(sendMessageFn),
       sseStream: true,
@@ -2740,7 +2748,12 @@ export async function createStandaloneRouter({
     if (req.method === 'GET' && pathname === '/api/frame') {
       const q = parseQueryFast(search);
       return withHandlers((h) => {
-        const out = h.getFrame(q);
+        const out = h.getFrame(q, req.headers['if-none-match'] || '');
+        if (out.status === 304) {
+          res.writeHead(304, out.headers || SECURITY_HEADERS);
+          res.end();
+          return;
+        }
         const buf = Buffer.isBuffer(out.body) ? out.body : Buffer.from(String(out.body));
         res.writeHead(out.status, { 'Content-Type': out.contentType, 'Content-Length': buf.length, ...(out.headers || SECURITY_HEADERS) });
         res.end(buf);

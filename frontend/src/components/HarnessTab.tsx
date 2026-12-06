@@ -37,11 +37,13 @@ const DEFAULT_HIGHLIGHTS = [
 export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTabProps) {
   const [syncing, setSyncing] = useState(false);
   const [updatingRadar, setUpdatingRadar] = useState(false);
+  const [checkingParity, setCheckingParity] = useState(false);
   const [refreshingContext, setRefreshingContext] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [sharingSkill, setSharingSkill] = useState<string | null>(null);
 
   const sync = state?.sync;
+  const swarmUpstream = state?.swarmUpstream;
   const sota = state?.sota;
   const contextPortfolio = state?.contextPortfolio;
   const promotionHealth = state?.promotionHealth;
@@ -76,14 +78,38 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
     setUpdatingRadar(true);
     try {
       const res = await refreshSotaRadar();
-      if (state && res.sota) {
-        onStateUpdated({ ...state, sota: res.sota });
+      if (state) {
+        onStateUpdated({
+          ...state,
+          ...(res.sota ? { sota: res.sota } : {}),
+          ...(res.swarmUpstream ? { swarmUpstream: res.swarmUpstream } : {}),
+        });
       }
       toast.success("Baseline refreshed from latest research");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not check updates");
     } finally {
       setUpdatingRadar(false);
+    }
+  };
+
+  const handleCheckSwarmParity = async () => {
+    if (checkingParity) return;
+    setCheckingParity(true);
+    try {
+      const res = await refreshSotaRadar("swarm");
+      if (state && res.swarmUpstream) {
+        onStateUpdated({ ...state, swarmUpstream: res.swarmUpstream });
+      }
+      toast.success(
+        res.swarmUpstream?.drifted
+          ? "Built-in Swarm updates detected"
+          : "Built-in Swarm parity checked",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not check Swarm parity");
+    } finally {
+      setCheckingParity(false);
     }
   };
 
@@ -181,8 +207,24 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
               <Pill variant="secondary">Antigravity</Pill>
               <Pill variant="secondary">OpenCode</Pill>
               <Pill variant="secondary">Claude Code</Pill>
-              <Pill variant="secondary">Hermes</Pill>
+              <Pill variant="secondary">Codex</Pill>
             </>
+          )}
+          {sync?.runtimeHealth?.memory && (
+            <Pill
+              variant={sync.runtimeHealth.memory.ok ? "success" : "secondary"}
+              title={maskHome(sync.runtimeHealth.memory.detail)}
+            >
+              <span>Memory</span>
+            </Pill>
+          )}
+          {sync?.runtimeHealth?.updates && (
+            <Pill
+              variant={sync.runtimeHealth.updates.ok ? "success" : "secondary"}
+              title={maskHome(sync.runtimeHealth.updates.detail)}
+            >
+              <span>Auto-update</span>
+            </Pill>
           )}
         </div>
 
@@ -200,6 +242,84 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
           >
             <RefreshCw className="size-3.5" strokeWidth={1.5} />
             <span>Sync all</span>
+          </Button>
+        </div>
+      </section>
+
+      {/* 1b. Swarm Upstream Parity Card */}
+      <section
+        aria-labelledby="harness-swarm-upstream-heading"
+        data-testid="harness-swarm-upstream-card"
+        className="rounded-card border border-hairline bg-surface p-3.5 shadow-card space-y-2.5"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="size-4 text-info-foreground" strokeWidth={1.5} />
+              <h2 id="harness-swarm-upstream-heading" className="text-[14px] font-medium text-ink">
+                Swarm upstream parity
+              </h2>
+            </div>
+            <p className="text-[13px] text-ink-2">
+              {maskHome(
+                swarmUpstream?.summary ||
+                  "Watches Antigravity's built-in Swarm sidecar for upstream routes, flags, or UI changes.",
+              )}
+            </p>
+          </div>
+          <Badge
+            variant={
+              swarmUpstream?.status === "drift"
+                ? "warning"
+                : swarmUpstream?.status === "synced"
+                  ? "success"
+                  : "secondary"
+            }
+            size="lg"
+            className="shrink-0"
+          >
+            {swarmUpstream?.status === "drift"
+              ? "Updates detected"
+              : swarmUpstream?.status === "synced"
+                ? "In sync"
+                : "Unavailable"}
+          </Badge>
+        </div>
+
+        {swarmUpstream?.drifted && (
+          <div className="flex flex-wrap gap-1.5">
+            {swarmUpstream.changedFiles.map((f) => (
+              <Badge key={`chg-${f}`} variant="warning" size="sm" className="font-mono">
+                {f}
+              </Badge>
+            ))}
+            {swarmUpstream.addedFiles.map((f) => (
+              <Badge key={`add-${f}`} variant="info" size="sm" className="font-mono">
+                +{f}
+              </Badge>
+            ))}
+            {swarmUpstream.newRoutes.map((r) => (
+              <Badge key={`rt-${r}`} variant="info" size="sm" className="font-mono">
+                {r}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
+          <span className="font-mono text-[12px] text-ink-3 tabular-nums">
+            {swarmUpstream?.checkedAt ? `Checked ${formatRelativeTime(swarmUpstream.checkedAt)}` : "Baseline loaded"}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={checkingParity}
+            data-testid="harness-check-parity-btn"
+            className="fleet-press"
+            onClick={handleCheckSwarmParity}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.5} />
+            <span>Check parity</span>
           </Button>
         </div>
       </section>

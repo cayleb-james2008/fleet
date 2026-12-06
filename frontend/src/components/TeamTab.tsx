@@ -1,14 +1,15 @@
-import { Copy, Search, Send, Users } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Network, Search, Send, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AgentDetailSheet } from "@/components/AgentDetailSheet";
+import { FrameImage } from "@/components/FrameImage";
 import { RANK_ORDER, RankAvatar, inferRank } from "@/components/RankAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
-import { cleanUpdateMessage, deliverTeamNote, formatRelativeTime, frameUrl, maskHome } from "@/lib/humanize";
+import { cleanUpdateMessage, deliverTeamNote, formatRelativeTime, maskHome } from "@/lib/humanize";
 import { cn } from "@/lib/utils";
 import { fetchSwarmHandoff } from "@/sidecar";
 import type { SwarmSnapshot } from "@/types";
@@ -33,6 +34,8 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
   const [sending, setSending] = useState(false);
   const [copyingHandoff, setCopyingHandoff] = useState(false);
   const [expandedSeqs, setExpandedSeqs] = useState<Record<number, boolean>>({});
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [replaySeq, setReplaySeq] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -48,6 +51,21 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const nonControlMsgs = useMemo(
+    () => (snap.messages || []).filter((m) => !m.control && m.seq > 0),
+    [snap.messages],
+  );
+  const maxSeq = nonControlMsgs.length ? nonControlMsgs[nonControlMsgs.length - 1].seq : snap.head || 0;
+  const activeSeq = replaySeq !== null ? Math.min(maxSeq, Math.max(1, replaySeq)) : maxSeq;
+
+  const frameMtimeByPath = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of snap.frames || []) {
+      if (f.path && f.mtimeMs) map.set(f.path, f.mtimeMs);
+    }
+    return map;
+  }, [snap.frames]);
+
   const squad = useMemo(() => {
     const active = (snap.members || []).filter((m) => !m.killed);
     return [...active].sort((a, b) => {
@@ -59,6 +77,60 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
       return aIdx - bIdx || a.name.localeCompare(b.name);
     });
   }, [snap.members]);
+
+  const graphLayout = useMemo(() => {
+    const nodes = squad.slice(0, 12);
+    const n = nodes.length;
+    if (n === 0) return { nodes: [], edges: [] };
+    const cx = 180;
+    const cy = 96;
+    const coords = new Map<string, { x: number; y: number }>();
+    nodes.forEach((m, idx) => {
+      if (idx === 0 && m.role === "coordinator") {
+        coords.set(m.name, { x: cx, y: cy });
+        return;
+      }
+      const ringCount = Math.max(1, n - (nodes[0]?.role === "coordinator" ? 1 : 0));
+      const ringIdx = nodes[0]?.role === "coordinator" ? idx - 1 : idx;
+      const angle = -Math.PI / 2 + (ringIdx * 2 * Math.PI) / ringCount;
+      coords.set(m.name, {
+        x: Math.round(cx + Math.cos(angle) * 110),
+        y: Math.round(cy + Math.sin(angle) * 66),
+      });
+    });
+
+    const edgeCounts = new Map<string, { from: string; to: string; count: number }>();
+    if (replaySeq === null && (snap.edges || []).length > 0) {
+      for (const e of snap.edges || []) {
+        if (coords.has(e.from) && coords.has(e.to)) {
+          edgeCounts.set(`${e.from}->${e.to}`, { from: e.from, to: e.to, count: e.count });
+        }
+      }
+    } else {
+      const names = [...coords.keys()];
+      for (const m of nonControlMsgs) {
+        if (m.seq > activeSeq || !coords.has(m.agent)) continue;
+        for (const to of names) {
+          if (to === m.agent) continue;
+          if ((m.text || "").includes(`@${to}`) || (m.text || "").includes("@all")) {
+            const k = `${m.agent}->${to}`;
+            const cur = edgeCounts.get(k) || { from: m.agent, to, count: 0 };
+            cur.count += 1;
+            edgeCounts.set(k, cur);
+          }
+        }
+      }
+    }
+
+    return {
+      nodes: nodes.map((m) => ({ ...m, ...(coords.get(m.name) || { x: cx, y: cy }) })),
+      edges: [...edgeCounts.values()].map((e) => ({
+        ...e,
+        p1: coords.get(e.from)!,
+        p2: coords.get(e.to)!,
+      })),
+    };
+  }, [squad, snap.edges, nonControlMsgs, replaySeq, activeSeq]);
 
   const roleByAgent = useMemo(() => {
     const map = new Map<string, string>();
@@ -410,10 +482,15 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
                         onClick={() => onOpenFramePath(shot.path)}
                         className="cursor-pointer overflow-hidden rounded-md bg-board p-1 text-left transition-colors hover:bg-track focus-visible:outline-2 focus-visible:outline-ring"
                       >
-                        <img
-                          src={frameUrl(swarmId, shot.path)}
+                        <FrameImage
+                          swarmId={swarmId}
+                          path={shot.path}
+                          version={frameMtimeByPath.get(shot.path)}
                           alt={maskHome(shot.caption || shot.fileName)}
-                          className="h-24 w-40 rounded-md object-cover"
+                          priority="lazy"
+                          compact
+                          className="h-24 w-40 rounded-md"
+                          imgClassName="size-full rounded-md object-cover"
                         />
                         {shot.caption && (
                           <span className="mt-1 block max-w-40 truncate text-[12px] text-ink-2">
@@ -429,6 +506,105 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
           </ul>
         )}
       </section>
+
+      {/* 4. Collapsible Communication Map & Replay */}
+      {graphLayout.nodes.length > 0 && (
+        <section
+          aria-labelledby="team-graph-heading"
+          data-testid="team-communication-map"
+          className="rounded-card border border-hairline bg-surface shadow-card overflow-hidden"
+        >
+          <button
+            type="button"
+            data-testid="team-graph-toggle"
+            aria-expanded={graphOpen}
+            onClick={() => setGraphOpen((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <div className="flex items-center gap-2">
+              <Network className="size-4 text-icon" strokeWidth={1.5} />
+              <h2 id="team-graph-heading" className="text-[14px] font-medium text-ink">
+                Communication map
+              </h2>
+              <span className="font-mono text-[12px] text-ink-3 tabular-nums">
+                {graphLayout.edges.length} links
+              </span>
+            </div>
+            <span className="shrink-0 text-icon" aria-hidden="true">
+              {graphOpen ? <ChevronUp className="size-4" strokeWidth={1.5} /> : <ChevronDown className="size-4" strokeWidth={1.5} />}
+            </span>
+          </button>
+
+          {graphOpen && (
+            <div className="border-t border-hairline p-3.5 space-y-2.5" data-testid="team-graph-body">
+              <svg
+                viewBox="0 0 360 192"
+                role="img"
+                aria-label="Teammate mention graph"
+                className="w-full rounded-md border border-hairline bg-board"
+              >
+                {graphLayout.edges.map((e) => (
+                  <line
+                    key={`${e.from}-${e.to}`}
+                    x1={e.p1.x}
+                    y1={e.p1.y}
+                    x2={e.p2.x}
+                    y2={e.p2.y}
+                    stroke="currentColor"
+                    strokeOpacity={Math.min(0.85, 0.25 + e.count * 0.12)}
+                    strokeWidth={Math.min(3, 1 + e.count * 0.35)}
+                    className="text-info-foreground"
+                  />
+                ))}
+                {graphLayout.nodes.map((node) => (
+                  <g key={node.name} transform={`translate(${node.x},${node.y})`}>
+                    <circle
+                      r={14}
+                      className={
+                        node.status === "working"
+                          ? "fill-surface stroke-blue"
+                          : "fill-surface stroke-hairline"
+                      }
+                      strokeWidth={node.status === "working" ? 2 : 1.25}
+                    />
+                    <text
+                      y={24}
+                      textAnchor="middle"
+                      className="fill-ink text-[10px] font-medium"
+                    >
+                      {node.name.slice(0, 14)}
+                    </text>
+                  </g>
+                ))}
+              </svg>
+
+              {maxSeq > 1 && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[12px] text-ink-2">
+                    <span>Replay timeline</span>
+                    <span className="font-mono tabular-nums">
+                      {replaySeq === null ? `Live (#${maxSeq})` : `#${activeSeq} / #${maxSeq}`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={maxSeq}
+                    value={activeSeq}
+                    aria-label="Replay teammate interactions"
+                    data-testid="team-graph-replay"
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setReplaySeq(val >= maxSeq ? null : val);
+                    }}
+                    className="fleet-range"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

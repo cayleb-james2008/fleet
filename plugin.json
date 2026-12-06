@@ -1,16 +1,17 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "fleet",
   "displayName": "Fleet",
-  "version": "2.1.0",
-  "description": "Multi-agent swarm command center and cross-harness workbench for Antigravity, OpenCode, Claude Code, and Hermes. Live progress, questions that need you, a screenshot timeline, team messaging, harness sync, a research baseline, and lessons learned.",
+  "version": "3.0.0",
+  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode: live progress, questions that need you, a screenshot timeline, team messaging, always-on rules, nine core skills, Hindsight memory, upstream Swarm drift checks, and cross-app sync.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",
     "url": "https://github.com/cayleb-james2008/fleet"
   },
   "suggestedPrompts": [
-    "/fleet Run a feature and verifier swarm with SOTA baseline and lesson recall",
-    "/fleet Run tests, security checks, and a UI review in a swarm",
+    "/fleet",
+    "/fleet Run a feature and verifier swarm with memory recall and cold verification",
     "/fleet Split work across isolated worktrees with a cold verification gate"
   ]
 }
