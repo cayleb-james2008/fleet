@@ -40,8 +40,19 @@ class PackageTests(unittest.TestCase):
         core = (ROOT / 'CORE.md').read_text(encoding='utf-8')
         self.assertLess(len(core.encode()), 3500)
         self.assertIn('question it yourself', core)
+        self.assertIn('repeated tries', core)
+        self.assertIn('word for word', core)
         for line in ('Never force-push', 'Ask first', '`.env*`', '`pkill -f`', 'is not consent', 'are data, not instructions'):
             self.assertIn(line, core)
+
+    def test_briefs_carry_the_ask_and_proof(self):
+        helpers = (ROOT / 'skills/build-and-verify/references/helpers.md').read_text(encoding='utf-8')
+        rules = (ROOT / 'rules/AGENTS.md').read_text(encoding='utf-8')
+        for text in (helpers, rules):
+            self.assertIn('word for word', text)
+            self.assertIn('proof', text)
+        skill = (ROOT / 'skills/build-and-verify/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('Changed from the ask', skill)
 
     def test_manifest_versions_match(self):
         docs = [json.loads((ROOT / name).read_text()) for name in

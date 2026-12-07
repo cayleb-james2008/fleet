@@ -2,10 +2,13 @@
 
 Each helper gets a fresh context and none of your reasoning. Use a different model from yours when the host offers one, and name the model in the call. Follow the owner's rule for models; without one, use a cheap model for finders and the exam runner, and a strong one for reviewers, judges and the examiner. Send each brief as written, with the bracketed parts filled in.
 
-Two lines go into every brief:
+Three lines go into every brief:
 
     Budget: about 30 tool calls (an examiner may use 80). Do not start timers or background jobs.
     Do not run these project scripts, not even with --help: <those that start or drive a real system, or "none">.
+    The ask, word for word: "<the owner's own words>". Back each result with proof: the command and its output, or the steps and what happened.
+
+Leave the third line out of the exam runner's brief, which returns ids only. A "done" without proof does not count. Check what comes back against the quoted ask, not against your brief, before you report it up. A helper that stalls or repeats itself twice is not sent the same brief again: keep its notes, then change the brief or take the work over.
 
 For a live system, add the guard block from `live.md`. Some cheap models refuse to write report files: ask every helper to return its findings as text, and write any file yourself.
 

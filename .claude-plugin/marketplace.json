@@ -9,7 +9,7 @@
       "name": "fleet",
       "source": "./",
       "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode.",
-      "version": "3.0.2"
+      "version": "3.0.3"
     }
   ]
 }

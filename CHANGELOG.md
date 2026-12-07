@@ -3,6 +3,10 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.0.3] - 2026-12-07
+
+- **Guards against loops and quiet shortcuts (`CORE.md`, `build-and-verify`, `rules/AGENTS.md`)**: agents stop after three failed or repeated tries and note what each showed, reread the ask word for word before answering and during long runs, and list anything skipped or swapped. Worker briefs quote the ask, and a "done" without proof does not count.
+
 ## [3.0.2] - 2026-12-07
 
 - **Answer self-check (`CORE.md`, `rules/AGENTS.md`)**: agents question their own answer before showing it, add one line on anything assumed or unverified, keep the user's edits as lesson notes, and ask at most once for things going to other people.
