@@ -3,6 +3,11 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.0.2] - 2026-12-07
+
+- **Answer self-check (`CORE.md`, `rules/AGENTS.md`)**: agents question their own answer before showing it, add one line on anything assumed or unverified, keep the user's edits as lesson notes, and ask at most once for things going to other people.
+- 3.0.1: small additions from the self-improvement run to the `agent-product` and `memory-and-improvement` skills.
+
 ## [3.0.0] - 2026-12-06
 
 - **Fixed Swarm live preview images (`sidecars/fleet_pane/swarm_store.mjs`, `server_core.mjs`, `frontend/src/components/FrameImage.tsx`)**: Allowed safe workspace screenshot resolution inside worker/plan enclosing git repos (filtering 0-byte, non-image magic headers, sensitive paths, and symlink escapes), raised posted board frame retention (`MAX_POSTED_FRAMES = 32`) with bounded delta merge retention (`postedMsgs`), added versioned `ETag` / conditional `Cache-Control` and sidecar `token` URLs, and introduced `<FrameImage>` with automatic single retry and fallback `"Preview unavailable"` recovery controls.

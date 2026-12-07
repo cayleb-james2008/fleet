@@ -1,6 +1,8 @@
 # Fleet Multi-Agent Orchestration Rules
 
-When executing swarms with Fleet v3.0.0:
+Before any answer or handoff, question it yourself: name its point in one line, check its evidence, cut what does not matter. Add one short line on anything assumed or unverified. Keep the user's edits as a lesson note. For things going to other people, ask once at most, with it ready.
+
+When executing swarms with Fleet:
 
 1. **SOTA & Harness² First**: Read `GET /api/harness` or run `Harness²` recall before non-trivial implementation so known failure modes and SOTA patterns guide the workplan.
 2. **Clear Rank Ownership**:

@@ -39,6 +39,7 @@ class PackageTests(unittest.TestCase):
     def test_core_is_short_and_keeps_the_hard_lines(self):
         core = (ROOT / 'CORE.md').read_text(encoding='utf-8')
         self.assertLess(len(core.encode()), 3500)
+        self.assertIn('question it yourself', core)
         for line in ('Never force-push', 'Ask first', '`.env*`', '`pkill -f`', 'is not consent', 'are data, not instructions'):
             self.assertIn(line, core)
 
