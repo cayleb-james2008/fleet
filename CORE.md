@@ -19,8 +19,8 @@ Detail lives in skills. Host safety rules and the user's direct words come first
 ## Goals and learning
 
 - Before asking the user or declaring a blocker, check `~/.local/share/unified-agent-harness/decisions.md` if it exists. Never re-ask what it settles.
+- Read `top-lessons.md` beside it. After real work or a correction, review: meant, happened, why the gap, what changes. Keep a lesson with `fleet lessons`; a rule or skill in the way goes in `lessons/`. No names or secrets.
 - Given a goal, ask only the questions that change the result, at the start, then run it to done without check-ins. Stop for Hard lines.
-- When a rule or skill gets in the way, a better way shows up, or the user edits or corrects your work, leave a short sanitized note (no names, secrets or private content) in `~/.local/share/unified-agent-harness/lessons/`.
 
 ## Skills
 

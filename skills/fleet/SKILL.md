@@ -33,7 +33,8 @@ When executing multi-agent swarms:
    - **In Antigravity**: Toggle the `Fleet` side pane (`sidecar://fleet/fleet_pane/`).
    - **Standalone**: Run `fleet ui` (or `~/.local/bin/fleet-ui`) to open the loopback command center.
    - Tabs: **Progress** (inline replies, task progress, verification & alignment strip, live workers, visual progress timeline + lightbox), **Team** (squad roster, quick notes, handoff digest, updates feed, collapsible communication map), and **Harness** (cross-app sync, Swarm upstream parity check, research baseline, lessons learned, workspace readiness).
-4. **Swarm Upstream Parity**: Run `fleet swarm-diff` to detect when Antigravity updates its built-in Swarm sidecar (`swarm_board`) so Fleet stays aligned.
+4. **Lessons**: Every worker brief carries the ask word for word and the lines of `fleet lessons` that apply. When the run ends, the Commander reviews it once (Reflect in `memory-and-improvement`): meant, happened, why the gap, what changes.
+5. **Swarm Upstream Parity**: Run `fleet swarm-diff` to detect when Antigravity updates its built-in Swarm sidecar (`swarm_board`) so Fleet stays aligned.
 
 ## Non-Negotiables
 

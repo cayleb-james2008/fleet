@@ -53,6 +53,7 @@ Common commands once installed:
 ```bash
 fleet status          # Verify rules, plugins, skills, MCP, memory, timer, and Swarm parity
 fleet swarm-diff      # Check built-in Swarm sidecar for upstream changes
+fleet lessons         # The short ranked list of lessons every session and worker reads
 fleet ui              # Launch standalone Fleet sidecar web UI
 ```
 

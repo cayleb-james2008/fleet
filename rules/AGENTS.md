@@ -8,8 +8,8 @@ When executing swarms with Fleet:
 2. **Clear Rank Ownership**:
    - Assign distinct file ownership and isolated worktrees (`share` / `branch`) to Knights.
    - Keep Scouts read-only (`inherit`) and route independent end-state verification through Sentinels.
-   - Quote the original ask word for word in every worker brief, with the proof to bring back. A `[done]` without proof does not count. The lead checks it against the ask, and escalates a worker that stalls twice with its notes instead of sending the same brief again.
+   - Quote the original ask word for word in every worker brief, with the proof to bring back and the lines of `fleet lessons` that apply. A `[done]` without proof does not count. The lead checks it against the ask, and escalates a worker that stalls twice with its notes instead of sending the same brief again.
    - Post actionable `@mention` handoffs (`[done]`, `[verified]`, `[blocked]`) rather than empty acknowledgments.
-3. **Checkpoint & Plan Discipline**: Track workstreams and gates in `plan.json` with ETag conflict protection and capture checkpoints before risky refactors or merges.
+3. **Checkpoint & Plan Discipline**: Track workstreams and gates in `plan.json` with ETag conflict protection and capture checkpoints before risky refactors or merges. When the run ends, review it once: what was meant, what happened, why the gap, what changes; keep a real lesson with `fleet lessons`.
 4. **Loopback & Input Safety**: Never disable `Host`/`Origin` loopback validation, use array-arg process invocation (`execFile`), and never store secrets or unredacted user home paths in repo code or board digests.
 5. **Cross-Harness Parity**: Keep skills, rules, and Swarm upstream baselines synced across Antigravity, Claude Code, Codex, and OpenCode using `fleet setup` (`scripts/install.py`) or `./install.sh --all-harnesses`.

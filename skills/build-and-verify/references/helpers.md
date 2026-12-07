@@ -6,7 +6,7 @@ Three lines go into every brief:
 
     Budget: about 30 tool calls (an examiner may use 80). Do not start timers or background jobs.
     Do not run these project scripts, not even with --help: <those that start or drive a real system, or "none">.
-    The ask, word for word: "<the owner's own words>". Back each result with proof: the command and its output, or the steps and what happened.
+    The ask, word for word: "<the owner's own words>". Done means: <the check that must pass>. Back each result with proof: the command and its output, or the steps and what happened. Past mistakes to avoid: <the lines of `fleet lessons` that apply, or "none">.
 
 Leave the third line out of the exam runner's brief, which returns ids only. A "done" without proof does not count. Check what comes back against the quoted ask, not against your brief, before you report it up. A helper that stalls or repeats itself twice is not sent the same brief again: keep its notes, then change the brief or take the work over.
 

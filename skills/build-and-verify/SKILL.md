@@ -52,7 +52,7 @@ The job is the end state the owner wants to be true, shown by evidence: checks t
    - nothing is a placeholder, a stub or an invented fact. A fact only the owner can supply (an address, hours, prices) gets a clearly marked slot and a line under "Needs from you";
    - for a live system, the real system was checked: a health URL, the deployment status, the logs;
    - whatever is left open is a step that needs the owner's go-ahead, an owner-only fact or a real blocker, and never a next step you could have done yourself.
-7. **Report**, in the form below.
+7. **Report**, in the form below, then review the run (Reflect in `memory-and-improvement`): four short lines, or "no gap".
 
 ## Ask first, and what is free
 

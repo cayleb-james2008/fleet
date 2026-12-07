@@ -11,7 +11,20 @@ Before work that has gone wrong before (releases, live services, long runs, an u
 
 ## Reflect
 
-After substantial work, keep a lesson only if it would change what someone does next time: what happened, the evidence, the scope it applies to. Otherwise keep nothing. Lead with a trigger and an action for the class of mistake ("when you do X, check Y"), not the story of one fix. Record a fix as working only after a check confirmed it, and name that check. Leave out general advice and anything the code already shows. A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave harness changes as a note in the lessons folder; the self-improvement run judges and applies them. Never propose weakening a check to make work pass.
+After substantial work, a failure or a correction from the user, review it in four short lines:
+
+1. What was supposed to happen?
+2. What actually happened? Count partial work, silent failures and workarounds.
+3. Why was there a gap? Name the mechanism, not a mood. "The API caps batches at 100 and answers 200 on a partial write" is a why; "I should have been more careful" is not.
+4. What do we do differently?
+
+No gap: one line, "no gap". Write 3 and 4 only when there is one, or when something that worked is not obvious and the next session would otherwise work it out again.
+
+Keep one ranked list of lessons, never a growing list of don'ts. A lesson is one line, a trigger and an action, that another agent could act on months from now without a judgment call: it names a tool, number, file, command or condition. "Be more careful" and "double-check" are dropped. Zero to three per session. Record a fix as working only after a check confirmed it. Leave out what the code already shows.
+
+Run `fleet lessons` first (or `python3 scripts/lessons.py` from the plugin). The same mistake again is `again N`, never a reworded second line; a new one is `add "..."`. The list holds 12, repeats first, and the lowest, oldest line drops. When a mistake has come back three times, or will come back unless code stops it, `promote N "file: exact check"` writes a proposal for a hook or check script. It applies only with the user's yes; then `drop N`. Never propose weakening a check to make work pass.
+
+A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave other harness changes as a note in the lessons folder; the self-improvement run judges and applies them.
 
 ## Retention rules
 

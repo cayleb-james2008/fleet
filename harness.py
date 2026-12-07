@@ -23,6 +23,8 @@ def parser():
     sdiff = commands.add_parser('swarm-diff', help='Check Antigravity built-in Swarm sidecar for upstream drift')
     sdiff.add_argument('--json', action='store_true', help='Output JSON drift report')
     sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
+    lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
+    lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK | drop N')
     ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
     ui.add_argument('ui_args', nargs=argparse.REMAINDER, help='Arguments forwarded to fleet_pane/main.mjs')
     research = commands.add_parser('research', help='Check upstream sources or run the maintenance worker')
@@ -74,6 +76,8 @@ def main(argv=None):
         if args.command == 'status' and args.json:
             print(json.dumps({'state': str(root), 'library': 'configured remote service' if os.environ.get('HARNESS_REGISTRY_URL') else str(root / 'library.sqlite3'), 'memory': 'Hindsight (configured)' if os.environ.get('HINDSIGHT_API_URL') and os.environ.get('HINDSIGHT_BANK_ID') else 'Hindsight (local default or not configured)', 'research_interval_hours': 72}, indent=2))
             return 0
+        if args.command == 'lessons':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
         if args.command in ('status', 'setup'):
             script = 'status.py' if args.command == 'status' else 'install.py'
             return subprocess.run([sys.executable, str(here / 'scripts' / script)]).returncode

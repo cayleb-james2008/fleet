@@ -3,6 +3,10 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.0.4] - 2026-12-07
+
+- **After-action review with one short ranked list (`fleet lessons`)**: after real work, agents answer what was meant, what happened, why the gap and what changes, and keep only checkable lessons. The list holds 12 lines, each with a repeat count and the date last seen; repeats rank first and the lowest, oldest line drops. Session start and every worker brief read it. A mistake that keeps coming back can be proposed as a hook or check script, which applies only with the owner's yes. The four questions are the US Army's After Action Review; the checkable-lesson test follows [aar-loop](https://github.com/coopersimson96/aar-loop).
+
 ## [3.0.3] - 2026-12-07
 
 - **Guards against loops and quiet shortcuts (`CORE.md`, `build-and-verify`, `rules/AGENTS.md`)**: agents stop after three failed or repeated tries and note what each showed, reread the ask word for word before answering and during long runs, and list anything skipped or swapped. Worker briefs quote the ask, and a "done" without proof does not count.
