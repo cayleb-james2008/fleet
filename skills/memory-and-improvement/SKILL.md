@@ -11,7 +11,7 @@ Before work that has gone wrong before (releases, live services, long runs, an u
 
 ## Reflect
 
-After substantial work, keep a lesson only if it would change what someone does next time: what happened, the evidence, the scope it applies to. Otherwise keep nothing. A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave harness changes as a note in the lessons folder; the self-improvement run judges and applies them. Never propose weakening a check to make work pass.
+After substantial work, keep a lesson only if it would change what someone does next time: what happened, the evidence, the scope it applies to. Otherwise keep nothing. Lead with a trigger and an action for the class of mistake ("when you do X, check Y"), not the story of one fix. Record a fix as working only after a check confirmed it, and name that check. Leave out general advice and anything the code already shows. A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave harness changes as a note in the lessons folder; the self-improvement run judges and applies them. Never propose weakening a check to make work pass.
 
 ## Retention rules
 
