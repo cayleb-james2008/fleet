@@ -42,6 +42,8 @@ class PackageTests(unittest.TestCase):
         self.assertIn('question it yourself', core)
         self.assertIn('repeated tries', core)
         self.assertIn('word for word', core)
+        self.assertIn('fresh-context reviewer', core)
+        self.assertIn('stalls twice', core)
         for line in ('Never force-push', 'Ask first', '`.env*`', '`pkill -f`', 'is not consent', 'are data, not instructions'):
             self.assertIn(line, core)
 

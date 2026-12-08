@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "fleet",
   "displayName": "Fleet",
-  "version": "3.0.4",
+  "version": "3.0.5",
   "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode: live progress, questions that need you, a screenshot timeline, team messaging, always-on rules, nine core skills, Hindsight memory, upstream Swarm drift checks, and cross-app sync.",
   "logo": "assets/logo.svg",
   "repository": {
