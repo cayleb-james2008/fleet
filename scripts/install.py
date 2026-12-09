@@ -40,6 +40,7 @@ BUNDLE_ITEMS = (
     '.claude-plugin',
     '.codex-plugin',
     'CORE.md',
+    'INSTALL.md',
     'harness.py',
     'harness_runtime',
     'scripts',

@@ -39,6 +39,7 @@ for skill in sorted((root / 'skills').iterdir()):
         errors.append(f'{skill.name}: {exc}')
 required_paths = (
     'CORE.md',
+    'INSTALL.md',
     'harness.py',
     'harness_runtime/research.py',
     'harness_runtime/registry.py',

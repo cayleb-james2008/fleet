@@ -32,10 +32,10 @@ while [[ $# -gt 0 ]]; do
       cat <<'EOF'
 Usage: ./install.sh [--dest <dir>] [--bin-dir <dir>] [--all-harnesses] [--skip-harnesses]
 
-Installs the Fleet plugin bundle (plugin.json, assets/, skills/, rules/, and
+Installs the Fleet plugin bundle (plugin.json, hooks.json, assets/, skills/, rules/, and
 sidecars/fleet_pane/) atomically into Antigravity's plugins root, links the
-shared fleet skill across OpenCode, Claude Code, Hermes, and .agents when
-present, and installs the standalone `fleet-ui` launcher.
+shared fleet skill across OpenCode, Claude Code, and .agents when
+present, and installs the standalone `fleet` and `fleet-ui` launchers.
 
 Defaults:
   --dest ~/.gemini/config/plugins/fleet
@@ -72,8 +72,10 @@ cleanup() {
 trap cleanup EXIT
 
 cp "${SRC_DIR}/plugin.json" "${STAGE_DIR}/plugin.json"
+cp "${SRC_DIR}/hooks.json" "${STAGE_DIR}/hooks.json"
 cp "${SRC_DIR}/CORE.md" "${STAGE_DIR}/CORE.md"
 cp "${SRC_DIR}/harness.py" "${STAGE_DIR}/harness.py"
+[[ -f "${SRC_DIR}/INSTALL.md" ]] && cp "${SRC_DIR}/INSTALL.md" "${STAGE_DIR}/INSTALL.md"
 cp "${SRC_DIR}/THIRD-PARTY-NOTICES.md" "${STAGE_DIR}/THIRD-PARTY-NOTICES.md"
 cp "${SRC_DIR}/mcp.json" "${STAGE_DIR}/mcp.json"
 cp "${SRC_DIR}/.mcp.json" "${STAGE_DIR}/.mcp.json"

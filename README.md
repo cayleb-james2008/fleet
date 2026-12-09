@@ -1,86 +1,141 @@
-# Fleet: Multi-Agent Swarm & Unified Harness Command Center
+# Fleet
 
-Fleet v3.0.0 merges the live Swarm workbench and the portable cross-harness runtime (`CORE.md`, curated skills, shared memory/library MCP server, and scheduled self-improvement) into a single plugin across **Antigravity**, **Claude Code**, **Codex**, **OpenCode**, and **Claude Desktop**.
+**One shared harness across Antigravity, Claude Desktop, OpenCode, and Codex: synced skills, hooks, memory, dynamic agent swarms, and recursive self-improvement.**
 
-It pairs a zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`), a portable Python harness CLI and MCP server (`harness.py`), and a React + TypeScript interface sized for a side pane. The UI is deliberately calm: three tabs that show what your agents are doing, keep all assistants aligned on one rulebook, and watch Antigravity's built-in Swarm sidecar for upstream drift.
+[docs](https://cayleb-james2008.github.io/projects/fleet.html) &nbsp;·&nbsp; 9 core skills &nbsp;·&nbsp; 4 harnesses &nbsp;·&nbsp; [install guide](INSTALL.md) &nbsp;·&nbsp; [releases](https://github.com/cayleb-james2008/fleet/releases) &nbsp;·&nbsp; MIT
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-progress-dark.png" />
-    <img src="docs/screenshots/fleet-v2-progress-light.png" alt="Fleet Progress tab: a question waiting on you, goal progress, the working agent, and a screenshot timeline" width="32%" />
+    <img src="docs/screenshots/fleet-v2-progress-light.png" alt="Fleet Progress tab showing inline reply cards, task progress, verification status, live workers, and screenshot timeline" width="32%" />
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-team-dark.png" />
-    <img src="docs/screenshots/fleet-v2-team-light.png" alt="Fleet Team tab: the squad with ranks, a message box, and searchable updates" width="32%" />
+    <img src="docs/screenshots/fleet-v2-team-light.png" alt="Fleet Team tab showing squad roster, communication map, handoff export, and signal feed" width="32%" />
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-harness-dark.png" />
-    <img src="docs/screenshots/fleet-v2-harness-light.png" alt="Fleet Harness tab: cross-harness sync status, Swarm upstream parity, research baseline, and lessons learned" width="32%" />
+    <img src="docs/screenshots/fleet-v2-harness-light.png" alt="Fleet Harness tab showing cross-app sync, Swarm upstream parity, research baseline, and lessons learned" width="32%" />
   </picture><br />
-  <sub>Screenshots show a seeded demo session.</sub>
+  <sub>Progress, Team, and Harness tabs in the Antigravity side pane and standalone UI (seeded demo session).</sub>
 </p>
 
-## Key Capabilities
+Fleet gives you one setup that follows you into every project and every coding app. Hand it a plain goal: it checks prior lessons, picks the right squad size for the task, verifies real outputs with a fresh-context evaluator, and folds repeated lessons back into the harness automatically.
 
-- **Progress**: Conditional **Needs your call** inline reply cards, goal & step checklist (falling back cleanly to built-in `view.json`), single-row **Verification & Alignment** strip, live **Happening now** worker activity, and **Visual progress** screenshot scrubber + compare slider covering both brain artifacts and repo-relative worker screenshots with resilient retry and fallback states.
-- **Team**: Active squad roster with owner-chain cues and slide-over detail sheets, collapsible **Communication map** `@mention` graph with timeline replay, team note composer, 1-click **Copy Live Handoff** (`POST /api/swarm/handoff`), and **Updates** feed with `Signal` / `All` filtering.
-- **Harness**:
-  - **Synced everywhere**: Live cross-harness status across Antigravity, OpenCode, Claude Code, Codex, memory, and 3-day auto-updates with one-click **Sync all**.
-  - **Swarm upstream parity**: Fingerprints Antigravity's built-in `swarm_board` sidecar (`scripts/swarm_upstream.py`) to detect new routes, env flags, or changed files relative to `swarm_upstream_baseline.json`.
-  - **Research Baseline & Lessons Learned**: Surfaces SOTA architectural guidance and recalled lessons from `~/.local/share/unified-agent-harness`.
-  - **Personal Context, Memory Promotion Health, Suggested Skills & Workspace Readiness**: 7-layer portfolio health, promotion ratio, context-aware skill recommendations, and 6-dimension maturity scorecard.
-- **Portable Harness CLI & MCP (`harness.py`)**: Provides `fleet status`, `fleet setup`, `fleet swarm-diff`, `fleet lessons`, `fleet evolve`, `fleet ui`, `research check`, `library`, and Hindsight memory / context tools over stdio MCP, plus cross-app `SessionStart` and opt-in `Stop` hooks (`hooks.json`, `hooks/hooks.json`, `hooks/opencode-fleet.ts`).
-- **Settings**: light (default), dark, or system theme, and a manual refresh.
+## Install
 
-## Installation
+**Send this repo to your agent:**
 
-Install Fleet across all detected desktop harnesses (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Claude Desktop`):
-
-```bash
-python3 scripts/install.py
+```text
+Install Fleet from https://github.com/cayleb-james2008/fleet
 ```
 
-Pass `--retire` when migrating from older standalone harness skills/plugins so superseded copies are moved cleanly to a timestamped backup (reversible with `--restore`).
+Any agent that reads the repository follows [INSTALL.md](INSTALL.md): it clones to `~/.local/share/fleet`, runs the backed-up installer, verifies `fleet status`, and tells you which desktop apps need a restart.
 
-For sidecar-only testing in a custom home directory:
+**Or run it yourself in one line:**
+
+```bash
+git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/scripts/install.py
+```
+
+| Harness | Lands in | Invoke |
+| --- | --- | --- |
+| Antigravity | `~/.gemini/config/plugins/fleet` + `AGENTS.md` | `/fleet <goal>` or Fleet side pane (`fleet ui`) |
+| Claude Code / Desktop (Code) | `fleet@fleet-local` plugin + `CLAUDE.md` | `/fleet <goal>` + `Agent` worktrees |
+| Claude Desktop (Chat & Cowork) | `claude_desktop_config.json` (`fleet` MCP) | `harness_context`, `lessons_*`, `memory_*` |
+| OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet.ts}` | `/fleet <goal>` + `subagent` |
+| Codex CLI | `fleet@fleet-local` marketplace + `AGENTS.md` | `$fleet <goal>` |
+
+<details>
+<summary>Claude Code plugin marketplace install</summary>
+
+```text
+/plugin marketplace add cayleb-james2008/fleet
+/plugin install fleet@fleet-local
+```
+
+</details>
+
+<details>
+<summary>Antigravity sidecar-only install or release archive</summary>
 
 ```bash
 ./install.sh --all-harnesses
 ```
 
-Common commands once installed:
+Or download `fleet-antigravity-plugin-<version>.tar.gz` from [Releases](https://github.com/cayleb-james2008/fleet/releases), verify against `SHA256SUMS`, and install with `agy plugin install <dir>`.
+
+</details>
+
+<details>
+<summary>Uninstall or roll back</summary>
+
+Every run of `scripts/install.py` writes a timestamped backup and manifest under `~/.local/share/unified-agent-harness/install-backups/` and prints the exact restore command:
 
 ```bash
-fleet status          # Verify rules, plugins, skills, hooks, MCP, memory, timer, and Swarm parity
-fleet swarm-diff      # Check built-in Swarm sidecar for upstream changes
-fleet lessons         # The short ranked list of lessons every session and worker reads
-fleet evolve status   # Inspect or run the 3-day recursive self-improvement loop
-fleet ui              # Launch standalone Fleet sidecar web UI
+python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 ```
+
+</details>
+
+## Why
+
+- **Synced across every project.** One rule file ([CORE.md](CORE.md) plus your optional private overlay), 9 skills, lifecycle hooks, and Hindsight memory are installed globally once. New repositories inherit the full setup without per-repo boilerplate.
+- **Dynamic swarms sized to the job.** Small fixes run with one agent directly. Multi-part or high-stakes tasks fan out into a Scout, Architect, isolated git-worktree Knights, and a cold Sentinel verifier who never wrote the code.
+- **Recursive self-improvement inlined throughout.** Every session starts with standing decisions, top ranked lessons, `[3x+]` code-check promotion alerts, and project memory recall. Repeating a lesson (`2x`) writes a sanitized note that feeds `fleet evolve`, which researches frontier updates every three days, runs tests and evals in an isolated worktree, passes a cold reviewer, and updates every app copy.
+
+## How a goal runs
+
+1. **Clarify once, only if needed.** Questions that change what gets built happen upfront; otherwise the harness runs to done without check-ins.
+2. **Recall and define done.** `decisions_hook.py` (or `harness_context` over MCP) injects prior decisions, top lessons, and Hindsight recall. Multi-step work sets an executable bar before editing.
+3. **Size the squad.** Single-file tasks stay single-agent; parallel work splits across isolated worktrees (`Agent` worktrees, `invoke_subagent` / `/swarm`, or OpenCode `subagent` + scratch worktrees).
+4. **Verify on the real path.** Opt-in `stop_gate.py` enforces active `.harness/contract.json` or `.loop/STATE.md` checks, and a fresh-context `verifier` runs real commands before handover.
+5. **Review, test, own, and fold lessons back.** You get working code with observed command output, any remaining go-aheads listed once, and durable lessons saved via `fleet lessons` or Hindsight.
+
+## What ships inside
+
+### Skills (9)
+
+| Skill | Purpose |
+| --- | --- |
+| `fleet` | Cross-app sync check, plain-goal runner, dynamic swarm coordination, sidecar UI |
+| `build-and-verify` | Define done, minimal diff, failing-then-passing checks, cold review |
+| `memory-and-improvement` | Recall, 4-line after-action review, ranked lessons, 3-day `evolve.py` loop |
+| `agent-product` | Employee-facing agent apps with plain UI, approvals, and verifiable runs |
+| `agent-security` | Trust boundaries, secret hygiene, auth, DOM sinks, pre-release audits |
+| `house-frontend` | Application UI stack, tokens, and responsive render verification |
+| `ultra-design` | Marketing, portfolio, and landing-page design and replay gates |
+| `repository-stewardship` | Repo hygiene, trending-repo presentation default, CI hardening, releases |
+| `media-production` | Motion graphics, recordings, and frame-level output inspection |
+
+### Hooks, CLI, and MCP tools
+
+- **Lifecycle hooks:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `hooks/opencode-fleet.ts` (OpenCode) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop` without disturbing existing `guard.py` safety gates.
+- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet lessons`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **MCP (`harness.py mcp`):** Exposes `harness_context`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `library_*`, and `research_*` over stdio for Claude Desktop and CLI harnesses.
 
 ## Architecture & Security
 
 ![Fleet Architecture](docs/architecture.svg)
 
-- **Zero External Sidecar Dependencies**: `sidecars/fleet_pane/` uses only Node.js built-in modules (`node:http`, `node:fs`, `node:child_process`) and invokes subprocesses strictly via `execFile` with explicit argument arrays (`shell: false`).
-- **Strict Loopback & Frame Confinement**: All endpoints validate loopback `Host` and `Origin` headers, enforce symlink-safe `O_NOFOLLOW` / `realpathSync` confinement within `brain/` and enclosing git repository worktrees (rejecting sensitive dotfiles and non-image magic headers), and mask home paths in trace outputs.
+- **Zero external sidecar dependencies:** `sidecars/fleet_pane/` uses Node.js built-ins only and runs subprocesses via `execFile` with explicit argument arrays (`shell: false`).
+- **Loopback and path confinement:** State-changing routes validate loopback `Host` and `Origin` headers; frame previews enforce `O_NOFOLLOW` and `realpathSync` confinement within `brain/` and enclosing git worktrees while masking home paths.
 
-## Development & Verification
+## Verify & Develop
 
 ```bash
+# Fleet harness unit tests and package checks
+python3 -m unittest discover -s tests && python3 scripts/doctor.py --no-hindsight
+
 # Sidecar backend tests
 cd sidecars/fleet_pane && npm test
 
-# Harness runtime unit tests & doctor check
-python3 -m unittest discover -s tests && python3 scripts/doctor.py --no-hindsight
-
-# Build sidecar UI and offline live-web bundle
-cd frontend && npm ci --ignore-scripts && npm run build:live-web
-
-# Full Playwright UI suite and offline simulator checks
-cd frontend && npm run check:ui && node e2e/test-live-web.mjs
+# Build sidecar UI + offline live-web bundle and run Playwright checks
+cd frontend && npm ci --ignore-scripts && npm run build:live-web && npm run check:ui && node e2e/test-live-web.mjs
 ```
+
+See [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for security reporting.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Use it, fork it, ship it.

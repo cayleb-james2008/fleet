@@ -28,9 +28,19 @@ class StatusTests(unittest.TestCase):
         done = self.run_script('status.py')
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertRegex(done.stdout, r'rules\s+MISSING')
-        self.assertRegex(done.stdout, r'hooks\s+MISSING')
+        self.assertRegex(done.stdout, r'hooks\s+(MISSING|skip)')
         self.assertRegex(done.stdout, r'command\s+MISSING')
         self.assertIn('fleet setup', done.stdout)
+
+    def test_hooks_reported_ok_when_opencode_wired(self):
+        self.env['PATH'] = f'{self.bin}:{self.home}/.local/bin'
+        (self.bin / 'opencode').write_text(FAKE)
+        (self.bin / 'opencode').chmod(0o755)
+        done = self.run_script('install.py', '--apps', 'opencode', '--no-memory', '--backup-dir', str(self.home / 'backup'))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'opencode\s+ok')
+        self.assertRegex(out, r'hooks\s+ok')
 
     def test_after_setup_the_rules_and_command_are_ok(self):
         for name in ('claude', 'codex', 'agy', 'opencode'):

@@ -99,8 +99,8 @@ jobs:
           stage="fleet-antigravity-plugin-${ver}"
           rm -rf "$stage" dist
           mkdir -p "$stage/sidecars/fleet_pane/dist" dist
-          cp plugin.json mcp.json mcp_config.json .mcp.json CORE.md THIRD-PARTY-NOTICES.md README.md CHANGELOG.md LICENSE install.sh harness.py "$stage/"
-          cp -r .claude-plugin .codex-plugin .agents skills rules agents licenses harness_runtime scripts "$stage/"
+          cp plugin.json hooks.json mcp.json mcp_config.json .mcp.json CORE.md THIRD-PARTY-NOTICES.md README.md INSTALL.md CHANGELOG.md LICENSE install.sh harness.py "$stage/"
+          cp -r .claude-plugin .codex-plugin .agents skills rules agents hooks assets licenses harness_runtime scripts "$stage/"
           find "$stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
           cp sidecars/fleet_pane/sidecar.json sidecars/fleet_pane/package.json \
              sidecars/fleet_pane/main.mjs sidecars/fleet_pane/server_core.mjs \
@@ -115,6 +115,9 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           awk -v v="$ver" '$0 ~ "^## \\[?"v"\\]?( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > dist/notes.md
           test -s dist/notes.md || echo "Release $ver." > dist/notes.md
+          if ! grep -qi "^### Install" dist/notes.md; then
+            printf '\n### Install\n\nSend this repo to your agent (`Install Fleet from https://github.com/cayleb-james2008/fleet` — see `INSTALL.md`), or run:\n\n```bash\ngit clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/scripts/install.py\n```\n\nVerify archive integrity with `SHA256SUMS`.\n' >> dist/notes.md
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ needs.plan.outputs.publish == 'true' }}
         with:

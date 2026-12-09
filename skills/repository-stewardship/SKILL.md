@@ -22,7 +22,8 @@ Give each workflow minimal `permissions`, cancel superseded runs, pin third-part
 
 ## Public repositories
 
-- Community files: README, LICENSE, SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, issue and pull request templates, and `.github/dependabot.yml`. `gh-hygiene init . --dry-run` previews the missing ones.
+- Community files: README, INSTALL.md (when installable by people or agents), LICENSE, SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, CHANGELOG, issue and pull request templates, and `.github/dependabot.yml`. `gh-hygiene init . --dry-run` previews the missing ones.
+- Presentation & releases default: follow `references/github-presentation.md` (Hallmark/Impeccable/Taste layout: bold 1-sentence pitch, `&nbsp;·&nbsp;` link strip, light/dark visual proof above the fold, top-placed `## Install` with an agent-install prompt + `INSTALL.md` + `<details>` per-host options, structured `CHANGELOG.md` release notes with archives + `SHA256SUMS`, and accurate GitHub About description + topics).
 - Settings: protect `main` against deletion and force-push, turn on secret scanning, push protection and dependency security updates, delete branches after merge, set the description and topics, and switch off unused tabs. `gh-hygiene fix-settings --repo OWNER/REPO` only previews; use `--apply` after the user says yes.
 - Commits: Conventional Commits, small focused pull requests, no `WIP` or merge noise, and no `Co-Authored-By:` trailer naming an AI.
 
@@ -30,7 +31,7 @@ Give each workflow minimal `permissions`, cancel superseded runs, pin third-part
 
 - Scan history and tree for secrets (`gitleaks` or similar).
 - No home-directory paths, `.env` files, tokens, private names or customer data. Keep any private denylist outside the repository, and never commit a test that contains the forbidden strings.
-- README: one plain sentence on what it does and for whom, one real screenshot, a quick start, the exact test commands, honest limits.
+- README & GitHub page: follow `references/github-presentation.md` — one plain sentence on what it does and for whom, real visual proof, an effortless top-of-page install (`INSTALL.md` + agent prompt for installable tools), exact test commands, honest limits, and an accurate GitHub About/topics sidebar.
 - Check license, dependency provenance, documentation and tests.
 
 If a `gh-hygiene` command is installed, `gh-hygiene audit .` runs most of these checks.
