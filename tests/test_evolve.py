@@ -1,6 +1,8 @@
 """The self-improvement gate must refuse planted bad changes and accept a good one."""
+import io
 import json
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import shutil
 import subprocess
@@ -215,6 +217,20 @@ class RunHelperTests(unittest.TestCase):
             self.assertIn('Custom note.', joined)
             self.assertIn('Check tests.', joined)
             self.assertIn('Enforce test check.', joined)
+
+    def test_status_starts_at_a_whole_log_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'evolve'
+            home.mkdir()
+            (home / 'log.md').write_text(
+                '- 2026-12-05T21:52Z REJECTED: ' + 'x' * 5000 + '\n'
+                '- 2026-12-06T10:00Z SHIPPED: v1 ok\n', encoding='utf-8')
+            out = io.StringIO()
+            with mock.patch.object(evolve, 'state_dir', return_value=Path(tmp)), redirect_stdout(out):
+                self.assertEqual(evolve.main(['status']), 0)
+            shown = out.getvalue()
+            self.assertTrue(shown.startswith('- 2026-12-06T10:00Z SHIPPED'), shown[:80])
+            self.assertNotIn('xxxx', shown)
 
     def test_loop_calls_have_no_shell_and_no_user_settings(self):
         seen = []

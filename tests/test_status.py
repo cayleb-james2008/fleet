@@ -42,6 +42,23 @@ class StatusTests(unittest.TestCase):
         self.assertRegex(out, r'opencode\s+ok')
         self.assertRegex(out, r'hooks\s+ok')
 
+    def test_status_says_where_the_live_links_point_when_run_from_another_checkout(self):
+        (self.bin / 'opencode').write_text(FAKE)
+        (self.bin / 'opencode').chmod(0o755)
+        done = self.run_script('install.py', '--apps', 'opencode', '--no-memory', '--backup-dir', str(self.home / 'backup'))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        other = self.home / 'other-checkout'
+        for link in (self.home / '.config' / 'opencode' / 'skills').iterdir():
+            target = other / 'skills' / link.name
+            target.mkdir(parents=True, exist_ok=True)
+            link.unlink()
+            link.symlink_to(target)
+        (other / 'plugin.json').write_text('{"version": "9.9.9"}', encoding='utf-8')
+        out = self.run_script('status.py').stdout
+        self.assertIn(f'skill links point to {other}', out)
+        self.assertNotIn('skill links missing', out)
+        self.assertIn('Run `fleet setup` only from the checkout you want installed.', out)
+
     def test_after_setup_the_rules_and_command_are_ok(self):
         for name in ('claude', 'codex', 'agy', 'opencode'):
             (self.bin / name).write_text(FAKE)
