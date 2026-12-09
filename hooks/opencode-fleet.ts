@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordEvent } from "./opencode-swarm.mjs";
+import { needsInfo, recordEvent } from "./opencode-swarm.mjs";
 
 const FLEET_ROOT = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))));
 const DECISIONS_HOOK = join(FLEET_ROOT, "scripts", "decisions_hook.py");
@@ -62,6 +62,36 @@ function sessionOf(event: any): string {
 
 const GLOBAL_KEY = "__fleetOpenCodePlugin";
 
+// Seed the swarm bridge with sessions that already exist: subscribing only sees
+// session.created for sessions born after setup, so a plugin (re)load otherwise
+// leaves every running session a bare, parentless "coordinator" in the pane.
+async function seedSwarm(ctx: any, cwd: string): Promise<void> {
+  const list = ctx?.session?.list;
+  if (typeof list !== "function") return;
+  const now = Date.now();
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    let result: any;
+    try {
+      result = await list.call(ctx.session, { directory: cwd, limit: 100, ...(cursor ? { cursor } : {}) });
+    } catch {
+      return; // seeding must never break a session
+    }
+    const items: any[] = Array.isArray(result?.data) ? result.data : Array.isArray(result) ? result : Array.isArray(result?.sessions) ? result.sessions : [];
+    const sorted = [...items].sort((a, b) => ((a?.time?.created ?? 0) - (b?.time?.created ?? 0)));
+    for (const s of sorted) {
+      if (!s?.id || s.time?.archived) continue;
+      const updated = s.time?.updated ?? s.time?.created ?? 0;
+      if (updated && now - updated > 30 * 24 * 3600_000) continue; // 30d freshness bound: seed recent sessions, do not flood the pane with history
+      try {
+        recordEvent({ type: "session.created", data: { sessionID: s.id, info: s } });
+      } catch { /* ledger must never break a session */ }
+    }
+    cursor = result?.cursor?.next;
+    if (!cursor) break;
+  }
+}
+
 export default {
   id: "fleet",
   async setup(ctx: any) {
@@ -71,7 +101,14 @@ export default {
       // ignore stale cleanup errors
     }
 
-    const cwd = typeof ctx?.directory === "string" && ctx.directory ? ctx.directory : process.cwd();
+    const cwd =
+      typeof ctx?.location?.directory === "string" && ctx.location.directory
+        ? ctx.location.directory
+        : typeof ctx?.directory === "string" && ctx.directory
+          ? ctx.directory
+          : process.cwd();
+    void seedSwarm(ctx, cwd).catch(() => { /* seeding must never break a session */ });
+    // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
     if (ctx?.session?.hook) {
       await ctx.session.hook("context", (event: any) => {
@@ -83,12 +120,37 @@ export default {
     }
 
     const controller = new AbortController();
+    const backfillAttempts = new Map<string, number>();
     if (ctx?.event?.subscribe) {
       void (async () => {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           const kind = typeof event?.type === "string" ? event.type : "";
           try {
-            recordEvent(event);
+            const recorded = recordEvent(event) as { sessionID?: string } | null;
+            const sid = recorded?.sessionID;
+            if (sid && needsInfo(sid)) {
+              const attemptNow = Date.now();
+              const lastAttempt = backfillAttempts.get(sid) ?? 0;
+              // One attempt per 30s per session: a slow/timed-out get may retry on a
+              // later bare event without storming on every status tick.
+              if (attemptNow - lastAttempt >= 30000) {
+                if (backfillAttempts.size > 10000) backfillAttempts.clear();
+                backfillAttempts.set(sid, attemptNow);
+                const get = ctx?.session?.get;
+                if (typeof get === "function") {
+                  // Fire-and-forget with a deadline: a hanging get must never stall the event loop for later sessions.
+                  void Promise.race([
+                    Promise.resolve().then(() => get.call(ctx.session, { sessionID: sid })),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error("fleet backfill timeout")), 10000)),
+                  ])
+                  .then((got: any) => {
+                    const info = got?.data ?? got;
+                    if (info?.id) recordEvent({ type: "session.created", data: { sessionID: info.id, info } });
+                  })
+                  .catch(() => { /* backfill is best-effort */ });
+                }
+              }
+            }
           } catch {
             // the ledger must never break a session
           }
