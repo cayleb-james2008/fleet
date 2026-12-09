@@ -593,7 +593,14 @@ def main(argv=None):
         return install_timer(args.dry_run)
     if args.command == 'status':
         log = home / 'log.md'
-        print(log.read_text(encoding='utf-8')[-4000:] if log.is_file() else 'no runs yet')
+        text = log.read_text(encoding='utf-8') if log.is_file() else ''
+        if not text:
+            print('no runs yet')
+            return 0
+        tail = text[-4000:]
+        if len(text) > len(tail) and '\n' in tail:
+            tail = tail.split('\n', 1)[1]  # start at a whole entry, never mid-line
+        print(tail, end='' if tail.endswith('\n') else '\n')
         return 0
     with locked(home):
         state = load(home)
