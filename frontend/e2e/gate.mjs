@@ -90,6 +90,24 @@ try {
       );
     });
 
+    await check("fleet picker lists fleets and switches the pane to the chosen one", async () => {
+      const picker = page.locator('select[aria-label="Select fleet"]');
+      if ((await picker.count()) !== 1) return false;
+      const options = (await picker.locator("option").allTextContents()).map((o) => o.trim());
+      if (options.length < 2) return false;
+      const before = ((await page.locator("header h1").textContent()) || "").trim();
+      const beforeIndex = options.indexOf(before);
+      const targetIndex = options.findIndex((o, i) => i !== beforeIndex && o !== before);
+      if (targetIndex < 0) return false;
+      await picker.selectOption({ index: targetIndex });
+      await page.waitForFunction((t) => ((document.querySelector("header h1")?.textContent || "").trim()) === t, options[targetIndex]);
+      if (beforeIndex >= 0) {
+        await picker.selectOption({ index: beforeIndex });
+        await page.waitForFunction((t) => ((document.querySelector("header h1")?.textContent || "").trim()) === t, before);
+      }
+      return true;
+    });
+
     await check("Progress hero shows ProgressCircle, goal, and expanding step checklist", async () => {
       const ring = await page.locator('[data-testid="progress-hero"] [role="progressbar"]').count();
       const txt = (await page.locator('[data-testid="progress-hero"]').textContent()) || "";

@@ -521,10 +521,14 @@ export function findAppDataDirs(overrideAppDataDir = '') {
     return [];
   }
   const root = join(homedir(), '.gemini');
-  return safeReaddir(root)
+  const dirs = safeReaddir(root)
     .sort()
     .map((name) => join(root, name))
     .filter((c) => existsSync(join(c, 'brain')));
+  // OpenCode sessions are mirrored here by the Fleet plugin (hooks/opencode-swarm.mjs).
+  const ocRoot = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'unified-agent-harness', 'opencode-swarm');
+  if (existsSync(join(ocRoot, 'brain'))) dirs.push(ocRoot);
+  return dirs;
 }
 
 function safeBrainSubpath(appData, conv, ...rel) {

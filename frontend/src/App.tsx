@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Toaster, toast } from "sonner";
@@ -12,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TransitionPanel } from "@/components/ui/transition-panel";
 import { useSwarmSync } from "@/hooks/useSwarmSync";
-import { deriveNeedsInput, extractTaskItems } from "@/lib/humanize";
+import { deriveNeedsInput, extractTaskItems, maskHome } from "@/lib/humanize";
 import { cn } from "@/lib/utils";
 import * as preset from "@/motion";
 import { applyTheme, inferThemeFromCssColor } from "@/sidecar";
@@ -43,7 +44,8 @@ function resolveTheme(pref: ThemePreference): ThemeMode {
 }
 
 export function App() {
-  const { snap, harnessState, setHarnessState, loading, error, refreshSwarm } = useSwarmSync();
+  const { snap, swarms, selectedSwarmId, selectSwarm, harnessState, setHarnessState, loading, error, refreshSwarm } =
+    useSwarmSync();
   const [tab, setTab] = useState<TabId>("progress");
   const [instantSwap, setInstantSwap] = useState(false);
   const [themePref, setThemePref] = useState<ThemePreference>(() => readThemePreference());
@@ -225,6 +227,34 @@ export function App() {
           );
         })}
       </nav>
+
+      {swarms.length > 1 && (
+        <div className="flex items-center gap-2 border-b border-hairline bg-surface px-3 py-1.5">
+          <label htmlFor="fleet-picker" className="shrink-0 text-[12px] font-medium text-ink-3">
+            Fleet
+          </label>
+          <div className="relative min-w-0 flex-1">
+            <select
+              id="fleet-picker"
+              aria-label="Select fleet"
+              value={selectedSwarmId ?? snap?.swarm ?? ""}
+              onChange={(e) => selectSwarm(e.target.value)}
+              className="h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-hairline bg-canvas px-2 pr-7 text-[12px] text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            >
+              {swarms.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {maskHome(s.title || s.id)}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              strokeWidth={1.5}
+              className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-icon"
+            />
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 px-3 py-3.5">
         {error && (

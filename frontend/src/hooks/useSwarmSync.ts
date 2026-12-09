@@ -3,10 +3,11 @@ import {
   fetchHarnessState,
   fetchSwarmDelta,
   fetchSwarmSnapshot,
+  fetchSwarms,
   isEmbeddedHost,
   mergeSwarmDelta,
 } from "@/sidecar";
-import type { HarnessStateResponse, SwarmSnapshot } from "@/types";
+import type { HarnessStateResponse, SwarmSnapshot, SwarmSummary } from "@/types";
 
 export function isHostSidecar(): boolean {
   if (typeof window === "undefined") return false;
@@ -22,6 +23,7 @@ function readInitialConvId(): string | null {
 
 export function useSwarmSync() {
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(() => readInitialConvId());
+  const [swarms, setSwarms] = useState<SwarmSummary[]>([]);
   const [snap, setSnap] = useState<SwarmSnapshot | null>(null);
   const [harnessState, setHarnessState] = useState<HarnessStateResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,6 +141,40 @@ export function useSwarmSync() {
       refreshAbortRef.current?.abort();
     };
   }, [selectedSwarmId, refreshSwarm]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      fetchSwarms()
+        .then((res) => {
+          if (!alive) return;
+          // Most recent activity first, so the session in use is at the top.
+          const sorted = [...(res.swarms || [])].sort(
+            (a, b) => (b.lastActivityTs || 0) - (a.lastActivityTs || 0),
+          );
+          setSwarms(sorted);
+        })
+        .catch(() => {});
+    };
+    load();
+    const id = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  const selectSwarm = useCallback((id: string) => {
+    selectedRef.current = id;
+    setSelectedSwarmId(id);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("conversationId", id);
+      window.history.replaceState(null, "", url);
+    } catch {
+      // URL update is a convenience; selection still applies
+    }
+  }, []);
 
   const swarmScopeId = selectedSwarmId || snap?.swarm || "";
   useEffect(() => {
@@ -336,6 +372,9 @@ export function useSwarmSync() {
 
   return {
     snap,
+    swarms,
+    selectedSwarmId,
+    selectSwarm,
     harnessState,
     setHarnessState,
     loading,

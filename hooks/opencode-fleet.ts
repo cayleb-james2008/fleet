@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordEvent } from "./opencode-swarm.mjs";
 
 const FLEET_ROOT = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))));
 const DECISIONS_HOOK = join(FLEET_ROOT, "scripts", "decisions_hook.py");
@@ -86,6 +87,11 @@ export default {
       void (async () => {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           const kind = typeof event?.type === "string" ? event.type : "";
+          try {
+            recordEvent(event);
+          } catch {
+            // the ledger must never break a session
+          }
           if (kind !== "session.idle" && kind !== "session.execution.succeeded") continue;
           const out = runHook(
             STOP_GATE,
