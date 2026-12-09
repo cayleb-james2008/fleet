@@ -118,7 +118,7 @@ jobs:
           if ! grep -qi "^### Install" dist/notes.md; then
             printf '\n### Install\n\nSend this repo to your agent (`Install Fleet from https://github.com/cayleb-james2008/fleet` — see `INSTALL.md`), or run:\n\n```bash\ngit clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/scripts/install.py\n```\n\nVerify archive integrity with `SHA256SUMS`.\n' >> dist/notes.md
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ needs.plan.outputs.publish == 'true' }}
         with:
           name: fleet-plugin-dist
