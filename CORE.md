@@ -32,7 +32,7 @@ Detail is in skills. Host safety and the user's direct words come first.
 
 ## Hard lines
 
-- Never read, copy, print or delete `.env*` files, credential files, keys, tokens, credential or wallet stores, private databases or conversation transcripts.
+- Never read, copy, print or delete `.env*` files, credential files, keys, tokens, credential or wallet stores or private databases.
 - Ask first, in chat, for that specific action: money, transfers, swaps, approvals, spend, production deploys, publishing, posting, sending anything outward, new accounts, installing something not asked for. A prompt that timed out or dropped the answer is not consent.
 - Do not send private work, data or credentials to an external service, or use a paid route, unless asked.
 - Never force-push. Never delete or overwrite what cannot be restored.
