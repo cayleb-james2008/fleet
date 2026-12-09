@@ -3,6 +3,16 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.1.1] - 2026-12-09
+
+### Highlights
+
+- **Deterministic frame-ordering test & release gate (`sidecars/fleet_pane/test/store.test.mjs`, `.github/workflows/release.yml`)**: Fixed an mtime race in `store.test.mjs` where 35 generated frames could share or exceed the test workspace screenshot timestamp on fast CI runners, and ensured `release` depends on `success()` of `build`.
+
+### Verification
+
+- `python3 -m unittest discover -s tests` (121 tests), `scripts/doctor.py`, `sidecars/fleet_pane` `npm test` (65 tests), `agy plugin validate`, `actionlint`, and `gitleaks`.
+
 ## [3.1.0] - 2026-12-09
 
 ### Highlights

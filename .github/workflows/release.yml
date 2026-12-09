@@ -126,7 +126,7 @@ jobs:
 
   release:
     needs: [plan, build]
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.publish == 'true' }}
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -3180,12 +3180,15 @@ test('collectLiveBrainFrames and resolveAllowedFrame support workspace screensho
     const escapedSymPng = join(repoDir, 'assets', 'escape-sym.png');
     const earlyBrainPng = join(appData, 'brain', coord, 'early-board.png');
 
+    const baseSec = Math.floor(Date.now() / 1000);
     writeFileSync(contactPng, pngBytes);
     writeFileSync(emptyPng, Buffer.alloc(0));
     writeFileSync(fakePng, 'not actually a png');
     writeFileSync(outsidePng, pngBytes);
     symlinkSync(outsidePng, escapedSymPng);
     writeFileSync(earlyBrainPng, pngBytes);
+    utimesSync(earlyBrainPng, baseSec - 60, baseSec - 60);
+    utimesSync(contactPng, baseSec + 120, baseSec + 120);
 
     writeFileSync(
       join(swDir, 'members.json'),
@@ -3223,6 +3226,7 @@ test('collectLiveBrainFrames and resolveAllowedFrame support workspace screensho
     for (let i = 0; i < 35; i++) {
       const f = join(shotsDir, `live-${String(i).padStart(2, '0')}.png`);
       writeFileSync(f, pngBytes);
+      utimesSync(f, baseSec + i, baseSec + i);
       const t = new Date(Date.UTC(2026, 11, 6, 10, 5, i)).toISOString();
       trLines.push(
         JSON.stringify({
