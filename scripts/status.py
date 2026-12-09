@@ -41,6 +41,14 @@ def version(path):
         return None
 
 
+def installed_checkout():
+    """The one checkout the live OpenCode skill links point to, when they agree."""
+    root = install.locations(Path.home())['opencode'] / 'skills'
+    targets = {link.resolve().parent.parent for link in root.glob('*') if link.is_symlink()}
+    targets = {t for t in targets if (t / 'plugin.json').is_file()}
+    return next(iter(targets)) if len(targets) == 1 else None
+
+
 BLOCKED = (errno.EPERM, errno.EACCES)
 HERE = 'cannot be checked from this sandbox; run `fleet status` in a normal terminal'
 
@@ -103,6 +111,8 @@ def checks():
     else:
         links = [where['opencode'] / 'skills' / name for name in skills]
         linked = all(link.resolve() == (PLUGIN / 'skills' / link.name).resolve() for link in links)
+        elsewhere = sorted({str(link.resolve().parent.parent) for link in links
+                            if link.is_symlink() and link.resolve() != (PLUGIN / 'skills' / link.name).resolve()})
         agents_ok = all((where['opencode'] / 'agents' / a.name).resolve() == a.resolve()
                         for a in sorted((PLUGIN / 'agents').glob('*.md')))
         plugin_ok = (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve()
@@ -110,7 +120,8 @@ def checks():
         oc_ok = linked and agents_ok and plugin_ok and server
         oc_detail = (
             f'{len(skills)} skills, 2 agents, hooks + memory server set' if oc_ok else
-            'skill links missing' if not linked else
+            'skill links missing' if not all(link.is_symlink() for link in links) else
+            f'skill links point to {", ".join(elsewhere)}' if elsewhere else
             'agent links missing' if not agents_ok else
             'fleet plugin missing' if not plugin_ok else
             'memory server missing from opencode.json'
@@ -215,7 +226,12 @@ def main(argv=None):
         missing += ok is False
         print(f'  {name:<15}{mark}  {detail}')
     if missing:
-        print('\nRun `fleet setup` to fix what is missing.')
+        elsewhere = installed_checkout()
+        if elsewhere is not None and elsewhere != PLUGIN:
+            print(f'\nThis checkout is not installed: the live links point to {elsewhere}.')
+            print('Run `fleet setup` only from the checkout you want installed.')
+        else:
+            print('\nRun `fleet setup` to fix what is missing.')
     return 1 if missing else 0
 
 
