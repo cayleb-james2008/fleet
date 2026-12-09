@@ -65,6 +65,8 @@ class DecisionsHookTests(unittest.TestCase):
         self.assertEqual(o.returncode, 0, o.stderr)
         o_doc = json.loads(o.stdout)
         self.assertIn('Always verify real output.', o_doc['context'])
+        self.assertIn('FLEET WATCH PANE', o_doc['context'])
+        self.assertIn('conversationId=<root-id>', o_doc['context'])
 
     def test_recent_evolve_shipped_line_is_surfaced(self):
         from datetime import datetime, timezone

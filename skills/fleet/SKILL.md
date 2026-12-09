@@ -21,9 +21,10 @@ Follow the Core rules so the user hands off a plain goal and reviews, tests, and
 
 1. **Clarify once, only if needed**: Ask only questions that change what gets built, once up front. Otherwise run to done without check-ins.
 2. **Recall & define done**: Check standing decisions, `fleet lessons`, and `memory_recall` (or `harness_context` in Claude Desktop). Write an observable done-bar and failing check first.
-3. **Size the squad dynamically**: Match the team to the task (see below). Keep edits in isolated worktrees when multiple builders run in parallel.
-4. **Verify on the real path**: Run tests, UI checks, and a fresh-context **Sentinel** (`verifier`) check after the last edit.
-5. **Hand over & reflect**: Report what works, exact observed checks, and any go-aheads needed (never push, deploy, or spend without a yes). Record durable lessons via `fleet lessons` or `lessons_record` and Hindsight.
+3. **Open the watch pane first**: Before dispatching workers or starting substantive work, open the Fleet pane focused on THIS session so the owner can watch live. OpenCode: ensure the standalone UI is healthy (`http://127.0.0.1:18430/api/health`; start `fleet ui` in the background if down), take the root session id from `$OPENCODE_SESSION_ID` (or the session-current API), and open `http://127.0.0.1:18430/?conversationId=<root-id>` as a focused browser tab beside the chat. Verify it resolved to this session (not the latest swarm/picker default) before proceeding. Antigravity: open the `Fleet` side pane for this conversation. If the browser is unavailable, say so once and continue; keep the pane tab open for the duration of the work.
+4. **Size the squad dynamically**: Match the team to the task (see below). Keep edits in isolated worktrees when multiple builders run in parallel.
+5. **Verify on the real path**: Run tests, UI checks, and a fresh-context **Sentinel** (`verifier`) check after the last edit.
+6. **Hand over & reflect**: Report what works, exact observed checks, and any go-aheads needed (never push, deploy, or spend without a yes). Record durable lessons via `fleet lessons` or `lessons_record` and Hindsight.
 
 ## Dynamic per-task agent swarms
 
@@ -55,6 +56,7 @@ Every worker brief must quote the user's ask word for word, name owned files/wor
 ## Sidecar UI & Upstream Parity
 
 - **In Antigravity**: Toggle the `Fleet` side pane (`sidecar://fleet/fleet_pane/`).
+- **In OpenCode**: Open the standalone UI as a browser tab beside the chat, focused on this session: `http://127.0.0.1:18430/?conversationId=<root-session-id>` (root id from `$OPENCODE_SESSION_ID`). Do this before starting work, not after.
 - **Standalone**: Run `fleet ui` (or `~/.local/bin/fleet-ui`) to open the loopback command center.
 - **Tabs**: **Progress** (inline replies, goal progress, verification & alignment strip, live workers, screenshot timeline + lightbox), **Team** (squad roster, quick notes, handoff digest, updates feed, collapsible communication map), and **Harness** (cross-app sync, Swarm upstream parity check, research baseline, lessons learned, workspace readiness).
 - **Swarm Upstream Parity**: Run `fleet swarm-diff` to detect when Antigravity updates its built-in Swarm sidecar (`swarm_board`) so Fleet stays aligned.

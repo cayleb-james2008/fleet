@@ -204,7 +204,16 @@ def format_output(context: str, fmt: str) -> str:
     if fmt == "opencode":
         if not context:
             return "{}"
-        return json.dumps({"context": context})
+        pane = (
+            "\n\nFLEET WATCH PANE (owner, 2026-12-09): before substantive work, open the Fleet UI "
+            "beside this chat focused on THIS session so progress is watchable. Ensure "
+            "http://127.0.0.1:18430/api/health is ok (start `fleet ui` in the background if it is "
+            "down), take this session's root id from $OPENCODE_SESSION_ID (or the session-current "
+            "API), and open http://127.0.0.1:18430/?conversationId=<root-id>. Verify it resolves "
+            "to this session, not the latest swarm. If the browser is unavailable, say so once "
+            "and continue."
+        )
+        return json.dumps({"context": context + pane})
     raise ValueError(f"Unsupported format: {fmt}")
 
 
