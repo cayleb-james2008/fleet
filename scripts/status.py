@@ -3,11 +3,14 @@
 import argparse
 import errno
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
+import time
+import urllib.request
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,6 +42,47 @@ def version(path):
         return json.loads(read(path))['version']
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def live_preview_state():
+    """Required piece: the Fleet UI server answers AND swarm ledgers stay fresh.
+
+    Either signal alone is not enough: a UI without fresh ledgers shows stale or
+    generic swarms; ledgers without the UI are invisible. The OpenCode plugin
+    auto-starts both on setup, so a MISSING here means the plugin has not loaded
+    in a running OpenCode yet (or the UI/sync died) — say so plainly."""
+    ui_ok = False
+    # Loopback-only check: try the default opener (honors no_proxy), then a
+    # proxy-bypassing opener, either may be slow while a pane SSE stream is open.
+    for _open in (urllib.request.urlopen, urllib.request.build_opener(urllib.request.ProxyHandler({})).open):
+        try:
+            with _open('http://127.0.0.1:18430/api/health', timeout=5) as resp:
+                if resp.status == 200:
+                    ui_ok = True
+                    break
+        except Exception:
+            continue
+    data_root = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share') / 'unified-agent-harness' / 'opencode-swarm'
+    sync_ok = False
+    try:
+        pid = int((data_root / 'sync.pid').read_text(encoding='utf-8').strip())
+        os.kill(pid, 0)
+        sync_ok = True
+    except Exception:
+        sync_ok = False
+    if not sync_ok:
+        try:
+            newest = max(
+                (p.stat().st_mtime for p in (data_root / 'brain').glob('*/.system_generated/swarm/members.json')),
+                default=0,
+            )
+            sync_ok = bool(newest) and (time.time() - newest) < 120
+        except Exception:
+            sync_ok = False
+    detail = f"UI {'up' if ui_ok else 'DOWN'} at http://127.0.0.1:18430, swarm sync {'live' if sync_ok else 'DOWN'}"
+    if not (ui_ok and sync_ok):
+        detail += '; required — the plugin auto-starts both on load (or run `fleet ui` + scripts/opencode_swarm_sync.py)'
+    return ui_ok and sync_ok, detail
 
 
 def installed_checkout():
@@ -170,6 +214,9 @@ def checks():
     ticking = timer_active()
     yield 'updates', ticking, HERE if ticking is None else ('self-update every 3 days, last run ' + (last[:10] if last else 'not yet')) if ticking \
         else 'the 3-day update timer is not active'
+
+    preview_ok, preview_detail = live_preview_state()
+    yield 'live_preview', preview_ok, preview_detail
 
     upstream = swarm_upstream.check(swarm_upstream.default_swarm_dir(), swarm_upstream.DEFAULT_BASELINE)
     up_ok = None if upstream['status'] == 'unavailable' else upstream['status'] == 'synced'

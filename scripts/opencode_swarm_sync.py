@@ -238,6 +238,14 @@ def main() -> int:
         print(f"opencode-swarm-sync: {groups} groups, {writes} writes")
         return 0
 
+    try:
+        existing = int(pid_path.read_text(encoding="utf-8").strip())
+        if existing != os.getpid():
+            os.kill(existing, 0)
+            print(f"opencode-swarm-sync: already running (pid {existing})")
+            return 0
+    except (OSError, ValueError):
+        pass
     pid_path.write_text(str(os.getpid()) + "\n", encoding="utf-8")
     print(f"opencode-swarm-sync: pid={os.getpid()} base={base} root={root} interval={args.interval}s", flush=True)
     try:

@@ -1,9 +1,9 @@
 // Fleet OpenCode plugin: injects SessionStart decisions/lessons/recall and enforces opt-in Stop contracts.
-import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { needsInfo, recordEvent } from "./opencode-swarm.mjs";
+import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
 
 const FLEET_ROOT = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))));
 const DECISIONS_HOOK = join(FLEET_ROOT, "scripts", "decisions_hook.py");
@@ -60,6 +60,48 @@ function sessionOf(event: any): string {
   return "default";
 }
 
+// The live preview is a required piece of this plugin, not an optional extra:
+// setup guarantees its two feeds are running — the swarm sync poller (grouped,
+// titled ledgers) and the Fleet UI server — spawning each detached only when
+// down. The in-process bridge above remains the primary writer; the poller
+// covers instances loaded before created-events carried info.
+function ensureLivePreview(): void {
+  try {
+    const root = swarmRoot();
+    let alive = false;
+    try {
+      const pid = Number(readFileSync(join(root, "sync.pid"), "utf8").trim());
+      if (pid > 0) {
+        process.kill(pid, 0);
+        alive = true;
+      }
+    } catch { /* not running yet */ }
+    if (!alive) {
+      const child = spawn("python3", ["-I", join(FLEET_ROOT, "scripts", "opencode_swarm_sync.py"), "--interval", "3"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      child.unref();
+    }
+  } catch { /* preview guarantee must never break a session */ }
+  void (async () => {
+    let up = false;
+    try {
+      const resp = await fetch("http://127.0.0.1:18430/api/health", { signal: AbortSignal.timeout(800) });
+      up = resp.ok;
+    } catch { /* UI down */ }
+    if (up) return;
+    try {
+      const child = spawn("python3", ["-I", join(FLEET_ROOT, "harness.py"), "ui"], {
+        detached: true,
+        stdio: "ignore",
+        cwd: FLEET_ROOT,
+      });
+      child.unref();
+    } catch { /* preview guarantee must never break a session */ }
+  })();
+}
+
 const GLOBAL_KEY = "__fleetOpenCodePlugin";
 
 // Seed the swarm bridge with sessions that already exist: subscribing only sees
@@ -108,6 +150,7 @@ export default {
           ? ctx.directory
           : process.cwd();
     void seedSwarm(ctx, cwd).catch(() => { /* seeding must never break a session */ });
+    ensureLivePreview();
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
     if (ctx?.session?.hook) {
