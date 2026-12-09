@@ -1,0 +1,18 @@
+{
+  "fleet-harness": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 -I ./scripts/decisions_hook.py --format antigravity",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -I ./scripts/stop_gate.py --format antigravity",
+        "timeout": 25
+      }
+    ]
+  }
+}

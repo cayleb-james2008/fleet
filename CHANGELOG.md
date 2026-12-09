@@ -3,6 +3,12 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.1.0] - 2026-12-09
+
+- **Portable cross-app hooks (`hooks.json`, `hooks/hooks.json`, `hooks/opencode-fleet.ts`, `scripts/decisions_hook.py`, `scripts/stop_gate.py`)**: Wired `SessionStart` (standing decisions, ranked lessons, `[3x+]` promotion notices, recent `evolve` updates, and fast project Hindsight recall) and opt-in `.harness/contract.json` / `.loop/STATE.md` `Stop` verification across Antigravity, Claude Code / Desktop, and OpenCode, while preserving `guard.py` and deduplicating legacy hook entries on `fleet setup`.
+- **Inlined recursive self-improvement (`scripts/lessons.py`, `scripts/evolve.py`, `harness.py`, `harness_runtime/mcp_server.py`)**: Repeated (`2x`) lessons automatically write sanitized notes for `evolve.py` (which also reads `top-lessons.md` and `proposals.md`, sweeping 3 areas per run); added `fleet evolve` to the CLI and `harness_context`, `lessons_list`, and `lessons_record` to the MCP server for Claude Desktop Chat/Cowork parity.
+- **Dynamic per-task swarm & OpenCode parity (`skills/fleet/SKILL.md`, `rules/AGENTS.md`, `scripts/install.py`, `scripts/status.py`)**: Documented plain-goal -> dynamic squad sizing across Antigravity, Claude Desktop, and OpenCode; synced `architect.md`/`verifier.md` and `plugins/fleet.ts` into OpenCode; and added a `hooks` health row to `fleet status`.
+
 ## [3.0.5] - 2026-12-07
 
 - **Second look and handoff rules in the core file (`CORE.md`)**: high-stakes work gets a fresh-context reviewer who sees only the ask and the result, and handoffs quote the ask, check the result against it and escalate a worker that stalls twice. Other lines were tightened to stay under the size limit.

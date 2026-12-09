@@ -5,7 +5,7 @@ description: Unified portable agent harness and multi-agent swarm command center
 
 # Fleet
 
-Fleet combines the portable agent harness (always-on core rules, nine skills, planner and verifier agents, Hindsight memory, capability library, and 3-day self-improvement) with the Antigravity swarm command center (`fleet-ui` / Fleet sidecar pane).
+Fleet combines one shared rulebook, nine workflow skills, lifecycle hooks (`SessionStart` context + opt-in `Stop` contract gate), Hindsight memory, capability library, 3-day self-improvement, and dynamic per-task swarms across **Antigravity**, **Claude Desktop**, **Codex**, and **OpenCode**.
 
 ## No goal: check and repair
 
@@ -15,26 +15,49 @@ If `fleet` is not on `PATH`, run `python3 harness.py status` (or `setup`) from t
 
 `setup` is backed up and reversible and only touches Fleet's own files and app registrations. It never restarts an app, so tell the user which apps need a restart to pick up a change (Claude Desktop and OpenCode always do).
 
-## A goal: run it the Fleet way
+## A goal: plain goal -> review, test, own
 
-Follow the Core rules. Ask only the questions that change the result, once, up front. Then run to done without check-ins, loading `build-and-verify` for substantive work and any other skill the Core rules map the work to. Stop only for Hard lines. End with what was observed and what was not checked.
+Follow the Core rules so the user hands off a plain goal and reviews, tests, and owns the finished result:
 
-## Multi-agent swarms & sidecar UI
+1. **Clarify once, only if needed**: Ask only questions that change what gets built, once up front. Otherwise run to done without check-ins.
+2. **Recall & define done**: Check standing decisions, `fleet lessons`, and `memory_recall` (or `harness_context` in Claude Desktop). Write an observable done-bar and failing check first.
+3. **Size the squad dynamically**: Match the team to the task (see below). Keep edits in isolated worktrees when multiple builders run in parallel.
+4. **Verify on the real path**: Run tests, UI checks, and a fresh-context **Sentinel** (`verifier`) check after the last edit.
+5. **Hand over & reflect**: Report what works, exact observed checks, and any go-aheads needed (never push, deploy, or spend without a yes). Record durable lessons via `fleet lessons` or `lessons_record` and Hindsight.
 
-When executing multi-agent swarms:
+## Dynamic per-task agent swarms
 
-1. **Recall & Baseline**: Query `memory_recall` (or `GET /api/harness` / `harness.py research check`) before editing shared subsystems so prior lessons and upstream changes surface early.
-2. **Clear Rank Ownership**:
-   - **Commander** (`coordinator`): Owns `plan.json` workstreams, checkpoints, and triage — delegates rather than duplicating worker edits.
-   - **Knights** (builders/implementers): Work in isolated git worktrees (`share` or `branch`) with distinct file boundaries.
-   - **Scouts** (monitors/researchers): Inspect docs, logs, or baselines read-only (`inherit`).
-   - **Sentinels** (cold verifiers/auditors): Independently run tests, UI checks, and merge-tree collision checks against live artifacts.
-3. **Sidecar & Standalone UI**:
-   - **In Antigravity**: Toggle the `Fleet` side pane (`sidecar://fleet/fleet_pane/`).
-   - **Standalone**: Run `fleet ui` (or `~/.local/bin/fleet-ui`) to open the loopback command center.
-   - Tabs: **Progress** (inline replies, task progress, verification & alignment strip, live workers, visual progress timeline + lightbox), **Team** (squad roster, quick notes, handoff digest, updates feed, collapsible communication map), and **Harness** (cross-app sync, Swarm upstream parity check, research baseline, lessons learned, workspace readiness).
-4. **Lessons**: Every worker brief carries the ask word for word and the lines of `fleet lessons` that apply. When the run ends, the Commander reviews it once (Reflect in `memory-and-improvement`): meant, happened, why the gap, what changes.
-5. **Swarm Upstream Parity**: Run `fleet swarm-diff` to detect when Antigravity updates its built-in Swarm sidecar (`swarm_board`) so Fleet stays aligned.
+Size the swarm to the job, never ceremony for a 1-file fix:
+
+| Task shape | Squad shape | Isolation |
+|---|---|---|
+| Lookup or 1-file edit | Single agent directly | Inherit workspace |
+| Multi-file feature or fix | Builder + cold `verifier` | Local branch or single worktree |
+| Parallel modules / high-stakes change | **Commander** (`coordinator`) + **Scouts** (read-only) + **Architect** + **Knights** (1 worktree per writer) + **Sentinels** (cold `verifier`) | Isolated `worktree` / `share` / `branch` per writer |
+
+Use each host's native delegation with the same Fleet roles (`architect`, `verifier`) and worker briefs:
+
+| Host | Native orchestration & isolation | Context & memory channel |
+|---|---|---|
+| **Antigravity** | `invoke_subagent`, `run_workflow`, or `/swarm` + Fleet sidecar (`sidecar://fleet/fleet_pane/` or `fleet ui`) | `SessionStart` + `Stop` plugin hooks, Hindsight / `fleet` MCP |
+| **Claude Desktop (Code) / Claude Code** | `Agent` tool (`isolation: "worktree"`) + Fleet `architect` / `verifier` agents | Fleet plugin `SessionStart` + `Stop` hooks + `fleet` MCP |
+| **Claude Desktop (Chat / Cowork)** | Structured plan, draft review, or handoff to Code/Antigravity | `fleet` MCP (`harness_context`, `lessons_list`, `lessons_record`, `memory_*`, `library_*`) |
+| **OpenCode** | `subagent({ agent })` with synced `architect` / `verifier` + `~/Work/scratch/` git worktrees | Fleet OpenCode plugin (`plugins/fleet.ts`) + `fleet` MCP |
+
+Every worker brief must quote the user's ask word for word, name owned files/worktree, list applicable `fleet lessons`, and require real command/render proof before `[done]`.
+
+## Inlined self-improvement
+
+- **Session start**: `decisions_hook.py` (and `harness_context` MCP) loads standing decisions, top lessons, `[3x+]` promotion alerts, recent `evolve` shipments, and project Hindsight recall.
+- **During & after work**: `fleet lessons add "..."` / `again N` / `lessons_record` ranks lessons by repeat count. At `2x`, lessons auto-write sanitized notes for `evolve.py`; at `3x`, `fleet lessons promote N "file: exact check"` proposes deterministic code enforcement.
+- **Autonomous frontier loop**: `harness-evolve.timer` runs `fleet evolve` every 3 days (web scout -> offline editor -> code gate -> tests -> evals -> cold reviewer -> auto-sync across apps). Inspect with `fleet evolve status` or undo with `fleet evolve rollback`.
+
+## Sidecar UI & Upstream Parity
+
+- **In Antigravity**: Toggle the `Fleet` side pane (`sidecar://fleet/fleet_pane/`).
+- **Standalone**: Run `fleet ui` (or `~/.local/bin/fleet-ui`) to open the loopback command center.
+- **Tabs**: **Progress** (inline replies, goal progress, verification & alignment strip, live workers, screenshot timeline + lightbox), **Team** (squad roster, quick notes, handoff digest, updates feed, collapsible communication map), and **Harness** (cross-app sync, Swarm upstream parity check, research baseline, lessons learned, workspace readiness).
+- **Swarm Upstream Parity**: Run `fleet swarm-diff` to detect when Antigravity updates its built-in Swarm sidecar (`swarm_board`) so Fleet stays aligned.
 
 ## Non-Negotiables
 

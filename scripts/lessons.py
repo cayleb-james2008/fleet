@@ -8,6 +8,7 @@
   fleet lessons drop N                code enforces it now, or it stopped being true
 """
 import datetime
+import hashlib
 import os
 import re
 import sys
@@ -61,6 +62,80 @@ def add(rows, words, today):
     return [row] + rows[:CAP - 1], row  # the new one always gets in; the lowest, oldest one leaves
 
 
+def _sanitize_note(text):
+    return re.sub(r'/(?:home|Users)/[A-Za-z0-9_.-]+', '~', text)
+
+
+def _write_evolve_note(file, row):
+    if row[0] < 2:
+        return
+    lessons_dir = Path(os.environ.get('HARNESS_LESSONS_DIR') or file.parent / 'lessons')
+    lessons_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(row[2].lower().encode('utf-8')).hexdigest()[:10]
+    note = lessons_dir / f'auto-repeated-{digest}.md'
+    body = (
+        f'# Repeated lesson ({row[0]}x, {row[1]})\n\n'
+        f'{_sanitize_note(row[2])}\n'
+    )
+    note.write_text(body, encoding='utf-8')
+
+
+def _mirror_hindsight(text):
+    if os.environ.get('HARNESS_NO_HINDSIGHT') == '1' or os.environ.get('HARNESS_LESSONS'):
+        return
+    try:
+        plugin_root = Path(__file__).resolve().parent.parent
+        if str(plugin_root) not in sys.path:
+            sys.path.insert(0, str(plugin_root))
+        from harness_runtime.core import hindsight_client
+        key = os.environ.get('HINDSIGHT_API_KEY') or None
+        hindsight_client('default', timeout=1.5).retain(
+            _sanitize_note(text),
+            context='fleet-lesson',
+            api_key=key,
+        )
+    except Exception:
+        pass
+
+
+def list_rows(lessons_path=None):
+    file = Path(lessons_path) if lessons_path else state_file('HARNESS_LESSONS', 'top-lessons.md')
+    today = datetime.date.today().isoformat()
+    rows = read(file, today)
+    return [
+        {
+            'rank': idx,
+            'count': row[0],
+            'date': row[1],
+            'text': row[2],
+            'promote_ready': row[0] >= PROMOTE_AT,
+        }
+        for idx, row in enumerate(rows, 1)
+    ]
+
+
+def record_lesson(words, lessons_path=None):
+    file = Path(lessons_path) if lessons_path else state_file('HARNESS_LESSONS', 'top-lessons.md')
+    today = datetime.date.today().isoformat()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(f'{file}.lock', 'w') as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = read(file, today)
+        rows, row = add(rows, words, today)
+        write(file, rows)
+        _write_evolve_note(file, row)
+        _mirror_hindsight(row[2])
+        number = ranked(rows).index(row) + 1
+    return {
+        'rank': number,
+        'count': row[0],
+        'date': row[1],
+        'text': row[2],
+        'promote_ready': row[0] >= PROMOTE_AT,
+    }
+
+
 def main(argv):
     command, rest = (argv[0], argv[1:]) if argv else ('list', [])
     if (command, len(rest)) not in {('list', 0), ('add', 1), ('again', 1), ('drop', 1), ('promote', 2)}:
@@ -96,6 +171,8 @@ def main(argv):
         else:
             rows, row = add(rows, rest[0], today)
         write(file, rows)
+        _write_evolve_note(file, row)
+        _mirror_hindsight(row[2])
         number = ranked(rows).index(row) + 1
         print(f'{number}. [{row[0]}x] {row[2]}')
         if row[0] >= PROMOTE_AT:

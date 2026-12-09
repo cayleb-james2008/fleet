@@ -201,6 +201,21 @@ class RunHelperTests(unittest.TestCase):
         later = evolve.pick_areas({area: '2026-01-01' for area in first})
         self.assertFalse(set(first) & set(later))
 
+    def test_lessons_include_top_lessons_and_proposals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            (state / 'lessons').mkdir()
+            (state / 'lessons' / 'note.md').write_text('Custom note.', encoding='utf-8')
+            (state / 'top-lessons.md').write_text('# Top lessons\n- [2x, 2026-12-09] Check tests.\n', encoding='utf-8')
+            (state / 'proposals.md').write_text('## Proposal\nEnforce test check.\n', encoding='utf-8')
+            with mock.patch.object(evolve, 'state_dir', return_value=state):
+                files, notes = evolve.lessons()
+            self.assertEqual([f.name for f in files], ['note.md'])
+            joined = '\n'.join(notes)
+            self.assertIn('Custom note.', joined)
+            self.assertIn('Check tests.', joined)
+            self.assertIn('Enforce test check.', joined)
+
     def test_loop_calls_have_no_shell_and_no_user_settings(self):
         seen = []
 

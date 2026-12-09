@@ -22,7 +22,7 @@ No gap: one line, "no gap". Write 3 and 4 only when there is one, or when someth
 
 Keep one ranked list of lessons, never a growing list of don'ts. A lesson is one line, a trigger and an action, that another agent could act on months from now without a judgment call: it names a tool, number, file, command or condition. "Be more careful" and "double-check" are dropped. Zero to three per session. Record a fix as working only after a check confirmed it. Leave out what the code already shows.
 
-Run `fleet lessons` first (or `python3 scripts/lessons.py` from the plugin). The same mistake again is `again N`, never a reworded second line; a new one is `add "..."`. The list holds 12, repeats first, and the lowest, oldest line drops. When a mistake has come back three times, or will come back unless code stops it, `promote N "file: exact check"` writes a proposal for a hook or check script. It applies only with the user's yes; then `drop N`. Never propose weakening a check to make work pass.
+Run `fleet lessons` first (or `python3 scripts/lessons.py` from the plugin, or `lessons_list` / `lessons_record` over Fleet MCP in Claude Desktop). The same mistake again is `again N`, never a reworded second line; a new one is `add "..."`. The list holds 12, repeats first, and the lowest, oldest line drops. Any lesson reaching `2x` automatically writes a sanitized note in `lessons/` so `evolve.py` considers it on the next cycle. When a mistake has come back three times, or will come back unless code stops it, `promote N "file: exact check"` writes a proposal for a hook or check script. It applies only with the user's yes; then `drop N`. Never propose weakening a check to make work pass.
 
 A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave other harness changes as a note in the lessons folder; the self-improvement run judges and applies them.
 
@@ -40,7 +40,7 @@ Compare candidates against the current design on representative tasks: primary s
 
 ## Self-improvement run
 
-`scripts/evolve.py` runs on a timer: web scout, offline editor, code gate, tests, behaviour evals, cold review, then ship or discard. It may change rules outside Hard lines, roles and skill text only; `python3 scripts/evolve.py status` shows what it did and `rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
+`scripts/evolve.py` runs on a timer: web scout, offline editor, code gate, tests, behaviour evals, cold review, then ship or discard. It may change rules outside Hard lines, roles and skill text only; `fleet evolve status` shows what it did and `fleet evolve rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
 
 ## Shared capability library
 

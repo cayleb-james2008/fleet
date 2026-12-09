@@ -47,6 +47,8 @@ BUNDLE_ITEMS = (
     'agents',
     'rules',
     'assets',
+    'hooks.json',
+    'hooks',
     'mcp.json',
     '.mcp.json',
     'mcp_config.json',
@@ -276,28 +278,64 @@ def exclude_shared_skills(journal, manifest, names):
         print('  FAILED ' + journal.failures[-1], file=sys.stderr)
 
 
-def update_claude_decisions_hook(journal, settings_path: Path):
-    """Repoint any unified-agent-harness SessionStart decisions_hook.py path to Fleet."""
+def dedup_claude_decisions_hook(journal, settings_path: Path):
+    """Remove redundant manual SessionStart decisions_hook.py entries now owned by Fleet's plugin hooks."""
     if not settings_path.is_file():
         return
     try:
-        raw = settings_path.read_text(encoding='utf-8')
-    except OSError:
+        doc = json.loads(settings_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
         return
-    target_hook = str(PLUGIN / 'scripts' / 'decisions_hook.py')
-    updated = re.sub(
-        r'/[^\s"\']*unified-agent-harness[^\s"\']*decisions_hook\.py',
-        target_hook,
-        raw,
-    )
-    if updated != raw:
-        journal.replace(settings_path, text=updated)
+    hooks = doc.get('hooks')
+    if not isinstance(hooks, dict) or not isinstance(hooks.get('SessionStart'), list):
+        return
+    kept_groups = []
+    changed = False
+    for group in hooks['SessionStart']:
+        if not isinstance(group, dict) or not isinstance(group.get('hooks'), list):
+            kept_groups.append(group)
+            continue
+        remaining = [
+            item for item in group['hooks']
+            if not (isinstance(item, dict) and 'decisions_hook.py' in str(item.get('command', '')))
+        ]
+        if len(remaining) != len(group['hooks']):
+            changed = True
+        if remaining:
+            kept_groups.append({**group, 'hooks': remaining})
+    if not changed:
+        return
+    if kept_groups:
+        hooks['SessionStart'] = kept_groups
+    else:
+        hooks.pop('SessionStart', None)
+    if not hooks:
+        doc.pop('hooks', None)
+    journal.replace(settings_path, text=json.dumps(doc, indent=2) + '\n')
+
+
+def dedup_antigravity_hooks(journal, hooks_path: Path):
+    """Remove legacy stop-verification-gate from ~/.gemini/config/hooks.json; preserve unified-guard."""
+    if not hooks_path.is_file():
+        return
+    try:
+        doc = json.loads(hooks_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    if not isinstance(doc, dict) or 'stop-verification-gate' not in doc:
+        return
+    updated = {k: v for k, v in doc.items() if k != 'stop-verification-gate'}
+    journal.replace(hooks_path, text=json.dumps(updated, indent=2) + '\n')
 
 
 def install(journal, where, apps, retire):
     shared = where['shared']
     journal.replace(shared, text=shared_rules(where))
     skills = sorted(path.name for path in (PLUGIN / 'skills').iterdir() if (path / 'SKILL.md').is_file())
+    for name in skills:
+        shared_skill = where['shared_skills'] / name
+        if shared_skill.is_symlink() and LEGACY in os.readlink(shared_skill):
+            journal.replace(shared_skill, link=PLUGIN / 'skills' / name)
     for app in apps:
         home = where[app]
         binary = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode'}[app]
@@ -314,7 +352,7 @@ def install(journal, where, apps, retire):
             for legacy_id in LEGACY_IDS:
                 if mentions(home / 'settings.json', legacy_id):
                     journal.run(['claude', 'plugin', 'uninstall', legacy_id], undo=['claude', 'plugin', 'install', legacy_id])
-            update_claude_decisions_hook(journal, home / 'settings.json')
+            dedup_claude_decisions_hook(journal, home / 'settings.json')
         elif app == 'codex':
             codex_market = where['codex_market']
             journal.stage_dir(codex_market, stage_codex_marketplace)
@@ -331,13 +369,20 @@ def install(journal, where, apps, retire):
                 with tempfile.TemporaryDirectory(prefix='fleet-agy-') as tmp:
                     staged = Path(tmp) / NAME
                     stage_plugin_bundle(staged)
+                    shutil.rmtree(staged / 'hooks', ignore_errors=True)
                     journal.run(['agy', 'plugin', 'install', str(staged)], undo=['agy', 'plugin', 'uninstall', NAME])
             for legacy_name in LEGACY_AGY_PLUGINS:
                 if (home / 'plugins' / legacy_name).is_dir():
                     journal.run(['agy', 'plugin', 'uninstall', legacy_name])
+            dedup_antigravity_hooks(journal, home / 'hooks.json')
         elif app == 'opencode':
             for name in skills:
                 journal.replace(home / 'skills' / name, link=PLUGIN / 'skills' / name)
+            for agent in sorted((PLUGIN / 'agents').glob('*.md')):
+                journal.replace(home / 'agents' / agent.name, link=agent)
+            oc_hook = PLUGIN / 'hooks' / 'opencode-fleet.ts'
+            if oc_hook.is_file():
+                journal.replace(home / 'plugins' / 'fleet.ts', link=oc_hook)
             journal.replace(home / 'commands' / f'{NAME}.md', text=COMMAND)
             if retire:
                 journal.retire(home / 'commands' / 'pharos.md')

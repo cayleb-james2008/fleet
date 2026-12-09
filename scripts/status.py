@@ -103,15 +103,50 @@ def checks():
     else:
         links = [where['opencode'] / 'skills' / name for name in skills]
         linked = all(link.resolve() == (PLUGIN / 'skills' / link.name).resolve() for link in links)
+        agents_ok = all((where['opencode'] / 'agents' / a.name).resolve() == a.resolve()
+                        for a in sorted((PLUGIN / 'agents').glob('*.md')))
+        plugin_ok = (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve()
         server = str(PLUGIN / 'harness.py') in ''.join(read(where['opencode'] / n) for n in ('opencode.json', 'opencode.jsonc'))
-        yield 'opencode', linked and server, f'{len(skills)} skills linked, memory server set' if linked and server \
-            else ('skill links missing' if not linked else 'memory server missing from opencode.json')
+        oc_ok = linked and agents_ok and plugin_ok and server
+        oc_detail = (
+            f'{len(skills)} skills, 2 agents, hooks + memory server set' if oc_ok else
+            'skill links missing' if not linked else
+            'agent links missing' if not agents_ok else
+            'fleet plugin missing' if not plugin_ok else
+            'memory server missing from opencode.json'
+        )
+        yield 'opencode', oc_ok, oc_detail
     desktop = install.desktop_config(home)
     if not desktop.parent.is_dir():
         yield 'desktop', None, 'not installed'
     else:
         entry = (json.loads(read(desktop) or '{}').get('mcpServers') or {}).get(install.NAME)
         yield 'desktop', bool(entry), 'memory and library tools set (restart the app after updates)' if entry else 'tools not set'
+
+    hook_missing, hook_wired = [], []
+    if present['antigravity']:
+        if (where['antigravity'] / 'plugins' / install.NAME / 'hooks.json').is_file():
+            hook_wired.append('antigravity')
+        else:
+            hook_missing.append('antigravity')
+    if present['claude']:
+        enabled = json.loads(read(where['claude'] / 'settings.json') or '{}').get('enabledPlugins', {})
+        if (PLUGIN / 'hooks' / 'hooks.json').is_file() and enabled.get(install.PLUGIN_ID):
+            hook_wired.append('claude')
+        else:
+            hook_missing.append('claude')
+    if present['opencode']:
+        if (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve():
+            hook_wired.append('opencode')
+        else:
+            hook_missing.append('opencode')
+    if not hook_wired and not hook_missing:
+        yield 'hooks', None, 'no hook-capable apps installed'
+    else:
+        yield 'hooks', not hook_missing, (
+            'SessionStart + Stop wired in ' + ', '.join(hook_wired) if not hook_missing
+            else 'missing in: ' + ', '.join(hook_missing)
+        )
 
     config = hindsight_setup.load_config(hindsight_setup.paths())
     up = memory_up(config['url'])
@@ -159,6 +194,7 @@ def build_json_report():
         'checks': rows,
         'harnesses': harnesses,
         'memory': by_name.get('memory'),
+        'hooks': by_name.get('hooks'),
         'updates': by_name.get('updates'),
         'swarmUpstream': by_name.get('swarm_upstream'),
     }

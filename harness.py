@@ -25,6 +25,8 @@ def parser():
     sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK | drop N')
+    evo = commands.add_parser('evolve', help='Inspect or run the recursive self-improvement loop')
+    evo.add_argument('evolve_args', nargs=argparse.REMAINDER, help='status | run | rollback | install-timer')
     ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
     ui.add_argument('ui_args', nargs=argparse.REMAINDER, help='Arguments forwarded to fleet_pane/main.mjs')
     research = commands.add_parser('research', help='Check upstream sources or run the maintenance worker')
@@ -78,6 +80,8 @@ def main(argv=None):
             return 0
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
+        if args.command == 'evolve':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'evolve.py'), *args.evolve_args]).returncode
         if args.command in ('status', 'setup'):
             script = 'status.py' if args.command == 'status' else 'install.py'
             return subprocess.run([sys.executable, str(here / 'scripts' / script)]).returncode

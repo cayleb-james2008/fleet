@@ -28,6 +28,7 @@ class StatusTests(unittest.TestCase):
         done = self.run_script('status.py')
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertRegex(done.stdout, r'rules\s+MISSING')
+        self.assertRegex(done.stdout, r'hooks\s+MISSING')
         self.assertRegex(done.stdout, r'command\s+MISSING')
         self.assertIn('fleet setup', done.stdout)
 
@@ -40,6 +41,7 @@ class StatusTests(unittest.TestCase):
         out = self.run_script('status.py').stdout
         self.assertRegex(out, r'rules\s+ok')
         self.assertRegex(out, r'opencode\s+ok')
+        self.assertRegex(out, r'hooks\s+MISSING')  # fake agy/claude didn't copy plugin bundles
         self.assertRegex(out, r'command\s+ok')
         self.assertRegex(out, r'codex\s+MISSING')  # the fake CLI registered nothing, and status says so
 

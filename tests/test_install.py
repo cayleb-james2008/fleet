@@ -93,6 +93,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(manifest['exclude'], ['theirs', 'ultra-loop'])
         self.assertEqual(manifest['entries'], [{'path': '~/mine'}])
         self.assertIn('"action": "skill", "resource": "ultra-loop", "effect": "deny"', done.stdout)
+        self.assertTrue((self.home / '.config/opencode/agents/architect.md').is_symlink())
+        self.assertTrue((self.home / '.config/opencode/agents/verifier.md').is_symlink())
+        self.assertTrue((self.home / '.config/opencode/plugins/fleet.ts').is_symlink())
         calls = self.log.read_text()
         self.assertIn('codex plugin add fleet@fleet-local', calls)
         self.assertIn('agy plugin disable autonomy-core', calls)
@@ -142,7 +145,16 @@ class InstallTests(unittest.TestCase):
         (self.home / '.claude/settings.json').write_text(
             json.dumps({
                 'enabledPlugins': {old: True},
-                'hooks': {'SessionStart': [{'hooks': [{'command': '/usr/bin/python3 -I /home/u/Work/projects/unified-agent-harness/plugins/unified-agent-harness/scripts/decisions_hook.py'}]}]},
+                'hooks': {
+                    'PreToolUse': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'guard.py'}]}],
+                    'SessionStart': [{'hooks': [{'type': 'command', 'command': '/usr/bin/python3 -I /home/u/Work/projects/unified-agent-harness/plugins/unified-agent-harness/scripts/decisions_hook.py'}]}],
+                },
+            })
+        )
+        (self.home / '.gemini/config/hooks.json').write_text(
+            json.dumps({
+                'unified-guard': {'PreToolUse': [{'matcher': 'run_command', 'hooks': [{'command': 'guard.py'}]}]},
+                'stop-verification-gate': {'Stop': [{'command': 'stop_gate.py'}]},
             })
         )
         (self.home / '.codex/config.toml').write_text('[plugins."%s"]\nenabled = true\n' % old)
@@ -153,7 +165,13 @@ class InstallTests(unittest.TestCase):
         self.assertIn(f'claude plugin uninstall {old}', calls)
         self.assertIn(f'codex plugin remove {old}', calls)
         self.assertIn('agy plugin uninstall pharos', calls)
-        self.assertIn(str(SCRIPT.parent / 'decisions_hook.py'), (self.home / '.claude/settings.json').read_text())
+        claude_cfg = json.loads((self.home / '.claude/settings.json').read_text())
+        self.assertNotIn('unified-agent-harness', json.dumps(claude_cfg))
+        self.assertNotIn('SessionStart', claude_cfg.get('hooks', {}))
+        self.assertIn('PreToolUse', claude_cfg.get('hooks', {}))
+        ag_hooks = json.loads((self.home / '.gemini/config/hooks.json').read_text())
+        self.assertIn('unified-guard', ag_hooks)
+        self.assertNotIn('stop-verification-gate', ag_hooks)
 
 
     def test_a_failing_app_cli_is_reported_and_not_journalled_as_done(self):

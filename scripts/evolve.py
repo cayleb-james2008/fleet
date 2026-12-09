@@ -252,14 +252,23 @@ def collect(state):
 
 
 def lessons():
-    folder = state_dir() / 'lessons'
+    base = state_dir()
+    folder = base / 'lessons'
     folder.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in folder.glob('*.md') if p.is_file() and not p.is_symlink())[:20]
-    return files, [p.read_text(encoding='utf-8', errors='replace')[:1500] for p in files]
+    notes = [p.read_text(encoding='utf-8', errors='replace')[:1500] for p in files]
+    for extra, limit in (('top-lessons.md', 3000), ('proposals.md', 3000)):
+        path = base / extra
+        if path.is_file() and not path.is_symlink():
+            text = path.read_text(encoding='utf-8', errors='replace').strip()
+            if text:
+                notes.append(f'## {extra}\n{text[:limit]}')
+    return files, notes
 
 
-def pick_areas(history, count=2):
-    return sorted(CONFIG['areas'], key=lambda area: (history.get(area, ''), CONFIG['areas'].index(area)))[:count]
+def pick_areas(history, count=None):
+    limit = CONFIG.get('areas_per_run', 2) if count is None else count
+    return sorted(CONFIG['areas'], key=lambda area: (history.get(area, ''), CONFIG['areas'].index(area)))[:limit]
 
 
 # ---------------------------------------------------------------- judges

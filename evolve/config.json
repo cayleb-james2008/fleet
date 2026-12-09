@@ -1,5 +1,6 @@
 {
   "size_cap": 524000,
+  "areas_per_run": 3,
   "areas": [
     "build-and-verify",
     "orchestration",

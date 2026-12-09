@@ -69,6 +69,39 @@ class LessonsTest(unittest.TestCase):
         context = json.loads(out)['hookSpecificOutput']['additionalContext']
         self.assertIn('Name the file before editing it. Never two lines.', context)
 
+    def test_repeating_lesson_creates_evolve_note_and_mcp_tools_work(self):
+        self.run_lessons('add', 'Check return codes before reporting pass.')
+        lessons_dir = self.file.parent / 'lessons'
+        self.assertFalse(lessons_dir.exists() and list(lessons_dir.glob('auto-repeated-*.md')))
+        self.run_lessons('again', '1')
+        notes = list(lessons_dir.glob('auto-repeated-*.md'))
+        self.assertEqual(len(notes), 1)
+        self.assertIn('Check return codes before reporting pass.', notes[0].read_text(encoding='utf-8'))
+
+        # MCP tools: harness_context, lessons_list, lessons_record
+        (self.file.parent / 'decisions.md').write_text('# Decisions\n- Keep single checkout.\n', encoding='utf-8')
+        reqs = [
+            {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'harness_context', 'arguments': {'project': 'demo'}}},
+            {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'lessons_record', 'arguments': {'text': 'Verify real output after edits.'}}},
+            {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call', 'params': {'name': 'lessons_list', 'arguments': {}}},
+        ]
+        mcp_env = {**os.environ, 'HARNESS_RESEARCH_DISABLED': '1', 'HARNESS_NO_HINDSIGHT': '1'}
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / 'harness.py'), '--state', str(self.file.parent), 'mcp'],
+            input=''.join(json.dumps(r) + '\n' for r in reqs),
+            env=mcp_env, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        replies = {r['id']: r for r in map(json.loads, proc.stdout.splitlines())}
+        ctx = json.loads(replies[2]['result']['content'][0]['text'])
+        self.assertIn('Keep single checkout.', ctx['decisions'])
+        self.assertIn('Check return codes', ctx['top_lessons'])
+        rec = json.loads(replies[3]['result']['content'][0]['text'])
+        self.assertEqual(rec['count'], 1)
+        lst = json.loads(replies[4]['result']['content'][0]['text'])
+        self.assertTrue(any('Verify real output after edits.' in row['text'] for row in lst['lessons']))
+
 
 if __name__ == '__main__':
     unittest.main()

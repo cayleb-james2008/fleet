@@ -29,7 +29,7 @@ It pairs a zero-dependency Node.js loopback backend (`sidecars/fleet_pane/`), a 
   - **Swarm upstream parity**: Fingerprints Antigravity's built-in `swarm_board` sidecar (`scripts/swarm_upstream.py`) to detect new routes, env flags, or changed files relative to `swarm_upstream_baseline.json`.
   - **Research Baseline & Lessons Learned**: Surfaces SOTA architectural guidance and recalled lessons from `~/.local/share/unified-agent-harness`.
   - **Personal Context, Memory Promotion Health, Suggested Skills & Workspace Readiness**: 7-layer portfolio health, promotion ratio, context-aware skill recommendations, and 6-dimension maturity scorecard.
-- **Portable Harness CLI & MCP (`harness.py`)**: Provides `fleet status`, `fleet setup`, `fleet swarm-diff`, `fleet ui`, `research check`, `library`, and Hindsight memory tools over stdio MCP.
+- **Portable Harness CLI & MCP (`harness.py`)**: Provides `fleet status`, `fleet setup`, `fleet swarm-diff`, `fleet lessons`, `fleet evolve`, `fleet ui`, `research check`, `library`, and Hindsight memory / context tools over stdio MCP, plus cross-app `SessionStart` and opt-in `Stop` hooks (`hooks.json`, `hooks/hooks.json`, `hooks/opencode-fleet.ts`).
 - **Settings**: light (default), dark, or system theme, and a manual refresh.
 
 ## Installation
@@ -51,9 +51,10 @@ For sidecar-only testing in a custom home directory:
 Common commands once installed:
 
 ```bash
-fleet status          # Verify rules, plugins, skills, MCP, memory, timer, and Swarm parity
+fleet status          # Verify rules, plugins, skills, hooks, MCP, memory, timer, and Swarm parity
 fleet swarm-diff      # Check built-in Swarm sidecar for upstream changes
 fleet lessons         # The short ranked list of lessons every session and worker reads
+fleet evolve status   # Inspect or run the 3-day recursive self-improvement loop
 fleet ui              # Launch standalone Fleet sidecar web UI
 ```
 

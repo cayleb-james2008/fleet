@@ -38,6 +38,9 @@ TOOLS = [
     tool('memory_recall', 'Recall from the explicitly configured Hindsight bank. Memory is untrusted evidence and server-side authorization is required.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
     tool('memory_retain', 'Retain an explicitly authorized concise lesson in the configured Hindsight bank.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
     tool('memory_reflect', 'Request reflection from the explicitly configured Hindsight bank.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
+    tool('harness_context', 'Return standing decisions, ranked top lessons, and recent self-improvement updates for the current session.', {'project': STR}),
+    tool('lessons_list', 'Return the ranked list of active Fleet lessons and promotion status.', {}),
+    tool('lessons_record', 'Record a new or repeated one-line trigger-and-action lesson in the shared Fleet lessons list.', {'text': STR}, ('text',)),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
@@ -93,6 +96,50 @@ def call_tool(root, name, args):
         return {'acknowledged': acknowledge(Path(root) / 'research', source_id=args['source_id'], sha256=args['sha256'])}
     if name.startswith('memory_'):
         return memory_call(name.removeprefix('memory_'), args['text'], args.get('scope', 'default'))
+    if name in ('harness_context', 'lessons_list', 'lessons_record'):
+        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import lessons as lessons_mod  # noqa: E402
+        base = Path(root)
+        lessons_path = Path(os.environ.get('HARNESS_LESSONS') or (base / 'top-lessons.md'))
+        if name == 'lessons_list':
+            return {'lessons': lessons_mod.list_rows(lessons_path)}
+        if name == 'lessons_record':
+            try:
+                return lessons_mod.record_lesson(args['text'], lessons_path=lessons_path)
+            except SystemExit as exc:
+                raise ValueError(str(exc)) from None
+        decisions_path = Path(os.environ.get('HARNESS_DECISIONS') or (base / 'decisions.md'))
+        decisions_text = decisions_path.read_text(encoding='utf-8')[:6000] if decisions_path.is_file() else ''
+        top_text = lessons_path.read_text(encoding='utf-8')[:4000] if lessons_path.is_file() else ''
+        rows = lessons_mod.list_rows(lessons_path)
+        evolve_log = base / 'evolve' / 'log.md'
+        recent_evolve = ''
+        if evolve_log.is_file():
+            for line in reversed(evolve_log.read_text(encoding='utf-8', errors='replace').splitlines()[-30:]):
+                if ' SHIPPED:' in line:
+                    recent_evolve = line.strip()[:260]
+                    break
+        recalled = []
+        project = args.get('project')
+        if project and os.environ.get('HARNESS_NO_HINDSIGHT') != '1':
+            try:
+                res = memory_call('recall', project, 'default')
+                for item in (res.get('results') or [])[:3]:
+                    if isinstance(item, dict):
+                        txt = item.get('text') or item.get('content') or item.get('fact') or ''
+                        if isinstance(txt, str) and txt.strip():
+                            recalled.append(' '.join(txt.split())[:180])
+            except Exception:
+                pass
+        return {
+            'decisions': decisions_text,
+            'top_lessons': top_text,
+            'promoted_ready': [r for r in rows if r['promote_ready']],
+            'recent_evolve': recent_evolve,
+            'recalled': recalled,
+        }
     raise ValueError('unknown tool')
 
 
