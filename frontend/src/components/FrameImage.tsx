@@ -14,6 +14,7 @@ interface FrameImageProps {
   imgClassName?: string;
   priority?: "high" | "lazy" | "auto";
   compact?: boolean;
+  actionLabel?: string;
   onClick?: () => void;
   testId?: string;
 }
@@ -27,6 +28,7 @@ export function FrameImage({
   imgClassName,
   priority = "auto",
   compact = false,
+  actionLabel,
   onClick,
   testId,
 }: FrameImageProps) {
@@ -67,10 +69,10 @@ export function FrameImage({
           className,
         )}
       >
-        <ImageOff className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+        <ImageOff className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
         <div className="min-w-0 max-w-full space-y-0.5">
           <p className="text-[13px] font-medium text-ink">Preview unavailable</p>
-          <p className="truncate font-mono text-[12px] text-ink-3">{fileName}</p>
+          <p className="truncate font-mono text-[12px] text-ink-3 tabular-nums">{fileName}</p>
         </div>
         {!compact && (
           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
@@ -84,7 +86,7 @@ export function FrameImage({
                 setStatus("loading");
               }}
             >
-              <RefreshCw className="size-3.5" strokeWidth={1.5} />
+              <RefreshCw className="size-3.5 shrink-0" strokeWidth={1.5} />
               <span>Retry</span>
             </Button>
             <Button
@@ -94,7 +96,7 @@ export function FrameImage({
               className="fleet-press"
               onClick={() => openFileInAuxPane(path)}
             >
-              <ExternalLink className="size-3.5" strokeWidth={1.5} />
+              <ExternalLink className="size-3.5 shrink-0" strokeWidth={1.5} />
               <span>Open file</span>
             </Button>
           </div>
@@ -103,12 +105,12 @@ export function FrameImage({
     );
   }
 
-  return (
-    <div className={cn("relative overflow-hidden", className)}>
+  const frameContent = (
+    <>
       {status !== "loaded" && (
-        <div
+        <span
           aria-hidden="true"
-          className="absolute inset-0 animate-pulse bg-track/45"
+          className="absolute inset-0 bg-track/45"
         />
       )}
       <img
@@ -117,15 +119,36 @@ export function FrameImage({
         data-testid={testId}
         loading={priority === "lazy" ? "lazy" : undefined}
         fetchPriority={priority === "high" ? "high" : undefined}
-        onClick={onClick}
         onLoad={() => setStatus("loaded")}
         onError={handleError}
         className={cn(
           imgClassName,
           status === "loaded" ? "opacity-100" : "opacity-0",
-          "transition-opacity duration-150",
+          "transition-opacity duration-(--dur-press) ease-(--ease-house) motion-reduce:transition-none",
         )}
       />
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={actionLabel || alt}
+        className={cn(
+          "fleet-tr relative block cursor-pointer overflow-hidden bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          className,
+        )}
+      >
+        {frameContent}
+      </button>
+    );
+  }
+
+  return (
+    <div className={cn("relative overflow-hidden", className)}>
+      {frameContent}
     </div>
   );
 }

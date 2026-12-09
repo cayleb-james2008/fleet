@@ -73,7 +73,7 @@ const ProgressCircle = React.forwardRef<SVGSVGElement, ProgressCircleProps>(
     const { background, circle } = progressCircleVariants({ variant })
     return (
       <div
-        className={cx("relative")}
+        className={cx("relative shrink-0")}
         role="progressbar"
         aria-label="Progress circle"
         aria-valuenow={value}
@@ -116,7 +116,7 @@ const ProgressCircle = React.forwardRef<SVGSVGElement, ProgressCircleProps>(
                 "transition-colors ease-linear",
                 circle(),
                 showAnimation &&
-                  "transform-gpu transition-[stroke-dashoffset] duration-300 ease-in-out motion-reduce:transition-none",
+                  "transform-gpu transition-[stroke-dashoffset] duration-(--dur-swap) ease-(--ease-house) motion-reduce:transition-none",
               )}
             />
           ) : null}

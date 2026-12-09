@@ -10,6 +10,9 @@ Use these selectively for signature hero devices, interactive product showcases,
 |---|---|---|
 | **Magic UI** (`magicui.design`) | Kinetic bento tiles, marquee bands (max 1/page), border beams on active focal elements, globe/orbit visuals, animated beam connectors | Install via shadcn CLI (`npx shadcn@latest add "https://magicui.design/r/<name>.json"`) or inspect source; strip any `transition-all`, em-dashes, or hardcoded hex colors to match `tokens.css` |
 | **Aceternity UI** (`ui.aceternity.com`) | High-impact hero stages, 3D perspective cards, spotlight reveals, sticky scroll reveals, timeline/comparison slabs | Copy only the specific component needed; isolate client interactivity in leaf `'use client'` components; enforce `prefers-reduced-motion` |
+| **shadcn AI Elements** (`ai-elements` via `shadcn` registry) | Agent traces, reasoning accordions, tool-call status cards, streaming code blocks, prompt composers | Default for agent workspaces (`ergon`, `open-ro`, `fleet`); match app surface tokens |
+| **Animate UI** (`animate-ui.com`) | shadcn-compatible Motion primitives, spring tabs, animated icons, sliding badges | Copy-paste via shadcn CLI; always wrap in `<MotionConfig reducedMotion="user">` |
+| **SmoothUI** (`smoothui.dev`) | Tactile micro-interactions, dynamic-island pills, segmented controls, expandable cards | Use selectively for physical feedback (`ease-out` < 300ms, `scale(0.97)` press) |
 | **React Bits** (`reactbits.dev`) | Split-text / kinetic typography reveals, interactive backgrounds, cursor-reactive grids, magnetic / elastic micro-interactions | Prefer Motion/GSAP variants matching the page's single animation engine; audit bundle weight and mobile touch fallback |
 | **21st.dev** (`21st.dev`) | Vetted community blocks, pricing tables, interactive showcases, specialized controls | Search by functional role; replace placeholder copy/icons with real brand material and project icon family |
 | **Arc UI** (`uiarc.dev`, 147 Free MIT items via `ui-registry`) | Width-preserving `CopyButton`, `ConfirmMorph`, `HoldToConfirm`, `ActionSwap`, `ExpandingButtonGroup`, `ElasticSlider`, free sections | Run `ui-registry search <q>` -> `ui-registry vendor <ids> --dest <dir> --bridge-tokens house`; MIT core only (ignore Arc Pro); guide in `<packs>/packs/frontend-tools/arc-ui/SKILL.md` |
@@ -34,27 +37,18 @@ Use these selectively for signature hero devices, interactive product showcases,
   - **Three.js / React Three Fiber (`three`, `@react-three/fiber`, `@react-three/drei`)**: Custom product stages, procedural shaders, interactive camera rigs, `cobe` for lightweight WebGL globes.
   - **Spline (`@splinetool/react-spline`)**: Authored interactive 3D scenes when the brief has custom 3D assets; always lazy-load (`Suspense`) with a crisp static poster fallback and `IntersectionObserver` pause offscreen.
   - **Unicorn Studio (`unicorn.studio`)**: Layered WebGL scenes / interactive shaders exported cleanly with explicit GPU budget and reduced-motion static frame fallback.
-- **WebGL / Shader Sources:** Custom GLSL fragment shaders (Shadertoy-inspired / Book of Shaders noise, dither, glass refraction, grain), Three.js `ShaderMaterial` — cap DPR (`Math.min(window.devicePixelRatio, 2)`), pause when offscreen or tab hidden, and provide CSS fallback when WebGL is unavailable.
+- **WebGL / Shaders:** Custom GLSL shaders (noise, dither, refraction, grain), Three.js `ShaderMaterial` — cap DPR `min(dppx, 2)`, pause offscreen/hidden, keep CSS fallback.
 
-## 3. Live Visual Benchmarks & Inspiration
+## 3. Live Benchmarks
 
-Inspect live award-grade craft before locking composition when the brief calls for high visual ambition (never clone a layout verbatim; extract typography scale, spacing rhythm, pacing, and interactive signature ideas):
+Extract type scale, spacing rhythm, and interactive ideas (never clone verbatim) from `awwwards.com`, `godly.website`, and `lapa.ninja` via `chrome-devtools` or `search_web`.
 
-- **Awwwards** (`awwwards.com`) — kinetic typography, art direction, scroll choreography benchmarks.
-- **Godly** (`godly.website`) — modern developer/SaaS/product launch benchmarks, clean high-contrast dark & light compositions.
-- **Lapa Ninja** (`lapa.ninja`) — conversion-focused landing architecture, section pacing, clear value-prop framing.
+## 4. Raster & Brand Assets
 
-Browse live via shared `chrome-bridge` (`chrome-devtools` MCP) or `search_web` when needed.
+- **`chatgpt-image-gen` (Primary):** Custom hero photography, textures, and plates with C2PA intact. **Never Higgsfield Soul Cinema.**
+- **Existing brand material:** Capture from the client site or running app (`kit/capture`); never upscale thumbnails or invent fake UI boxes.
+- **Brand logos:** `simple-icons` / `cdn.simpleicons.org` or `devicon` — logos only, no category captions.
 
-## 4. Bespoke Visual & Raster Asset Sourcing
+## 5. Pending Visual Reference Threads
 
-- **`chatgpt-image-gen` (Primary raster asset path):** Use your ChatGPT image generation workflow (`chatgpt-image-gen` skill via shared Camoufox browser, saving byte-exact original PNGs with C2PA intact) for custom hero photography, editorial textures, product stills, and atmospheric plates. **Never use Higgsfield Soul Cinema.**
-- **Existing brand material:** Download real photos/SVGs from the client's existing site or product capture (`kit/capture` / Playwright shots of the running app). Never upscale low-res thumbnails; never invent fake screenshots out of `<div>` boxes.
-- **Brand / tech logos:** `simple-icons` / `cdn.simpleicons.org` or `devicon` — logos only, no category sub-labels underneath.
-
-## 5. Motion Graphics / OpenMotion Dynamic Sources & Pending Owner Reference Threads
-
-Chrome remote debugging was not enabled during consolidation, so both owner-flagged Threads references await either live inspection via `chrome-bridge` (`chrome-devtools` MCP) or pasted items/screenshots from the owner before extracting specific tools, prompts, or motion patterns:
-
-- **Motion Graphics / AI Video Editing / OpenMotion (`https://www.threads.com/share/BAZFCL6eUq`):** Pending owner paste or Chrome remote-debug inspection (`chrome-devtools`). Pair with `openmotion-director` / `hyperframes` for HTML/GSAP motion-graphic and AI video editing workflows once inspected.
-- **Frontend & Visual Reference Thread (`https://www.threads.com/share/BAXsj_5M9H`):** Pending owner paste or Chrome remote-debug inspection (`chrome-devtools`). When starting a site task where this reference applies, inspect it via `chrome-devtools` on the connected Chrome session if accessible, or ask the owner once in Step 1 if the thread requires login/paste.
+- `https://www.threads.com/share/BAZFCL6eUq` (Motion Graphics / OpenMotion) and `https://www.threads.com/share/BAXsj_5M9H` (Frontend Visuals): inspect via `chrome-devtools` or owner paste before applying.

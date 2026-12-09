@@ -17,7 +17,7 @@ export function HeaderBar({ title, statusLabel, statusVariant, onOpenSettings }:
     <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface px-3">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <PixelCrownLogo size={26} />
-        <h1 className="truncate text-[15px] font-medium tracking-[-0.01em] text-ink">
+        <h1 className="truncate text-[15px] font-medium tracking-[-0.02em] text-ink">
           {maskHome(title || "Fleet")}
         </h1>
       </div>

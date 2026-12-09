@@ -3,6 +3,17 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.2.0] - 2026-12-09
+
+### Highlights
+
+- **Unified Design Quad & Library Stack (`skills/house-frontend/`, `skills/ultra-design/`)**: Merged real official **Hallmark `2.0.0`**, **Impeccable `4.13.1`**, **Taste `2.5.1`**, and **Emil Kowalski (`emil-skills` 22-skill pack)** plus **Unslop `detect.js`** into [`design-quad.md`](skills/house-frontend/references/design-quad.md), paired with the Original Core + 2026 agent-ready UI and animation stack (`@base-ui/react`, COSS UI, Square UI, Cult UI, Kibo UI, Tremor Raw, Sonner, Vaul, Motion, `shadcn ai-elements`, Animate UI, SmoothUI, `@number-flow/react`, Arc UI MIT, Illos Free MIT, GSAP + Lenis, Magic/Aceternity/React Bits/21st.dev, `vgpu`/R3F).
+- **Fleet Sidecar & Live Web UI Unslop (`frontend/src/`)**: Eliminated all `detect.js` findings (`FrameImage.tsx` real button + static loading scrim), tightened display heading tracking (`-0.02em`), `65ch` prose measure, `tabular-nums`, `scale(0.97)` tactile press, `--transform-origin` popovers, unified modal/drawer backdrops, and dark-mode contrast fixes.
+
+### Verification
+
+- `detect.js` (`0 findings` across 44 files), `npm run build`, `npm run build:live-web`, `check:ui` (`gate 17/17`, `replay 5/5`), `test-live-web.mjs` (`8/8`), `python3 -m unittest discover -s tests`, `scripts/doctor.py`, `sidecars/fleet_pane` `npm test`, `agy plugin validate`, and `gitleaks`.
+
 ## [3.1.1] - 2026-12-09
 
 ### Highlights

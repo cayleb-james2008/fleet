@@ -34,6 +34,11 @@ button, a, [role="button"], input, select, textarea, summary {
   transform: scale(0.97);
 }
 
+[data-slot="popover-content"],
+[data-popup] {
+  transform-origin: var(--transform-origin, center);
+}
+
 /* Native range scrubber styling aligned with Square/Codex surface tokens */
 .fleet-range {
   -webkit-appearance: none;

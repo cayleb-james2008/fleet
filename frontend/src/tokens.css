@@ -457,7 +457,15 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
-  code, kbd, pre, .font-mono, .tabular-nums {
+  a {
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+  }
+  h1, h2, h3, h4 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  code, kbd, pre, .font-mono, .tabular-nums, table, th, td, [role="progressbar"] {
     font-variant-numeric: tabular-nums;
   }
 }

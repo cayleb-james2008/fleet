@@ -114,6 +114,8 @@ Every command, version and licence below comes from `starter/STACK.lock.md` (com
 
 `@base-ui/react`, `@radix-ui/*`, `@dnd-kit/*`, `tunnel-rat`, `react-use-measure`, `recharts`, `tailwind-variants`, `class-variance-authority`, `lucide-react`: declared dependencies of the libraries above. Do not add libraries beyond these without a reason written in `STACK.lock.md`. MUI, Chakra and Ant Design are not part of this stack.
 
+For the full **Original Core + 2026 Agent-Ready Component & Animation Stack** (`shadcn ai-elements`, `Animate UI`, `SmoothUI`, `@number-flow/react`, `Arc UI` MIT, `Illos Free` MIT, `GSAP` + `Lenis`, `Magic UI`, `Aceternity UI`, `React Bits`, `21st.dev`, `vgpu`/R3F), read [`references/design-quad.md`](design-quad.md).
+
 ## Traps found by the bench's render check (2026-11-10)
 
 - The Cult Dynamic Island inside a flow (`inline` on `src/chrome/Island.tsx`) grows upward from a short parent because its container is `items-end`; the inline wrapper overrides it to `items-start`. The palette input needs its own text and placeholder colour (`ink-button-fg`), because in dark the island is a light pill and the COSS input's token colours were measured at 1.63 to 1 on it.

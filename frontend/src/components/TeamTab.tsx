@@ -270,8 +270,8 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
       <section aria-labelledby="team-squad-heading" data-testid="team-squad" className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
           <div className="flex items-center gap-2">
-            <Users className="size-4 text-icon" strokeWidth={1.5} />
-            <h2 id="team-squad-heading" className="text-[14px] font-medium text-ink">
+            <Users className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+            <h2 id="team-squad-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
               Your squad
             </h2>
           </div>
@@ -337,7 +337,7 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
       {/* 3. Plain-English Updates Feed */}
       <section aria-labelledby="team-updates-heading" data-testid="team-updates" className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 px-0.5">
-          <h2 id="team-updates-heading" className="text-[14px] font-medium text-ink">
+          <h2 id="team-updates-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
             Updates
           </h2>
           <Button
@@ -358,7 +358,7 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
         <div className="flex items-center gap-2">
           <InputGroup className="min-w-0 flex-1">
             <InputGroupAddon align="inline-start">
-              <Search className="size-4 text-icon" strokeWidth={1.5} />
+              <Search className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
             </InputGroupAddon>
             <InputGroupInput
               ref={searchRef}
@@ -384,8 +384,8 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
               data-testid="team-filter-signal"
               onClick={() => setFeedFilter("signal")}
               className={cn(
-                "cursor-pointer rounded-[5px] px-2 py-1 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                feedFilter === "signal" ? "bg-surface text-ink shadow-raised" : "text-ink-2 hover:text-ink",
+                "fleet-tr cursor-pointer rounded-[5px] px-2 py-1 text-[12px] font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                feedFilter === "signal" ? "bg-raised text-ink shadow-raised" : "text-ink-2 hover:text-ink",
               )}
             >
               Signal
@@ -396,8 +396,8 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
               data-testid="team-filter-all"
               onClick={() => setFeedFilter("all")}
               className={cn(
-                "cursor-pointer rounded-[5px] px-2 py-1 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                feedFilter === "all" ? "bg-surface text-ink shadow-raised" : "text-ink-2 hover:text-ink",
+                "fleet-tr cursor-pointer rounded-[5px] px-2 py-1 text-[12px] font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+                feedFilter === "all" ? "bg-raised text-ink shadow-raised" : "text-ink-2 hover:text-ink",
               )}
             >
               All
@@ -457,14 +457,14 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
                   const shown = isLong && !isExpanded ? `${u.text.slice(0, 217).trimEnd()}…` : u.text;
                   return (
                     <div className="space-y-1">
-                      <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-ink">
+                      <p className="max-w-[65ch] whitespace-pre-wrap text-[14px] leading-relaxed text-ink">
                         {shown}
                       </p>
                       {isLong && (
                         <button
                           type="button"
                           onClick={() => setExpandedSeqs((prev) => ({ ...prev, [u.seq]: !isExpanded }))}
-                          className="cursor-pointer text-[12px] font-medium text-info-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                          className="cursor-pointer rounded-sm text-[12px] font-medium text-info-foreground underline-offset-3 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                         >
                           {isExpanded ? "Show less" : "Show full update"}
                         </button>
@@ -480,7 +480,7 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
                         key={`${shot.path}-${idx}`}
                         type="button"
                         onClick={() => onOpenFramePath(shot.path)}
-                        className="cursor-pointer overflow-hidden rounded-md bg-board p-1 text-left transition-colors hover:bg-track focus-visible:outline-2 focus-visible:outline-ring"
+                        className="fleet-press cursor-pointer overflow-hidden rounded-md bg-board p-1 text-left hover:bg-track focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       >
                         <FrameImage
                           swarmId={swarmId}
@@ -519,11 +519,11 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
             data-testid="team-graph-toggle"
             aria-expanded={graphOpen}
             onClick={() => setGraphOpen((v) => !v)}
-            className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+            className="fleet-tr flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
             <div className="flex items-center gap-2">
-              <Network className="size-4 text-icon" strokeWidth={1.5} />
-              <h2 id="team-graph-heading" className="text-[14px] font-medium text-ink">
+              <Network className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+              <h2 id="team-graph-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Communication map
               </h2>
               <span className="font-mono text-[12px] text-ink-3 tabular-nums">
@@ -538,10 +538,10 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
           {graphOpen && (
             <div className="border-t border-hairline p-3.5 space-y-2.5" data-testid="team-graph-body">
               <svg
-                viewBox="0 0 360 192"
+                viewBox="0 0 360 204"
                 role="img"
                 aria-label="Teammate mention graph"
-                className="w-full rounded-md border border-hairline bg-board"
+                className="w-full rounded-md bg-board"
               >
                 {graphLayout.edges.map((e) => (
                   <line
@@ -568,9 +568,9 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
                       strokeWidth={node.status === "working" ? 2 : 1.25}
                     />
                     <text
-                      y={24}
+                      y={27}
                       textAnchor="middle"
-                      className="fill-ink text-[10px] font-medium"
+                      className="fill-ink text-[12px] font-medium"
                     >
                       {node.name.slice(0, 14)}
                     </text>

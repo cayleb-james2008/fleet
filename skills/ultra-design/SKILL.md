@@ -85,9 +85,10 @@ Run Steps 1–2 once, then Steps 3–8 per version on distinct named axes (layou
 
 ## References & Kit
 
+- Design Quad & Library Stack Default (Hallmark 2.0 + Impeccable 4.13 + Taste 2.5 + Emil Kowalski 22-pack + Unslop): [`../house-frontend/references/design-quad.md`](../house-frontend/references/design-quad.md)
 - Anti-slop floor: [`references/anti-slop-floor.md`](references/anti-slop-floor.md)
 - Dynamic performative sourcing: [`references/dynamic-sources.md`](references/dynamic-sources.md)
 - Owner palette & background method: [`references/palette-owner.css`](references/palette-owner.css), [`references/method.md`](references/method.md)
 - Consolidated craft pack (on demand): `<packs>/packs/frontend-tools/{unslop-anything,hallmark,design-taste-frontend,impeccable}`
-- On-demand design extras: `<packs>/packs/frontend-extra/{antialgorithm,diagram-design,thumbnail-design,apple-design,mobile-native,taste}`
+- On-demand design extras: `<packs>/packs/frontend-extra/{antialgorithm,diagram-design,thumbnail-design,apple-design,mobile-native,emil-skills,emil-design-eng,taste}`
 - Verification kit: [`kit/vite-single-file.ts`](kit/vite-single-file.ts), [`kit/probe.mjs`](kit/probe.mjs), [`kit/replay.mjs`](kit/replay.mjs), [`kit/replay-cases.example.mjs`](kit/replay-cases.example.mjs)

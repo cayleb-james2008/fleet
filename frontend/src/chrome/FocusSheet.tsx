@@ -18,7 +18,7 @@ export type Slots = {
   Close: () => ReactNode;
 };
 
-const closeCls = "grid size-9 shrink-0 place-items-center rounded-lg text-icon transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-blue";
+const closeCls = "fleet-press grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg text-icon hover:bg-board hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
 
 const dialogSlots: Slots = {
   Title: MorphingDialogTitle,
@@ -53,7 +53,7 @@ export function FocusSheet({ thing, trigger, body, describedBy, blocked, radius 
           <button type="button" data-thing={thing} aria-describedby={describedBy} className={`${triggerClassName} cursor-pointer`}>{trigger}</button>
         </Drawer.Trigger>
         <Drawer.Portal>
-          <Drawer.Overlay className="fixed inset-0 z-50 bg-black/40" />
+          <Drawer.Overlay className="fixed inset-0 z-50 bg-(--backdrop)" />
           <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 flex h-full max-h-[96dvh] flex-col rounded-t-panel border-t border-hairline bg-surface text-ink focus-visible:outline-2 focus-visible:outline-ring">
             <Drawer.Handle className="mt-3 !h-1.5 !w-10 !bg-track" />
             <div className="min-h-0 flex-1 overflow-y-auto pb-24">{body(drawerSlots)}</div>

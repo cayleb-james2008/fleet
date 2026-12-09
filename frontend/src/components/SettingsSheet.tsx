@@ -70,7 +70,7 @@ export function SettingsSheet({ open, preference, onSelectTheme, onRefresh, onCl
     <div className="space-y-5 p-4">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 id="settings-title" className="text-[16px] font-medium text-ink">
+          <h2 id="settings-title" className="text-[16px] font-medium tracking-[-0.02em] text-balance text-ink">
             Settings
           </h2>
           <p className="text-[13px] text-ink-2">Appearance and connection</p>
@@ -106,9 +106,9 @@ export function SettingsSheet({ open, preference, onSelectTheme, onRefresh, onCl
                   role="radio"
                   aria-checked={checked}
                   data-id={id}
-                  className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink transition-colors"
+                  className="fleet-tr flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                 >
-                  <Icon className="size-3.5 text-icon" strokeWidth={1.5} />
+                  <Icon className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} />
                   <span>{label}</span>
                 </button>
               );
@@ -154,7 +154,7 @@ export function SettingsSheet({ open, preference, onSelectTheme, onRefresh, onCl
   return (
     <Drawer.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Drawer.Portal>
-        <Drawer.Overlay className="fixed inset-0 z-50 bg-ink/35" />
+        <Drawer.Overlay className="fixed inset-0 z-50 bg-(--backdrop)" />
         <Drawer.Content
           aria-describedby={undefined}
           className="fixed inset-x-0 bottom-0 z-50 rounded-t-panel border-t border-hairline bg-surface text-ink focus-visible:outline-2 focus-visible:outline-ring"

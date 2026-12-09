@@ -181,12 +181,12 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <Layers className="size-4 text-info-foreground" strokeWidth={1.5} />
-              <h2 id="harness-sync-heading" className="text-[14px] font-medium text-ink">
+              <Layers className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
+              <h2 id="harness-sync-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Synced everywhere
               </h2>
             </div>
-            <p className="text-[13px] text-ink-2">
+            <p className="max-w-[65ch] text-[13px] text-ink-2">
               Your rules and skills stay identical across every assistant.
             </p>
           </div>
@@ -255,12 +255,12 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <TrendingUp className="size-4 text-info-foreground" strokeWidth={1.5} />
-              <h2 id="harness-swarm-upstream-heading" className="text-[14px] font-medium text-ink">
+              <TrendingUp className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
+              <h2 id="harness-swarm-upstream-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Swarm upstream parity
               </h2>
             </div>
-            <p className="text-[13px] text-ink-2">
+            <p className="max-w-[65ch] text-[13px] text-ink-2">
               {maskHome(
                 swarmUpstream?.summary ||
                   "Watches Antigravity's built-in Swarm sidecar for upstream routes, flags, or UI changes.",
@@ -333,12 +333,12 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <Compass className="size-4 text-icon" strokeWidth={1.5} />
-              <h2 id="harness-baseline-heading" className="text-[14px] font-medium text-ink">
+              <Compass className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+              <h2 id="harness-baseline-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Research baseline
               </h2>
             </div>
-            <p className="text-[13px] text-ink-2">
+            <p className="text-[13px] text-ink-2 tabular-nums">
               {sota?.generatedAt
                 ? `Updated ${formatRelativeTime(sota.generatedAt) || sota.generatedAt}`
                 : "Grounded in current agent engineering standards"}
@@ -358,7 +358,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
 
         <ul className="space-y-1.5 text-[14px] text-ink">
           {highlights.map((line, i) => (
-            <li key={i} className="leading-snug text-ink-2">
+            <li key={i} className="max-w-[65ch] leading-snug text-ink-2">
               {line}
             </li>
           ))}
@@ -366,10 +366,10 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
 
         {sota?.baselinePrompt && (
           <details className="border-t border-hairline pt-2.5 text-[13px]">
-            <summary className="cursor-pointer font-medium text-ink select-none">
+            <summary className="cursor-pointer rounded-sm font-medium text-ink select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               Read full baseline
             </summary>
-            <p className="mt-2 whitespace-pre-wrap leading-relaxed text-ink-2">
+            <p className="mt-2 max-w-[65ch] whitespace-pre-wrap leading-relaxed text-ink-2">
               {maskHome(sota.baselinePrompt)}
             </p>
           </details>
@@ -384,12 +384,12 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <BookOpen className="size-4 text-icon" strokeWidth={1.5} />
-            <h2 id="harness-lessons-heading" className="text-[14px] font-medium text-ink">
+            <BookOpen className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+            <h2 id="harness-lessons-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
               Lessons learned
             </h2>
           </div>
-          <span className="text-[12px] text-ink-3">
+          <span className="text-[12px] text-ink-3 tabular-nums">
             <span className="font-mono tabular-nums">
               {state?.harnessSquared?.totalEntries ?? lessons.length}
             </span>{" "}
@@ -401,13 +401,13 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
           <ul className="divide-y divide-hairline">
             {lessons.slice(0, 5).map((entry) => (
               <li key={`${entry.domain}-${entry.slug}`} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
-                <p className="text-[14px] font-medium text-ink">{maskHome(entry.title)}</p>
-                <p className="text-[13px] text-ink-2">{maskHome(entry.lesson || entry.cue)}</p>
+                <p className="max-w-[65ch] text-[14px] font-medium text-ink">{maskHome(entry.title)}</p>
+                <p className="max-w-[65ch] text-[13px] text-ink-2">{maskHome(entry.lesson || entry.cue)}</p>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-ink-2">
+          <p className="max-w-[65ch] text-[13px] text-ink-2">
             Lessons captured from completed runs appear here automatically.
           </p>
         )}
@@ -423,16 +423,16 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
           <div className="space-y-0.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <FileText className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
-              <h2 id="harness-context-heading" className="text-[14px] font-medium text-ink">
+              <h2 id="harness-context-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Personal context
               </h2>
-              <Badge variant={contextPortfolio?.ok ? "success" : "secondary"} size="sm">
-                {`${contextPortfolio?.layersPresent ?? 0}/${contextPortfolio?.layersExpected ?? 7} layers · WORM`}
+              <Badge variant={contextPortfolio?.ok ? "success" : "secondary"} size="sm" className="tabular-nums">
+                {`${contextPortfolio?.layersPresent ?? 0}/${contextPortfolio?.layersExpected ?? 7} layers (read-only)`}
               </Badge>
             </div>
-            <p className="text-[13px] text-ink-2">
+            <p className="max-w-[65ch] text-[13px] text-ink-2 tabular-nums">
               {contextPortfolio?.synthesizedAt
-                ? `Updated ${formatRelativeTime(contextPortfolio.synthesizedAt) || contextPortfolio.synthesizedAt}${contextPortfolio.stale ? " · Stale" : " · Fresh"}`
+                ? `Updated ${formatRelativeTime(contextPortfolio.synthesizedAt) || contextPortfolio.synthesizedAt}${contextPortfolio.stale ? " (stale)" : " (fresh)"}`
                 : "7-layer read-only context across active projects and standards."}
             </p>
           </div>
@@ -456,7 +456,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
               aria-expanded={briefOpen}
               data-testid="harness-context-preview-toggle"
               onClick={() => setBriefOpen((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-[13px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm text-left text-[13px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <span>Living brief preview</span>
               <span className="shrink-0 text-icon" aria-hidden="true">
@@ -466,7 +466,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
             {briefOpen && (
               <p
                 data-testid="harness-context-preview-body"
-                className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-2"
+                className="max-w-[65ch] whitespace-pre-wrap text-[13px] leading-relaxed text-ink-2"
               >
                 {maskHome(contextPortfolio.briefPreview)}
               </p>
@@ -483,8 +483,8 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <TrendingUp className="size-4 text-icon" strokeWidth={1.5} />
-            <h2 id="harness-promotion-heading" className="text-[14px] font-medium text-ink">
+            <TrendingUp className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+            <h2 id="harness-promotion-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
               Memory promotion health
             </h2>
           </div>
@@ -496,18 +496,19 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Pill variant="secondary">
+          <Pill variant="secondary" className="tabular-nums">
             <span>
               Rate {promotionHealth ? `${(promotionHealth.promotionRate * 100).toFixed(1)}%` : "0.0%"}
             </span>
           </Pill>
-          <Pill variant={(promotionHealth?.pendingProposals || 0) > 0 ? "warning" : "secondary"}>
+          <Pill variant={(promotionHealth?.pendingProposals || 0) > 0 ? "warning" : "secondary"} className="tabular-nums">
             <span>{`${promotionHealth?.pendingProposals ?? 0} pending proposals`}</span>
           </Pill>
-          <Pill variant="secondary">
-            <span>
-              {`${promotionHealth?.taxonomyCounts?.capabilityUplift ?? 0} capability · ${promotionHealth?.taxonomyCounts?.encodedPreference ?? 0} preference`}
-            </span>
+          <Pill variant="secondary" className="tabular-nums">
+            <span>{`${promotionHealth?.taxonomyCounts?.capabilityUplift ?? 0} capability`}</span>
+          </Pill>
+          <Pill variant="secondary" className="tabular-nums">
+            <span>{`${promotionHealth?.taxonomyCounts?.encodedPreference ?? 0} preference`}</span>
           </Pill>
         </div>
       </section>
@@ -520,8 +521,8 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Wrench className="size-4 text-icon" strokeWidth={1.5} />
-            <h2 id="harness-recommended-skills-heading" className="text-[14px] font-medium text-ink">
+            <Wrench className="size-4 shrink-0 text-icon" strokeWidth={1.5} />
+            <h2 id="harness-recommended-skills-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
               Suggested skills for this swarm
             </h2>
           </div>
@@ -541,7 +542,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
                       {sk.kind}
                     </Badge>
                   </div>
-                  <p className="text-[13px] text-ink-2">{maskHome(sk.reason)}</p>
+                  <p className="max-w-[65ch] text-[13px] text-ink-2">{maskHome(sk.reason)}</p>
                 </div>
                 <Button
                   variant="outline"
@@ -558,7 +559,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
             ))}
           </ul>
         ) : (
-          <p className="text-[13px] text-ink-2">
+          <p className="max-w-[65ch] text-[13px] text-ink-2">
             Skill suggestions appear automatically when an active goal is matched against local skills.
           </p>
         )}
@@ -573,7 +574,7 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <BarChart3 className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
-            <h2 id="harness-maturity-heading" className="text-[14px] font-medium text-ink truncate">
+            <h2 id="harness-maturity-heading" className="text-[14px] font-medium tracking-[-0.02em] text-ink truncate">
               Workspace readiness
             </h2>
             {maturityScore?.workspace && (

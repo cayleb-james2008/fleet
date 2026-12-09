@@ -68,7 +68,7 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
   const trigger = (
     <div
       data-testid={`agent-row-${member.name}`}
-      className="flex w-full items-center justify-between gap-2.5 rounded-card px-2.5 py-2 text-left transition-colors hover:bg-board"
+      className="fleet-tr flex w-full items-center justify-between gap-2.5 rounded-card px-2.5 py-2 text-left hover:bg-board"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <RankAvatar name={member.name} role={member.role} size={30} />
@@ -99,10 +99,12 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
           <RankAvatar name={member.name} role={member.role} size={38} />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <slots.Title className="text-[16px] font-medium text-ink">{member.name}</slots.Title>
+              <slots.Title className="text-[16px] font-medium tracking-[-0.02em] text-balance text-ink">
+                {member.name}
+              </slots.Title>
               <Pill variant="secondary">{rankMeta.label}</Pill>
             </div>
-            <slots.Sub className="text-[13px] text-ink-2">
+            <slots.Sub className="text-[13px] text-ink-2 tabular-nums">
               {isWorking ? "Working right now" : "Standing by"}
               {lastActive ? ` (${lastActive})` : ""}
             </slots.Sub>
@@ -112,9 +114,9 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
       </div>
 
       <AnimatedGroup preset="slide" className="space-y-3">
-        <div className="rounded-card border border-hairline bg-board p-3">
+        <div className="rounded-card bg-board p-3">
           <p className="text-[12px] font-medium text-ink-2">Current focus</p>
-          <p className="mt-1 text-[14px] text-ink">{activity}</p>
+          <p className="mt-1 max-w-[65ch] text-[14px] leading-snug text-ink">{activity}</p>
         </div>
 
         <slots.Desc className="sr-only">
@@ -124,13 +126,13 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
         {recentUpdates.length > 0 && (
           <div className="space-y-2">
             <p className="text-[13px] font-medium text-ink">Recent updates</p>
-            <ul className="space-y-2">
+            <ul className="divide-y divide-hairline rounded-card bg-board px-3">
               {recentUpdates.map((u) => (
                 <li
                   key={u.seq}
-                  className="rounded-card border border-hairline bg-surface px-3 py-2 text-[13px] text-ink"
+                  className="py-2.5 text-[13px] text-ink"
                 >
-                  <p className="line-clamp-3 leading-relaxed">{u.text}</p>
+                  <p className="line-clamp-3 max-w-[65ch] leading-relaxed">{u.text}</p>
                   {u.when && (
                     <span className="mt-1 block font-mono text-[12px] text-ink-3 tabular-nums">
                       {u.when}
@@ -191,7 +193,7 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
       trigger={trigger}
       body={body}
       radius={9}
-      triggerClassName="block w-full text-left rounded-card cursor-pointer focus-visible:outline-2 focus-visible:outline-ring"
+      triggerClassName="block w-full text-left rounded-card cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     />
   );
 }

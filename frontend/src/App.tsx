@@ -200,7 +200,7 @@ export function App() {
               onClick={() => selectTab(t.id, false)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
               className={cn(
-                "relative flex h-10 cursor-pointer items-center gap-1.5 px-2.5 text-[14px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                "fleet-tr relative flex h-10 cursor-pointer items-center gap-1.5 px-2.5 text-[14px] font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
                 selected ? "text-ink" : "text-ink-2 hover:text-ink",
               )}
             >
@@ -258,8 +258,10 @@ export function App() {
               <div className="flex justify-center">
                 <PixelCrownLogo size={36} />
               </div>
-              <h2 className="text-[16px] font-medium text-ink">No active team in this chat</h2>
-              <p className="mx-auto max-w-sm text-[14px] text-ink-2">
+              <h2 className="text-[16px] font-medium tracking-[-0.02em] text-balance text-ink">
+                No active team in this chat
+              </h2>
+              <p className="mx-auto max-w-[46ch] text-[14px] leading-relaxed text-ink-2">
                 Start a goal with a team in the chat sidebar, and live progress, teammates, and visual updates will show here automatically.
               </p>
             </div>

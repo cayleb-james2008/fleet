@@ -92,6 +92,7 @@ These are his words, kept as he wrote them. Dates are 2026. Do not water them do
 
 | When | Read |
 |---|---|
+| Applying the merged **Hallmark 2.0 + Impeccable 4.13 + Taste 2.5 + Emil Kowalski + Unslop** quad & unified library list | `references/design-quad.md` |
 | Choosing parts, or wondering what a part really does | the bench: `starter/src/bench/` (one file per library group) |
 | Deriving an arrangement; the hero; the first fold; pairing libraries; deciding on a dock, island, instrument or lane | `references/composing.md` |
 | Installing or upgrading a library; a registry command did something odd | `references/stack.md` |
@@ -104,6 +105,4 @@ These are his words, kept as he wrote them. Dates are 2026. Do not water them do
 | Where a rule of his seems to clash with an older one | `references/reconcile.md` |
 | The house pieces' code | `starter/src/chrome/` and `starter/src/parts.tsx` |
 
-Consolidated craft tools sit on demand in `<packs>/packs/frontend-tools/` under this workflow: `unslop-anything` (detect.js), `hallmark` (sloplint.mjs), `impeccable` (craft-floor and impeccable CLI), and `design-taste-frontend` provide craft checks inside steps 3 to 8 and close step 8's fresh-agent polish pass; `ultra-design` owns marketing sites/redesigns and provides cross-app `<skills>/ultra-design/kit/probe.mjs` and `<skills>/ultra-design/kit/replay.mjs`; `build-and-verify` runs the end-to-end verified loop (`build-and-verify/references/interfaces.md`). Where external craft references disagree with this skill about parts, tokens, or fonts, this skill wins; where they are stricter about deterministic checks, the stricter check wins.
-
-On-demand UI & motion extras live in `<packs>/packs/frontend-extra/` (`apple-design`, `mobile-native`, `taste`).
+Consolidated craft tools live in `<packs>/packs/frontend-tools/` & `<packs>/packs/frontend-extra/` and are unified in [`references/design-quad.md`](references/design-quad.md): `hallmark` (`2.0.0`, `sloplint.mjs`), `impeccable` (`4.13.1`, `impeccable detect`/`shot`), `design-taste-frontend` (`2.5.1`), `emil-skills` (`emil-design-eng` 22-skill pack), and `unslop-anything` (`detect.js`, `0 findings` mandatory). `ultra-design` owns marketing sites/redesigns and provides `<skills>/ultra-design/kit/{probe,replay}.mjs`; `build-and-verify` runs the end-to-end verified loop (`build-and-verify/references/interfaces.md`). Where external craft references disagree with this skill about parts, tokens, or fonts, this skill wins; where they are stricter about deterministic checks, the stricter check wins.

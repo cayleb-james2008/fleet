@@ -122,8 +122,10 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MessageSquare className="size-4 text-warning-foreground" strokeWidth={1.5} />
-              <h2 className="text-[14px] font-medium text-ink">Needs your call</h2>
+              <MessageSquare className="size-4 shrink-0 text-warning-foreground" strokeWidth={1.5} />
+              <h2 className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
+                Needs your call
+              </h2>
             </div>
             <Badge variant="warning" className="font-mono tabular-nums">
               {needsInput.length}
@@ -137,13 +139,15 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
               return (
                 <div
                   key={item.id}
-                  className="pt-3 first:pt-0 space-y-2.5"
+                  className="py-3 first:pt-0 last:pb-0 space-y-2.5"
                 >
                   <div className="flex items-start gap-2.5">
                     <RankAvatar name={item.agent} size={26} />
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-medium text-ink">{item.agent}</p>
-                      <p className="mt-0.5 text-[14px] leading-snug text-ink-2">{item.summary}</p>
+                      <p className="mt-0.5 max-w-[65ch] text-[14px] leading-snug text-ink-2">
+                        {item.summary}
+                      </p>
                     </div>
                   </div>
                   <form
@@ -186,7 +190,7 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
           data-testid="progress-tasks-toggle"
           aria-expanded={tasksOpen}
           onClick={() => setTasksOpen((v) => !v)}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 p-3.5 text-left transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+          className="fleet-tr flex w-full cursor-pointer items-center justify-between gap-3 p-3.5 text-left hover:bg-board focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <ProgressCircle
@@ -201,12 +205,12 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
             </ProgressCircle>
 
             <div className="min-w-0 flex-1 space-y-1">
-              <h2 id="progress-goal-heading" className="line-clamp-2 text-[15px] font-medium leading-snug text-ink">
+              <h2 id="progress-goal-heading" className="line-clamp-2 max-w-[65ch] text-[15px] font-medium leading-snug tracking-[-0.02em] text-balance text-ink">
                 {goal || "Working on your goal"}
               </h2>
               <div className="flex items-center gap-2.5 flex-wrap">
                 {totalCount > 0 ? (
-                  <span className="inline-flex items-center gap-1 text-[12px] text-ink-2">
+                  <span className="inline-flex items-center gap-1 text-[12px] text-ink-2 tabular-nums">
                     <span className="font-mono tabular-nums">
                       <SlidingNumber value={doneCount} />
                     </span>
@@ -217,7 +221,7 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
                     <span>steps done</span>
                   </span>
                 ) : (
-                  <span className="text-[12px] text-ink-2">
+                  <span className="text-[12px] text-ink-2 tabular-nums">
                     {workingMembers.length > 0 ? `${workingMembers.length} active right now` : "Ready"}
                   </span>
                 )}
@@ -245,20 +249,20 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
             className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-3.5 py-2"
           >
             {contractTotal > 0 ? (
-              <Pill variant={contractPassed === contractTotal ? "success" : "secondary"}>
+              <Pill variant={contractPassed === contractTotal ? "success" : "secondary"} className="tabular-nums">
                 <span>
                   Checks {contractPassed}/{contractTotal}
                 </span>
               </Pill>
             ) : ledgerRows > 0 ? (
-              <Pill variant="secondary">
+              <Pill variant="secondary" className="tabular-nums">
                 <span>
                   Ledger {ledgerKept}/{ledgerRows} kept
                 </span>
               </Pill>
             ) : null}
-            <Pill variant={overlaps.length > 0 ? "warning" : "success"}>
-              <span>{overlaps.length > 0 ? `Overlap · ${overlaps.length}` : "No overlaps"}</span>
+            <Pill variant={overlaps.length > 0 ? "warning" : "success"} className="tabular-nums">
+              <span>{overlaps.length > 0 ? `Overlap (${overlaps.length})` : "No overlaps"}</span>
             </Pill>
             <Pill
               variant={
@@ -268,17 +272,18 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
                     ? "success"
                     : "secondary"
               }
+              className="tabular-nums"
             >
               <span>
                 {unverifiedDone.length > 0
-                  ? `Waiting cold check · ${unverifiedDone.length}`
+                  ? `Waiting cold check (${unverifiedDone.length})`
                   : snap.gateReadiness?.state === "ready"
                     ? "Cold-checked"
                     : "Cold check idle"}
               </span>
             </Pill>
             {economics && (
-              <Pill variant="secondary">
+              <Pill variant="secondary" className="tabular-nums">
                 <span>
                   {economics.costPerVerifiedUsd != null
                     ? `$${economics.costPerVerifiedUsd.toFixed(2)} / verified`
@@ -287,13 +292,13 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
               </Pill>
             )}
             {handsOff && (
-              <Pill variant="secondary">
+              <Pill variant="secondary" className="tabular-nums">
                 <span>{`Hands-off ${Math.round((handsOff.exceptionOnlyRatio || 0) * 100)}%`}</span>
               </Pill>
             )}
             {boundaryFlags.length > 0 && (
-              <Pill variant="warning">
-                <span>Boundary Alert · {boundaryFlags.length}</span>
+              <Pill variant="warning" className="tabular-nums">
+                <span>Boundary alert ({boundaryFlags.length})</span>
               </Pill>
             )}
           </div>
@@ -354,7 +359,7 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
       >
         {workingMembers.length > 0 && <BorderTrail size={60} />}
         <div className="flex items-center justify-between border-b border-hairline bg-board px-3.5 py-2">
-          <h2 id="happening-now-heading" className="text-[14px] font-medium text-ink">
+          <h2 id="happening-now-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
             Happening now
           </h2>
           <span className="font-mono text-[12px] text-ink-2 tabular-nums">
@@ -405,7 +410,7 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <ImageIcon className="size-4 shrink-0 text-info-foreground" strokeWidth={1.5} />
-              <h2 id="visual-progress-heading" className="text-[14px] font-medium text-ink">
+              <h2 id="visual-progress-heading" className="text-[14px] font-medium tracking-[-0.02em] text-balance text-ink">
                 Visual progress
               </h2>
               {formatFrameWhen(activeFrame) && (
@@ -468,7 +473,7 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
                     imgClassName="size-full object-contain bg-board"
                   />
                 </div>
-                <span className="absolute left-2 top-2 rounded-chip bg-surface/90 px-2 py-0.5 text-[12px] font-medium text-ink">
+                <span className="absolute left-2 top-2 rounded-chip border border-hairline bg-surface/95 px-2 py-0.5 text-[12px] font-medium text-ink">
                   Earlier
                 </span>
                 <span className="absolute right-2 top-2 rounded-chip bg-ink-button px-2 py-0.5 text-[12px] font-medium text-ink-button-fg">
@@ -492,9 +497,10 @@ export function ProgressTab({ snap, onRefresh, onOpenLightbox }: ProgressTabProp
                 path={activeFrame.path}
                 version={activeFrame.mtimeMs || activeFrame.seq}
                 alt={maskHome(activeFrame.caption || "Live progress screenshot")}
+                actionLabel={`Open viewer for ${maskHome(activeFrame.caption || "live progress screenshot")}`}
                 priority="high"
                 testId="progress-live-preview-img"
-                className="size-full cursor-pointer"
+                className="size-full rounded-md"
                 imgClassName="size-full object-contain"
                 onClick={() => onOpenLightbox(activeIdx)}
               />

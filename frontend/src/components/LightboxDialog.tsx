@@ -144,14 +144,16 @@ export function LightboxDialog({ swarmId, frames, messages, activeIndex, onStep,
           <div className="flex items-center justify-between gap-3 border-b border-hairline bg-surface px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
               {frame.agent && <RankAvatar name={frame.agent} size={22} />}
-              <h1 id="lightbox-title" className="truncate text-[14px] font-medium text-ink">
+              <h1 id="lightbox-title" className="truncate text-[14px] font-medium tracking-[-0.02em] text-ink">
                 {frame.agent || "Preview"}
               </h1>
-              <span className="text-[12px] text-ink-3">
+              <span className="text-[12px] text-ink-3 tabular-nums">
                 <span className="font-mono tabular-nums">{validIdx + 1}</span> of{" "}
                 <span className="font-mono tabular-nums">{frames.length}</span>
               </span>
-              {timestamp && <span className="text-[12px] text-ink-2">{timestamp}</span>}
+              {timestamp && (
+                <span className="font-mono text-[12px] text-ink-2 tabular-nums">{timestamp}</span>
+              )}
             </div>
             <Button
               variant="ghost"
@@ -171,8 +173,9 @@ export function LightboxDialog({ swarmId, frames, messages, activeIndex, onStep,
               version={frame.mtimeMs || frame.seq}
               alt={caption}
               priority="high"
+              actionLabel={zoomed ? `Zoom out: ${caption}` : `Zoom in: ${caption}`}
               onClick={() => setZoomed((z) => !z)}
-              className="cursor-pointer rounded-card border border-hairline"
+              className="rounded-card border border-hairline"
               imgClassName={
                 zoomed
                   ? "max-h-none max-w-none rounded-card object-contain"
