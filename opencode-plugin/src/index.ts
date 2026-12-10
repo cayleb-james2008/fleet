@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
+import { Plugin } from "@opencode/plugin";
 
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
 const FLEET_ROOT = dirname(dirname(dirname(realpathSync(fileURLToPath(import.meta.url)))));
@@ -135,7 +136,7 @@ async function seedSwarm(ctx: any, cwd: string): Promise<void> {
   }
 }
 
-export default {
+export default Plugin.define({
   id: "fleet",
   async setup(ctx: any) {
     try {
@@ -233,4 +234,4 @@ export default {
     (globalThis as any)[GLOBAL_KEY] = stop;
     return stop;
   },
-};
+});
