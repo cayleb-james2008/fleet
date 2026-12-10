@@ -143,6 +143,24 @@ def fetch_messages(base: str, password: str, sid: str, limit: int | None = None)
     return msgs
 
 
+def fetch_active_ids(base: str, password: str) -> set[str] | None:
+    try:
+        page = _get_json(base, password, "/api/session/active")
+    except Exception:
+        return None
+    data = page.get("data") if isinstance(page, dict) else page
+    if isinstance(data, dict):
+        return {str(k) for k in data.keys() if SESSION_ID_RE.match(str(k))}
+    if isinstance(data, list):
+        out: set[str] = set()
+        for item in data:
+            sid = str(item.get("id") if isinstance(item, dict) else item or "")
+            if SESSION_ID_RE.match(sid):
+                out.add(sid)
+        return out
+    return None
+
+
 class HttpFetcher:
     def __init__(self, base: str, pw: str):
         self.base = base
@@ -153,6 +171,9 @@ class HttpFetcher:
 
     def fetch_messages(self, sid: str) -> list[dict]:
         return fetch_messages(self.base, self.pw, sid)
+
+    def active_ids(self) -> set[str] | None:
+        return fetch_active_ids(self.base, self.pw)
 
 
 def model_str(session: dict) -> str:
@@ -465,6 +486,13 @@ def _redact(line: str) -> str:
     return _REDACT_RE.sub(repl, line)
 
 
+_HOME_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.:/-])(?:/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+)")
+
+
+def _mask_home(text: str) -> str:
+    return _HOME_PATH_RE.sub("~", str(text or ""))
+
+
 def _one_line(text: str, limit: int) -> str:
     out = re.sub(r"\s+", " ", str(text or "")).strip()
     if len(out) > limit:
@@ -487,8 +515,9 @@ def _tool_summary_impl(name: str, inp: dict) -> str:
     base = Path(path).name if path else ""
     if name in ("execute", "shell", "bash", "terminal", "run"):
         code = s("code", "command", "CommandLine", "cmd")
-        # Unwrap Code Mode shell wrappers so the summary names the actual
-        # command, not the boilerplate around it.
+        if not code.strip():
+            return "Running Code Mode" if name == "execute" else name
+        # Unwrap Code Mode shell/file/agent helpers so summaries show the real action.
         wrapped = (
             re.search(r"command\s*:\s*`([^`]*)`", code, re.S)
             or re.search(r'command\s*:\s*"([^"]*)"', code)
@@ -496,6 +525,18 @@ def _tool_summary_impl(name: str, inp: dict) -> str:
         )
         if wrapped:
             code = wrapped.group(1)
+        else:
+            file_call = re.search(
+                r'''tools\.(read|write|edit)\s*\(\s*\{[^}]*?\bpath\s*:\s*(?:[A-Za-z_]\w*\s*\+\s*)?['"`]([^'"`\n]+)['"`]''',
+                code,
+                re.S,
+            )
+            if file_call:
+                verb = file_call.group(1).capitalize()
+                target = Path(file_call.group(2)).name or file_call.group(2)
+                return _one_line(f"{verb} {target}", 110)
+            if re.search(r"\bagent(?:\.start)?\s*\(", code):
+                return "Delegate via Code Mode"
         line = ""
         for part in code.splitlines():
             if part.strip():
@@ -682,21 +723,23 @@ def terminalize_steps(steps: list[dict], *, busy: bool, updated_ms: int) -> list
     return out
 
 
-def derive_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None) -> bool:
+def derive_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None, *, active: bool | None = None) -> bool:
     if (session.get("time") or {}).get("archived"):
         return False
+    if active is False:
+        return False
     if not messages:
-        return is_busy(session)
+        return True if active is True else is_busy(session)
     for msg in reversed(messages):
         kind = _msg_kind(msg)
         if kind == "user":
             # A trailing user prompt with the session already idle (idle
-            # timestamp set, or untouched for 10m) means the agent died
-            # before replying — not working forever.
+            # timestamp set, not active, or untouched for 10m) means the agent
+            # stopped before replying — not working forever.
             times = session.get("time") or {}
-            if times.get("idle") and not is_busy(session):
+            if times.get("idle") and not is_busy(session) and active is not True:
                 return False
-            if now_ms is not None and now_ms - _session_updated_ms(session) > 10 * 60 * 1000:
+            if now_ms is not None and now_ms - _session_updated_ms(session) > 10 * 60 * 1000 and active is not True:
                 return False
             return True
         if kind == "idle":
@@ -709,33 +752,36 @@ def derive_busy(session: dict, messages: list[dict] | None, now_ms: int | None =
         if str(_unfold(msg).get("finish") or "") == "tool-calls":
             return True
         return False
-    return is_busy(session)
+    return True if active is True else is_busy(session)
 
 
-def effective_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None) -> bool:
-    """Message-derived busy, converged with the JS bridge's session-clock busy.
-
-    A trailing user message already decided idle by derive_busy (idle
-    timestamp or >10m untouched) stays idle even if a stale busy timestamp
-    lingers; a final-text tail with the clock still busy counts busy until
-    the idle timestamp lands — the same point the JS idle event fires.
-    """
+def effective_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None, *, active: bool | None = None) -> bool:
+    """Message-derived busy, converged with the JS bridge's session-clock busy."""
     if (session.get("time") or {}).get("archived"):
         return False
-    if derive_busy(session, messages, now_ms):
+    if active is False:
+        return False
+    if active is True:
+        return True
+    if derive_busy(session, messages, now_ms, active=active):
         return True
     if messages and _msg_kind(messages[-1]) == "user":
         return False
     return is_busy(session)
 
 
-def _transcript_conflicts(root: Path, sid: str, session: dict) -> bool:
-    """On-disk transcript disagrees with the session clock (fetch taken
-    mid-transition and skipped since): caller should refetch."""
+def _transcript_conflicts(root: Path, sid: str, session: dict, *, active: bool | None = None, now_ms: int | None = None) -> bool:
+    """On-disk transcript disagrees with live active/clock state: caller should refetch."""
+    busy_clock = active if active is not None else is_busy(session)
+    stale_idle = (
+        active is False
+        or ((session.get("time") or {}).get("idle") and not is_busy(session))
+        or (active is None and now_ms is not None and now_ms - _session_updated_ms(session) > 10 * 60 * 1000)
+    )
     state = _transcript_state(root, sid)
-    if state == "terminal" and is_busy(session):
+    if state == "terminal" and busy_clock:
         return True
-    if state == "working" and not is_busy(session) and (session.get("time") or {}).get("idle"):
+    if state in ("working", "other") and not busy_clock and stale_idle:
         return True
     return False
 
@@ -826,7 +872,8 @@ def _load_board(board_path: Path) -> dict:
 
 
 def _board_additions(group_sessions: list[dict], names: dict[str, str], root_id: str,
-                     messages_by_id: dict[str, list[dict] | None], coord_name: str, now_ms: int | None = None) -> list[dict]:
+                     messages_by_id: dict[str, list[dict] | None], coord_name: str, now_ms: int | None = None,
+                     active_ids: set[str] | None = None) -> list[dict]:
     candidates: list[tuple[int, str, dict]] = []
     for session in group_sessions:
         sid = str(session.get("id") or "")
@@ -834,24 +881,25 @@ def _board_additions(group_sessions: list[dict], names: dict[str, str], root_id:
         if not msgs:
             continue
         name = names.get(sid) or "agent"
+        active = (sid in active_ids) if active_ids is not None else None
         if sid != root_id:
             prompt = _first_user_text(msgs)
             if prompt:
                 created = int((session.get("time") or {}).get("created") or _msg_created_ms(msgs[0]))
                 candidates.append((created, f"oc-dispatch-{sid}", {
                     "agent": coord_name,
-                    "text": f"@{name} {_one_line(_redact(prompt), 200)}",
+                    "text": f"@{name} {_one_line(_mask_home(_redact(prompt)), 200)}",
                     "kind": "brief",
                     "request_id": f"oc-dispatch-{sid}",
                     "_time_ms": created,
                 }))
-            if not effective_busy(session, msgs, now_ms):
+            if not effective_busy(session, msgs, now_ms, active=active):
                 final = _last_final(msgs)
                 if final:
                     mid, text, completed = final
                     candidates.append((completed, f"oc-done-{sid}-{mid}", {
                         "agent": name,
-                        "text": _one_line(_redact(text), 300) or "Finished its task.",
+                        "text": _one_line(_mask_home(_redact(text)), 300) or "Finished its task.",
                         "kind": "update",
                         "request_id": f"oc-done-{sid}-{mid}",
                         "_time_ms": completed,
@@ -862,7 +910,7 @@ def _board_additions(group_sessions: list[dict], names: dict[str, str], root_id:
                 mid, text, completed = final
                 candidates.append((completed, f"oc-root-{mid}", {
                     "agent": name,
-                    "text": _one_line(_redact(text), 300) or "Update.",
+                    "text": _one_line(_mask_home(_redact(text)), 300) or "Update.",
                     "kind": "update",
                     "request_id": f"oc-root-{mid}",
                     "_time_ms": completed,
@@ -872,7 +920,8 @@ def _board_additions(group_sessions: list[dict], names: dict[str, str], root_id:
 
 
 def _sync_board(root: Path, root_id: str, group_sessions: list[dict], names: dict[str, str],
-                messages_by_id: dict[str, list[dict] | None], state: dict, now_ms: int | None = None) -> tuple[int, bool]:
+                messages_by_id: dict[str, list[dict] | None], state: dict, now_ms: int | None = None,
+                active_ids: set[str] | None = None) -> tuple[int, bool]:
     swarm_dir = root / "brain" / root_id / ".system_generated" / "swarm"
     board_path = swarm_dir / "board.jsonl"
     boards = state.setdefault("boards", {})
@@ -888,7 +937,7 @@ def _sync_board(root: Path, root_id: str, group_sessions: list[dict], names: dic
         boards[root_id] = board
     coord_name = names.get(root_id) or "coordinator"
     changed = False
-    for cand in _board_additions(group_sessions, names, root_id, messages_by_id, coord_name, now_ms):
+    for cand in _board_additions(group_sessions, names, root_id, messages_by_id, coord_name, now_ms, active_ids=active_ids):
         rid = cand["request_id"]
         if rid in board["seen"]:
             continue
@@ -911,6 +960,7 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
     state = state if state is not None else new_sync_state()
     fetched = state.setdefault("fetched_updated", {})
     sessions = fetcher.sessions()
+    active_ids = fetcher.active_ids() if hasattr(fetcher, "active_ids") else None
     by_all: dict[str, dict] = {}
     for s in sessions:
         sid = str(s.get("id") or "")
@@ -923,22 +973,18 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
     writes = 0
     messages_by_id: dict[str, list[dict] | None] = {}
     fetch_window_ms = MESSAGE_FETCH_WINDOW_HOURS * 3600 * 1000
-    # Per-cycle fetch budget: live sessions (busy or touched within the hour)
-    # refresh first, then a bounded batch of backlog sessions. Without this a
-    # cold start fetches hundreds of histories before members/GC/board land.
     urgent: list[tuple[int, str, dict, int]] = []
     backlog: list[tuple[int, str, dict, int]] = []
     for sid, session in kept.items():
         messages_by_id[sid] = None
         upd = _session_updated_ms(session)
-        if fetched.get(sid) == upd and not _transcript_conflicts(root, sid, session):
+        active = (sid in active_ids) if active_ids is not None else None
+        if fetched.get(sid) == upd and not _transcript_conflicts(root, sid, session, active=active, now_ms=now_ms):
             continue
-        # First sight after a restart: also refetch when the on-disk transcript
-        # is missing or ends mid-turn while the session itself is idle.
         tstate = _transcript_state(root, sid) if sid not in fetched else "other"
-        if is_busy(session) or now_ms - upd <= 3600 * 1000:
+        if active is True or is_busy(session) or now_ms - upd <= 3600 * 1000:
             urgent.append((upd, sid, session, upd))
-        elif now_ms - upd <= fetch_window_ms or tstate in ("missing", "working"):
+        elif now_ms - upd <= fetch_window_ms or tstate in ("missing", "working", "other"):
             backlog.append((upd, sid, session, upd))
     urgent.sort(key=lambda c: -c[0])
     backlog.sort(key=lambda c: -c[0])
@@ -954,15 +1000,28 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
             continue
         messages_by_id[sid] = msgs
         fetched[sid] = upd
-        steps = terminalize_steps(steps_from_messages(msgs), busy=derive_busy(session, msgs, now_ms), updated_ms=upd)
+        active = (sid in active_ids) if active_ids is not None else None
+        busy_now = derive_busy(session, msgs, now_ms, active=active)
+        steps = terminalize_steps(
+            steps_from_messages(msgs),
+            busy=busy_now,
+            updated_ms=upd,
+        )
+        tpath = root / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+        if not steps and not busy_now and _transcript_state(root, sid) in ("working", "other"):
+            try:
+                existing_steps = [json.loads(ln) for ln in tpath.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+            except (OSError, ValueError):
+                existing_steps = []
+            steps = terminalize_steps(existing_steps, busy=False, updated_ms=upd)
         if steps:
             payload = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in steps)
-            tpath = root / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
             if write_if_changed(tpath, payload):
                 writes += 1
-    # Busy = message-derived OR session-clock busy, matching the JS bridge
-    # (session.status events / time.busy>idle seed) so both writers converge.
-    busy_by_id = {sid: effective_busy(s, messages_by_id.get(sid), now_ms) for sid, s in kept.items()}
+    busy_by_id = {
+        sid: effective_busy(s, messages_by_id.get(sid), now_ms, active=(sid in active_ids) if active_ids is not None else None)
+        for sid, s in kept.items()
+    }
     grouped = _group_sessions(kept, by_all)
     board_heads: dict[str, int] = {}
     names_by_root: dict[str, dict[str, str]] = {}
@@ -970,32 +1029,57 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
         used: set[str] = set()
         names = {str(s.get("id") or ""): name_for(s, used) for s in ordered}
         names_by_root[root_id] = names
-        head, board_changed = _sync_board(root, root_id, ordered, names, messages_by_id, state, now_ms)
+        head, board_changed = _sync_board(root, root_id, ordered, names, messages_by_id, state, now_ms, active_ids=active_ids)
         board_heads[root_id] = head
         if board_changed:
             writes += 1
     groups = build_groups(kept, by_all, busy_by_id, board_heads)
+    plans_cache = state.setdefault("plans", {})
     for root_id, doc in groups.items():
         if write_group(root, root_id, doc):
             writes += 1
         for sid in doc["_session_ids"]:
             if sid != root_id:
                 remove_ghost(root, sid)
-        # Plan from the root's latest todowrite (only when root messages were fetched).
+        ppath = root / "brain" / root_id / ".system_generated" / "swarm" / "plan.json"
         root_msgs = messages_by_id.get(root_id)
-        if root_msgs is not None:
-            plan = plan_from_messages(root_msgs)
-            ppath = root / "brain" / root_id / ".system_generated" / "swarm" / "plan.json"
-            if plan:
-                payload = json.dumps({"title": doc["title"], "tasks": plan["tasks"]}, indent=1, ensure_ascii=False) + "\n"
-                if write_if_changed(ppath, payload):
-                    writes += 1
-            elif ppath.exists():
-                # Todowrite scrolled out of the fetched tail: clear the stale
-                # plan instead of showing old tasks forever. (plan.json in an
-                # OpenCode brain dir is only ever written by this poller.)
-                ppath.unlink()
+        todo_plan = plan_from_messages(root_msgs) if root_msgs is not None else None
+        if todo_plan:
+            plans_cache[root_id] = todo_plan
+            payload = json.dumps({"title": doc["title"], "goal": doc["title"], "tasks": todo_plan["tasks"]}, indent=1, ensure_ascii=False) + "\n"
+            if write_if_changed(ppath, payload):
                 writes += 1
+        elif root_id in plans_cache:
+            # Preserve last seen todowrite plan when it scrolls past MESSAGE_TAIL_LIMIT.
+            payload = json.dumps({"title": doc["title"], "goal": doc["title"], "tasks": plans_cache[root_id]["tasks"]}, indent=1, ensure_ascii=False) + "\n"
+            if write_if_changed(ppath, payload):
+                writes += 1
+        elif len(doc["_session_ids"]) > 1:
+            # No todowrite yet: synthesize truthful workstreams from dispatched workers.
+            has_existing_tasks = False
+            if ppath.exists():
+                try:
+                    existing_plan = json.loads(ppath.read_text(encoding="utf-8"))
+                    has_existing_tasks = bool(isinstance(existing_plan, dict) and existing_plan.get("tasks"))
+                except (OSError, ValueError):
+                    has_existing_tasks = False
+            if not has_existing_tasks:
+                workstreams = []
+                for sid in doc["_session_ids"]:
+                    if sid == root_id:
+                        continue
+                    ws_session = kept.get(sid) or by_all.get(sid) or {}
+                    wname = doc["_names"].get(sid) or "worker"
+                    wbusy = bool(busy_by_id.get(sid, False))
+                    w_msgs = messages_by_id.get(sid)
+                    w_err = bool(w_msgs and _unfold(w_msgs[-1]).get("error"))
+                    w_status = "running" if wbusy else ("blocked" if w_err else "done")
+                    w_title = _one_line(_mask_home(_redact(str(ws_session.get("title") or wname))), 120)
+                    workstreams.append({"id": sid, "title": w_title, "owner": wname, "status": w_status})
+                if workstreams:
+                    payload = json.dumps({"title": doc["title"], "goal": doc["title"], "workstreams": workstreams}, indent=1, ensure_ascii=False) + "\n"
+                    if write_if_changed(ppath, payload):
+                        writes += 1
     gc = gc_stale(root, set(kept.keys()), now_ms, fetched_ids=set(by_all.keys()))
     return len(groups), writes, gc
 

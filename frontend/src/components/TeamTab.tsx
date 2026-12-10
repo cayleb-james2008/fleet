@@ -196,10 +196,12 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
           badges.push({ label: "Verified", variant: "success" });
         }
 
+        const target = isBrief && Array.isArray(m.mentions) && m.mentions.length > 0 ? m.mentions[0] : "";
         return {
           seq: m.seq,
           agent: m.agent || "team",
           role,
+          target,
           when: formatRelativeTime(m.ts) || m.time,
           text: cleaned.text,
           shots: cleaned.shots,
@@ -217,6 +219,7 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
         (u) =>
           u.text.toLowerCase().includes(q) ||
           u.agent.toLowerCase().includes(q) ||
+          u.target.toLowerCase().includes(q) ||
           u.shots.some((s) => (s.caption || s.fileName).toLowerCase().includes(q)),
       )
       .slice(0, 25);
@@ -438,6 +441,11 @@ export function TeamTab({ snap, onRefresh, onOpenFramePath }: TeamTabProps) {
                   <div className="flex min-w-0 items-center gap-2">
                     <RankAvatar name={u.agent} role={u.role} size={22} />
                     <span className="truncate text-[13px] font-medium text-ink">{u.agent}</span>
+                    {u.target && (
+                      <Badge variant="secondary" size="sm" className="font-mono">
+                        @{u.target}
+                      </Badge>
+                    )}
                     {u.badges.map((b) => (
                       <Badge key={b.label} variant={b.variant} size="sm">
                         {b.label}

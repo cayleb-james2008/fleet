@@ -1147,7 +1147,7 @@ export function summarizeTranscript(appData, conv) {
           a.inputTokens += inp;
           a.cacheReadTokens += cac;
           a.outputTokens += out;
-          a.lastContextTokens = inp + cac;
+          if (inp + cac > 0) a.lastContextTokens = inp + cac;
           addByModel(a, rawModel || a.model || 'unknown', inp, cac, out);
         }
         return;
@@ -1194,7 +1194,7 @@ export function summarizeTranscript(appData, conv) {
         a.inputTokens += inp;
         a.cacheReadTokens += cac;
         a.outputTokens += out;
-        if (inp + cac > 0 || remBytes <= 12 * 1024) a.lastContextTokens = inp + cac;
+        if (inp + cac > 0) a.lastContextTokens = inp + cac;
         addByModel(a, stepModel, inp, cac, out);
       }
     },

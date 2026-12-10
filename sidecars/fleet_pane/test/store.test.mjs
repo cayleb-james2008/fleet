@@ -2343,11 +2343,11 @@ test('reconcileOperatorOps verifies via board/members/plan, handles ERROR_MESSAG
   }
 });
 
-test('summaryMetaCache maintains LRU=64 index, lightweight summary path, and extended SwarmSummary fields', () => {
-  const dir = makeScratchDir('lru64-');
+test('summaryMetaCache maintains LRU=512 index, lightweight summary path, and extended SwarmSummary fields', () => {
+  const dir = makeScratchDir('lru512-');
   try {
     const ids = [];
-    for (let i = 1; i <= 66; i++) {
+    for (let i = 1; i <= 514; i++) {
       const hex = i.toString(16).padStart(4, '0');
       const cid = `11111111-1111-4111-8111-${hex}00000000`;
       const wid = `22222222-2222-4222-8222-${hex}00000000`;
@@ -2394,20 +2394,20 @@ test('summaryMetaCache maintains LRU=64 index, lightweight summary path, and ext
     }
 
     const swarms = listSwarms([dir]);
-    assert.equal(swarms.length, 66);
+    assert.equal(swarms.length, 514);
 
     const cacheStats = getSummaryCacheStats();
-    assert.equal(cacheStats.limit, 64);
-    assert.equal(cacheStats.size, 64);
-    // Earliest 2 swarms were evicted, newest 64 remain
+    assert.equal(cacheStats.limit, 512);
+    assert.equal(cacheStats.size, 512);
+    // Earliest 2 swarms were evicted, newest 512 remain
     assert.equal(cacheStats.keys.includes(`${dir}\0${ids[0]}`), false);
     assert.equal(cacheStats.keys.includes(`${dir}\0${ids[1]}`), false);
     assert.equal(cacheStats.keys.includes(`${dir}\0${ids[64]}`), true);
-    assert.equal(cacheStats.keys.includes(`${dir}\0${ids[65]}`), true);
+    assert.equal(cacheStats.keys.includes(`${dir}\0${ids[513]}`), true);
 
     // Lightweight summary path does not populate or thrash boardTailCache
     assert.equal(getBoardTailStats(dir, ids[64]), null);
-    assert.equal(getBoardTailStats(dir, ids[65]), null);
+    assert.equal(getBoardTailStats(dir, ids[513]), null);
 
     const s65 = swarms.find((s) => s.id === ids[64]);
     assert.equal(s65.repo, 'Cayleb/fleet-test');
@@ -3306,6 +3306,54 @@ test('Swarm parity: nested v1/ brain paths, view.json fallback without plan.json
     assert.ok(snap, 'buildSwarmSnapshot must resolve nested v1/ swarm');
     assert.equal(snap.view?.json?.goal?.title, 'Ship parity');
     assert.deepEqual(snap.remoteAnchor, { backend: 'remote-cli', swarmId: 'remote-123' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('summarizeTranscript preserves lastContextTokens across trailing finish=idle zero-usage step', () => {
+  const dir = makeScratchDir('ctx-idle-');
+  try {
+    const appData = join(dir, 'appdata');
+    const cid = 'ses_ctxidle0001';
+    const swDir = join(appData, 'brain', cid, '.system_generated', 'swarm');
+    const logsDir = join(appData, 'brain', cid, '.system_generated', 'logs');
+    mkdirSync(swDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Context test',
+        members: {
+          mahoraga: { conversation_id: cid, role: 'coordinator', wake_mode: 'mentions', model: 'opencode-go/muse-test' },
+        },
+      }),
+    );
+    const steps = [];
+    for (let i = 0; i < 60; i++) {
+      steps.push(JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        step_index: i,
+        created_at: '2026-12-10T12:00:00.000Z',
+        model: 'opencode-go/muse-test',
+        usage: { input_tokens: 1000, cache_read_tokens: 50000 + i * 100, output_tokens: 50 },
+        tool_calls: [{ name: 'execute', args: { toolSummary: 'Run test' } }],
+      }));
+    }
+    steps.push(JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      step_index: 60,
+      created_at: '2026-12-10T12:01:00.000Z',
+      finish: 'idle',
+    }));
+    writeFileSync(join(logsDir, 'transcript.jsonl'), steps.join('\n') + '\n');
+
+    const tr = summarizeTranscript(appData, cid);
+    assert.equal(tr.summary.lastContextTokens, 56900);
+    assert.equal(tr.summary.contextPct, 28);
+    const snap = buildSwarmSnapshot(appData, cid);
+    assert.equal(snap.members[0].lastContextTokens, 56900);
+    assert.equal(snap.members[0].contextPct, 28);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

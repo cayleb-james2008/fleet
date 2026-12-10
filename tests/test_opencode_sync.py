@@ -338,7 +338,7 @@ class SyncIntegrationTests(unittest.TestCase):
         board3 = (brain / "ses_root12345/.system_generated/swarm/board.jsonl").read_text().strip().splitlines()
         self.assertEqual(len(board3), 2)
 
-    def test_plan_clears_when_todowrite_leaves_tail(self):
+    def test_plan_persists_when_todowrite_leaves_tail(self):
         sessions, messages = self._fixture()
         sync.sync_once(FakeFetcher(sessions, messages), self.root, now_ms=NOW, state=self.state)
         plan_path = self.root / "brain" / "ses_root12345/.system_generated/swarm/plan.json"
@@ -350,7 +350,9 @@ class SyncIntegrationTests(unittest.TestCase):
                  asst_msg("rm9", NOW + 4000, completed=NOW + 4500, finish="stop", text="all done")]
         fetch2 = FakeFetcher([root2, sessions2[1]], {"ses_root12345": msgs2, "ses_kid1234567": messages["ses_kid1234567"]})
         sync.sync_once(fetch2, self.root, now_ms=NOW + 5000, state=self.state)
-        self.assertFalse(plan_path.exists())
+        self.assertTrue(plan_path.exists())
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual(plan["tasks"], {"audit": "completed", "fix": "in_progress"})
 
     def test_board_restores_from_archive_on_resume(self):
         arch = self.root / "brain-archive" / "ses_root12345/.system_generated/swarm"
@@ -383,6 +385,82 @@ class SyncIntegrationTests(unittest.TestCase):
         sync.sync_once(FakeFetcher(sessions, messages), self.root, now_ms=NOW, state=self.state)
         self.assertFalse((self.root / "brain" / "ses_stale00001").exists())
         self.assertTrue((self.root / "brain-archive" / "ses_stale00001" / ".system_generated" / "swarm" / "members.json").exists())
+
+    def test_active_ids_and_stale_user_input_terminalized(self):
+        # Session whose clock never got time.idle, is NOT in active_ids, and has trailing USER_INPUT on disk.
+        s = sess("ses_stuckuser1", updated=NOW - 1000, busy=NOW - 5000)
+        msgs = [user_msg("m1", NOW - 5000, "Do the thing")]
+        class ActiveFetcher(FakeFetcher):
+            def __init__(self, sessions, messages, active):
+                super().__init__(sessions, messages)
+                self._active = active
+            def active_ids(self):
+                return set(self._active)
+        fetcher = ActiveFetcher([s], {"ses_stuckuser1": msgs}, active=set())
+        sync.sync_once(fetcher, self.root, now_ms=NOW, state=self.state)
+        tpath = self.root / "brain" / "ses_stuckuser1" / ".system_generated" / "logs" / "transcript.jsonl"
+        lines = [json.loads(x) for x in tpath.read_text().strip().splitlines()]
+        self.assertEqual(lines[-1].get("finish"), "idle")
+        members = json.loads((self.root / "brain" / "ses_stuckuser1/.system_generated/swarm/members.json").read_text())
+        self.assertEqual(members["members"]["mahoraga"]["phase"], "WAITING")
+
+    def test_stale_user_input_terminalizes_even_when_updated_unchanged(self):
+        # First sync while busy (<10m): transcript ends with USER_INPUT.
+        s = sess("ses_abandoned1", updated=NOW - 60_000)
+        msgs = [user_msg("m1", NOW - 60_000, "Hello")]
+        fetcher = FakeFetcher([s], {"ses_abandoned1": msgs})
+        sync.sync_once(fetcher, self.root, now_ms=NOW, state=self.state)
+        # 15 minutes pass, session.time.updated did NOT change -> must still conflict & terminalize.
+        sync.sync_once(fetcher, self.root, now_ms=NOW + 15 * 60 * 1000, state=self.state)
+        tpath = self.root / "brain" / "ses_abandoned1" / ".system_generated" / "logs" / "transcript.jsonl"
+        lines = [json.loads(x) for x in tpath.read_text().strip().splitlines()]
+        self.assertEqual(lines[-1].get("finish"), "idle")
+
+    def test_board_masks_home_paths_and_synthesizes_worker_plan(self):
+        root_s = sess("ses_rootplan1", updated=NOW, busy=NOW - 5000, title="Card game polish")
+        kid = sess("ses_kidplan01", parent="ses_rootplan1", updated=NOW - 1000, busy=NOW - 5000, idle=NOW - 1000, agent="explore", title="Scout repo")
+        root_msgs = [user_msg("rm1", NOW - 10_000, "Inspect /home/cayleb/Work/projects/open-ro")]
+        kid_msgs = [
+            user_msg("km1", NOW - 9000, "Check /home/cayleb/Work/projects/open-ro"),
+            asst_msg("km2", NOW - 4000, completed=NOW - 3000, finish="stop", text="Found /home/cayleb/Work/projects/open-ro/README.md ok."),
+        ]
+        fetcher = FakeFetcher([root_s, kid], {"ses_rootplan1": root_msgs, "ses_kidplan01": kid_msgs})
+        sync.sync_once(fetcher, self.root, now_ms=NOW, state=self.state)
+        board_text = (self.root / "brain/ses_rootplan1/.system_generated/swarm/board.jsonl").read_text()
+        self.assertNotIn("/home/cayleb", board_text)
+        self.assertIn("~/Work/projects/open-ro", board_text)
+        plan = json.loads((self.root / "brain/ses_rootplan1/.system_generated/swarm/plan.json").read_text())
+        self.assertEqual(plan["goal"], "Card game polish")
+        self.assertTrue(len(plan.get("workstreams", [])) >= 1)
+        self.assertEqual(plan["workstreams"][0]["status"], "done")
+
+    def test_execute_summary_unwraps_codemode_helpers_and_empty_streaming_input(self):
+        edit_code = 'const ACL="/home/cayleb/Work/projects/acl";\nawait tools.edit({path: ACL+"/tests/test_hero.luau", oldString:"a", newString:"b"});'
+        self.assertIn("test_hero.luau", sync.tool_summary("execute", {"code": edit_code}))
+        shell_code = 'const r=await tools.shell({command:"timeout 300 bash tools/verify.sh"});'
+        self.assertEqual(sync.tool_summary("execute", {"code": shell_code}), "Run timeout 300 bash tools/verify.sh")
+        self.assertEqual(sync.tool_summary("execute", {}), "Running Code Mode")
+
+    def test_multiline_tools_edit_and_url_home_path_preserved(self):
+        multi = 'await tools.edit({\n  path: "/home/cayleb/Work/projects/fleet/README.md",\n  oldString: "a",\n  newString: "b",\n});'
+        self.assertEqual(sync.tool_summary("execute", {"code": multi}), "Edit README.md")
+        self.assertEqual(sync._mask_home("https://example.com/home/user/docs"), "https://example.com/home/user/docs")
+        self.assertEqual(sync._mask_home("Check /home/cayleb/Work/a.py"), "Check ~/Work/a.py")
+
+    def test_stale_transcript_terminalizes_even_when_api_returns_only_switch_events(self):
+        # Pre-existing on-disk transcript ending in USER_INPUT, while API only returns switch events.
+        tpath = self.root / "brain" / "ses_switchonly1" / ".system_generated" / "logs" / "transcript.jsonl"
+        tpath.parent.mkdir(parents=True)
+        tpath.write_text('{"type": "USER_INPUT", "step_index": 0, "created_at": "2026-12-10T11:53:30.931Z", "content": "hi"}\n')
+        s = sess("ses_switchonly1", updated=NOW - 1000)
+        switch_msgs = [
+            {"id": "m1", "type": "agent-switched", "time": {"created": NOW - 1000}, "agent": "mahoraga"},
+            {"id": "m2", "type": "model-switched", "time": {"created": NOW - 999}, "model": {"id": "x"}},
+        ]
+        fetcher = FakeFetcher([s], {"ses_switchonly1": switch_msgs})
+        sync.sync_once(fetcher, self.root, now_ms=NOW + 15 * 60 * 1000, state=self.state)
+        lines = [json.loads(x) for x in tpath.read_text().strip().splitlines()]
+        self.assertEqual(lines[-1].get("finish"), "idle")
 
 
 if __name__ == "__main__":

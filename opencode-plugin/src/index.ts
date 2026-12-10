@@ -63,12 +63,16 @@ function sessionOf(event: any): string {
   return "default";
 }
 
+let lastPreviewCheckAt = 0;
+
 // The live preview is a required piece of this plugin, not an optional extra:
 // setup guarantees its two feeds are running — the swarm sync poller (grouped,
 // titled ledgers) and the Fleet UI server — spawning each detached only when
-// down. The in-process bridge above remains the primary writer; the poller
-// covers instances loaded before created-events carried info.
-function ensureLivePreview(): void {
+// down. Re-checked on a 60s cooldown so a crashed or timed-out server recovers.
+function ensureLivePreview(force = false): void {
+  const now = Date.now();
+  if (!force && now - lastPreviewCheckAt < 60_000) return;
+  lastPreviewCheckAt = now;
   try {
     const root = swarmRoot();
     let alive = false;
@@ -153,7 +157,7 @@ export default Plugin.define({
           ? ctx.directory
           : process.cwd();
     void seedSwarm(ctx, cwd).catch(() => { /* seeding must never break a session */ });
-    ensureLivePreview();
+    ensureLivePreview(true);
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
     if (ctx?.session?.hook) {
@@ -166,6 +170,9 @@ export default Plugin.define({
       void (async () => {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           const kind = typeof event?.type === "string" ? event.type : "";
+          if (kind === "session.created" || kind === "session.status") {
+            ensureLivePreview();
+          }
           try {
             const recorded = recordEvent(event) as { sessionID?: string } | null;
             const sid = recorded?.sessionID;
