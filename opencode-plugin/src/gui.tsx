@@ -49,6 +49,7 @@ export default Plugin.define({
       closable: "compact",
       fallback: true,
     }
+    try {
     ctx.add(Panel, {
       id: "main",
       region: "side",
@@ -58,11 +59,11 @@ export default Plugin.define({
         },
         order: 45,
         kind: "menu",
-        icon: "file-tree",
       },
       list: (input) => (input.open.includes("main") ? [mainTab] : []),
       render: (props) => <FleetView session={props.session} />,
     })
+    } catch { /* panel registration must never block the toggle command below */ }
     ctx.add(
       Command,
       (): Command => ({
@@ -71,7 +72,6 @@ export default Plugin.define({
         keywords: "swarm live preview watch fleet",
         group: ctx.t("command.category.view"),
         featured: true,
-        enabled: !!ctx.sessions.current(),
         run: () => {
           const session = ctx.sessions.current()
           if (session) ctx.layout.toggle(`${ctx.id}:main`, session)
