@@ -45,3 +45,13 @@ When example tests miss rare interleavings or edge cases (concurrency, retries, 
 ## 5. Foundations before automation
 
 Tighten the single-agent inner loop (architecture, lints, cleanup, verification) before scaling parallel swarms or autonomous release/repair loops. Automating a noisy inner loop multiplies defects and repair cost. Track **user-experienced metrics** (startup time, interaction latency, error rates) alongside commit volume and revert rate.
+
+## 6. Anti-slop code, architecture, lint rollout, and clarification
+
+Condensed from MIT-licensed `cursor/plugins` `cursor-team-kit` (`deslop`, `thermo-nuclear-code-quality-review`, commit `2b8ae2ee306f823d54879d3da7f8496b73c31d5d`), MIT-licensed `mattpocock/skills` (`improve-codebase-architecture`, `codebase-design`, `grilling`, commit `de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e`), and Apache-2.0 `cloudflare/oxlint-config` (`migrate-oxlint-config`, commit `4dd1bb82e63eac925f31917f22d09a8650b26bd5`).
+
+- **Diff deslop before review:** strip narration comments, abnormal defensive `try/catch` blocks on trusted internal paths, `: any` / `as any` type bypasses, and deep nesting where early returns are clearer.
+- **Thermo-nuclear maintainability ("code judo"):** do not accept working code that makes the surrounding codebase uglier. Search for reframings that delete whole branches, modes, or wrapper layers; flag unjustified file growth past **1,000 lines**, ad-hoc spaghetti conditionals in shared flows, feature logic leaking into canonical modules, and non-atomic partial updates.
+- **Deep modules vs shallow pass-throughs:** scope architectural refactors to recent git-churn hot spots (`git log`) rather than cold code. Prefer **deep modules** (substantial behavior behind a small, clear interface) over shallow pass-through wrappers. Apply the **deletion test** (if deleting a wrapper shrinks complexity instead of scattering it across callers, delete it), treat **one adapter as a hypothetical seam and two as a real seam**, and keep **the interface as the test surface** (accept dependencies, return values).
+- **One-rule-per-commit lint migration:** when tightening lint rules on an existing repo (e.g., adopting Oxlint or stricter ESLint/Ruff/Selene presets), commit one passing baseline with temporary per-rule disables first, then enable and fix **one rule per commit** (recording a scoped reason for any rule kept off).
+- **Frontier grilling for open designs:** when the user asks to stress-test a plan or an open design has branching choices, look up all verifiable facts yourself first, then batch the unblocked decision frontier into one numbered round where each question carries a recommended default answerable with "yes".

@@ -10,7 +10,7 @@ Turn the request into the smallest verifiable plan. Do not write implementation 
 
 1. Read the actual source, tests, configuration and live state. Never rely on summaries or memory.
 2. Look for relevant past lessons (`memory-and-improvement`) and re-check them against current files.
-3. Reuse existing utilities, libraries and patterns. Invent no unrequested abstraction, flag or scope. Prefer structural constraints (APIs, types, directory boundaries, lints whose error names the fix) over prose rules, migrate callers and delete obsolete workarounds in the same wave, and harden the inner loop before proposing parallel automation.
+3. Reuse existing utilities, libraries and patterns. Design deep modules (small interface, hidden complexity) over shallow pass-through wrappers (apply the deletion test; one adapter = hypothetical seam, two = real), focus structural refactors on recent git-churn hot spots, prefer structural constraints (APIs, types, directory boundaries, lints whose error names the fix) over prose rules, migrate callers and delete obsolete workarounds in the same wave, and harden the inner loop before proposing parallel automation.
 4. For multi-step builds, state a contract where every item starts failing and names an executable check:
 
    ```json

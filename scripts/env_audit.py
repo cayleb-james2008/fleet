@@ -40,6 +40,7 @@ CODE_EXTS = {
 FORMAL_EXTS = {'.tla', '.lean'}
 MAX_FILE_BYTES = 512 * 1024
 OVERSIZED_ROOT_BYTES = 6000
+OVERSIZED_FILE_LINES = 1000
 MAX_SAMPLES = 8
 
 SENSITIVE_NAME_RE = re.compile(
@@ -64,6 +65,7 @@ WORKAROUND_RE = re.compile(
 TIMER_HACK_RE = re.compile(
     r'\bsetTimeout\s*\([^\n]{0,120},\s*0\s*\)|\brequest(?:AnimationFrame|IdleCallback)\s*\(',
 )
+ANY_CAST_RE = re.compile(r'(?:\bas\s+any\b|:\s*any\b)')
 PROPERTY_TOOL_RE = re.compile(r'\b(?:fast-check|hypothesis|proptest|bombadil)\b', re.I)
 
 ROOT_PROSE_NAMES = {'AGENTS.md', 'CLAUDE.md', 'CORE.md', 'GEMINI.md'}
@@ -236,6 +238,8 @@ def audit_repo(target: Path) -> dict[str, Any]:
     suppressions: list[str] = []
     workarounds: list[str] = []
     timer_hacks: list[str] = []
+    any_casts: list[str] = []
+    oversized_files: list[str] = []
 
     has_feature_map = False
     feature_maps: list[str] = []
@@ -294,9 +298,13 @@ def audit_repo(target: Path) -> dict[str, Any]:
         )
         ext = p.suffix.lower()
         is_js_ts = ext in {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.svelte', '.vue'}
+        is_ts = ext in {'.ts', '.tsx'} and not p.name.endswith('.d.ts')
         is_lua = ext in {'.lua', '.luau'}
+        all_lines = text.splitlines()
+        if not is_test_file and len(all_lines) > OVERSIZED_FILE_LINES:
+            oversized_files.append(f'{rel_posix} ({len(all_lines)} lines)')
 
-        for lineno, line in enumerate(text.splitlines(), 1):
+        for lineno, line in enumerate(all_lines, 1):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -309,6 +317,8 @@ def audit_repo(target: Path) -> dict[str, Any]:
                 code_lines += 1
                 if is_js_ts and not is_test_file and TIMER_HACK_RE.search(line):
                     timer_hacks.append(f'{rel_posix}:{lineno}')
+                if is_ts and not is_test_file and ANY_CAST_RE.search(line):
+                    any_casts.append(f'{rel_posix}:{lineno}')
             if not is_test_file and SUPPRESSION_RE.search(line):
                 suppressions.append(f'{rel_posix}:{lineno}')
 
@@ -332,12 +342,23 @@ def audit_repo(target: Path) -> dict[str, Any]:
                 f'Eliminate {" and ".join(parts)} at the root cause before agents copy them as patterns.'
             ),
         })
-    if suppressions:
+    if oversized_files:
+        recommendations.append({
+            'layer': '1-codebase',
+            'action': (
+                f'Decompose {len(oversized_files)} source files over {OVERSIZED_FILE_LINES} lines into deeper focused modules.'
+            ),
+        })
+    if suppressions or any_casts:
+        sparts = []
+        if suppressions:
+            sparts.append(f'{len(suppressions)} lint/type suppressions')
+        if any_casts:
+            sparts.append(f'{len(any_casts)} explicit any casts')
         recommendations.append({
             'layer': '2-static',
             'action': (
-                f'Audit {len(suppressions)} lint/type suppressions; replace recurring escapes with safer APIs '
-                'or lint diagnostics that name the fix.'
+                f'Audit {" and ".join(sparts)}; replace recurring escapes with explicit types or lint diagnostics that name the fix.'
             ),
         })
     if 'lint' not in detected_checks or 'typecheck' not in detected_checks:
@@ -382,6 +403,8 @@ def audit_repo(target: Path) -> dict[str, Any]:
             'comment_lines': comment_lines,
             'comment_ratio': comment_ratio,
             'suppressions': {'count': len(suppressions), 'samples': suppressions[:MAX_SAMPLES]},
+            'any_casts': {'count': len(any_casts), 'samples': any_casts[:MAX_SAMPLES]},
+            'oversized_files': {'count': len(oversized_files), 'samples': oversized_files[:MAX_SAMPLES]},
             'workaround_comments': {'count': len(workarounds), 'samples': workarounds[:MAX_SAMPLES]},
             'timer_hacks': {'count': len(timer_hacks), 'samples': timer_hacks[:MAX_SAMPLES]},
         },
@@ -416,10 +439,10 @@ def format_human(report: dict[str, Any]) -> str:
     pr = report['prose']
     lines = [
         f"Trust Pyramid Audit — {report['target']}",
-        f"  1. Codebase      {cb['files_scanned']} code files, {cb['comment_ratio']:.1%} comments, "
+        f"  1. Codebase      {cb['files_scanned']} code files ({cb['oversized_files']['count']} >{OVERSIZED_FILE_LINES}L), {cb['comment_ratio']:.1%} comments, "
         f"{cb['workaround_comments']['count']} workaround comments, {cb['timer_hacks']['count']} timer quick-fixes",
         f"  2. Static        checks={', '.join(st['detected_checks']) or 'none'}, "
-        f"suppressions={cb['suppressions']['count']}",
+        f"suppressions={cb['suppressions']['count']}, any_casts={cb['any_casts']['count']}",
         f"  3. Verification  tests={'yes' if vr['has_tests'] else 'no'}, "
         f"feature-map={'yes' if vr['has_feature_map'] else 'no'}, "
         f"contract={'yes' if vr['has_contract'] else 'no'}, "

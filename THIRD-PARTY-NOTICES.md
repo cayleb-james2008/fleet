@@ -6,6 +6,7 @@ This package includes or adapts the following work. Versions and copy commands f
 
 - Project CodeGuard, cosai-oasis/project-codeguard, commit `8c84806909a1b19562dde4c28726bdd0c0d22f86`: `skills/agent-security/references/codeguard/`.
 - Tremor Raw components in `skills/house-frontend/starter/`.
+- `cloudflare/oxlint-config`, commit `4dd1bb82e63eac925f31917f22d09a8650b26bd5`: one-rule-per-commit lint migration pattern condensed in `skills/build-and-verify/references/verification-environment.md`.
 
 ## Creative Commons Attribution 4.0
 
@@ -24,6 +25,9 @@ This package includes or adapts the following work. Versions and copy commands f
 - Sonner, Vaul, Motion, dnd kit, Radix UI and the other npm packages listed in the starter's `STACK.lock.md`, each under its own notice in the installed package
 - ponytail, Copyright (c) 2026 DietrichGebert: the "first option that fully works" ladder in `build-and-verify` is condensed from it
 - pstack (`cursor/plugins`, commit `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb`), Copyright (c) 2026 Lauren Tan: the Trust Pyramid environment ladder, feature-map verification kit, formal-verification checklist, attack-the-premise rule, and `fleet audit` weed/prose checks are condensed and adapted from it
+- cursor-team-kit (`cursor/plugins`, commit `2b8ae2ee306f823d54879d3da7f8496b73c31d5d`), Copyright (c) 2026 Cursor: `deslop` and `thermo-nuclear-code-quality-review` (1k-line file sprawl, code-judo simplification, anti-spaghetti rubric) condensed in `verification-environment.md`, `agents/verifier.md`, and `scripts/env_audit.py`
+- `mattpocock/skills`, commit `de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e`, Copyright (c) Matt Pocock: deep-module seams / deletion test and frontier grilling condensed in `verification-environment.md` and `agents/architect.md`
+- `jakubkrehel/skills`, commit `db4bc36c5ad3689c880b638a9d97aefee2ce25d4`, Copyright (c) 2026 Jakub Krehel: Better Interface escalation triggers and cheapest-fix ladder condensed in `skills/house-frontend/references/design-quad.md`
 - shadcn registry default files copied into the starter: their licence was not read when they were copied
 
 For the MIT-licensed work above:
