@@ -387,6 +387,10 @@ def install(journal, where, apps, retire):
                 # Retire the legacy single-file plugin so the server part loads once.
                 journal.retire(home / 'plugins' / 'fleet.ts')
                 journal.replace(home / 'plugins' / 'fleet-opencode', link=oc_pkg)
+                oc_configs = [home / n for n in ('opencode.json', 'opencode.jsonc') if (home / n).exists()]
+                if oc_configs and not any('fleet-opencode' in p.read_text(encoding='utf-8') for p in oc_configs):
+                    print(f'MANUAL: add the Fleet GUI package to plugins in {oc_configs[0]} (not edited, so comments and keys stay intact):')
+                    print(json.dumps({'plugins': [str(home / 'plugins' / 'fleet-opencode')]}, indent=2))
             else:
                 oc_hook = PLUGIN / 'hooks' / 'opencode-fleet.ts'
                 if oc_hook.is_file():
