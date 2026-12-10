@@ -8,11 +8,12 @@
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "scripts": {
+    "typecheck": "../frontend/node_modules/.bin/tsc --noEmit -p tsconfig.json",
     "build": "vite build"
   },
   "dependencies": {
     "@opencode/plugin": "latest",
-    "effect": "^3.17.0"
+    "effect": "4.1.0"
   },
   "devDependencies": {
     "solid-js": "^1.9.7",

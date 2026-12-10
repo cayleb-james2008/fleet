@@ -170,7 +170,7 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
           </div>
         </form>
 
-        {member.conversation_id && (
+        {member.conversation_id && typeof window !== "undefined" && typeof window.sidecar?.ui?.toggleConversation === "function" && (
           <div className="flex justify-end pt-1">
             <Button
               variant="outline"

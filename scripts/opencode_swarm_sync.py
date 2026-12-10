@@ -517,7 +517,7 @@ def _tool_summary_impl(name: str, inp: dict) -> str:
         code = s("code", "command", "CommandLine", "cmd")
         if not code.strip():
             return "Running Code Mode" if name == "execute" else name
-        # Unwrap Code Mode shell/file/agent helpers so summaries show the real action.
+        # Unwrap Code Mode shell/file/web/agent helpers so summaries show the real action.
         wrapped = (
             re.search(r"command\s*:\s*`([^`]*)`", code, re.S)
             or re.search(r'command\s*:\s*"([^"]*)"', code)
@@ -535,14 +535,44 @@ def _tool_summary_impl(name: str, inp: dict) -> str:
                 verb = file_call.group(1).capitalize()
                 target = Path(file_call.group(2)).name or file_call.group(2)
                 return _one_line(f"{verb} {target}", 110)
+            web_call = re.search(
+                r'''tools\.websearch\s*\(\s*\{[^}]*?\bquery\s*:\s*['"`]([^'"`\n]+)['"`]''',
+                code,
+                re.S,
+            )
+            if web_call:
+                return _one_line(f"Search web {web_call.group(1)}", 110)
+            fetch_call = re.search(
+                r'''tools\.(?:fetch|webfetch)\s*\(\s*\{[^}]*?\burl\s*:\s*['"`]([^'"`\n]+)['"`]''',
+                code,
+                re.S,
+            )
+            if fetch_call:
+                return _one_line(f"Fetch {fetch_call.group(1)}", 110)
             if re.search(r"\bagent(?:\.start)?\s*\(", code):
                 return "Delegate via Code Mode"
+            partial_file = re.search(r"\btools\.(read|write|edit)\s*\(", code)
+            if partial_file:
+                return f"{partial_file.group(1).capitalize()} file via Code Mode"
+            if re.search(r"\btools\.shell\s*\(", code):
+                return "Run shell command via Code Mode"
+            if re.search(r"\btools\.websearch\s*\(", code):
+                return "Search web via Code Mode"
+            if re.search(r"\btools\.(?:fetch|webfetch)\s*\(", code):
+                return "Fetch URL via Code Mode"
         line = ""
+        fallback_line = ""
         for part in code.splitlines():
-            if part.strip():
-                line = part.strip()
-                break
-        line = _redact(line)
+            stripped = part.strip()
+            if not stripped:
+                continue
+            if not fallback_line:
+                fallback_line = stripped
+            if re.match(r"^(?://|import\b|(?:const|let|var)\s+[A-Za-z_]\w*\s*=\s*(?:[^a-zA-Z0-9_]|\"|'|`|[A-Za-z_.\s]+;?$))", stripped) and "tools." not in stripped and "await " not in stripped:
+                continue
+            line = stripped
+            break
+        line = _redact(line or fallback_line)
         return _one_line(f"Run {line}", 110) if line else name
     if name == "read":
         return f"Read {base or path or 'file'}"
@@ -872,12 +902,21 @@ def _decode_data_image(uri: str) -> bytes | None:
     return data if _image_ext_from_magic(data) else None
 
 
-def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]]:
+def _shot_slug(raw_name: str, fallback: str = "") -> str:
+    stem = Path(urllib.parse.unquote(str(raw_name or "").split("?")[0])).stem
+    clean = re.sub(r"\.pending-[a-z0-9.-]+$", "", stem, flags=re.I)
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "-", clean).strip("-_")
+    if not clean and fallback:
+        clean = re.sub(r"[^A-Za-z0-9_-]+", "-", fallback).strip("-_")
+    return clean[:48]
+
+
+def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, str, bytes]]:
     import hashlib
-    out: list[tuple[int, str, str, bytes]] = []
+    out: list[tuple[int, str, str, str, bytes]] = []
     seen_hashes: set[str] = set()
 
-    def add_bytes(created_ms: int, data: bytes | None) -> bool:
+    def add_bytes(created_ms: int, data: bytes | None, slug: str = "") -> bool:
         if not data:
             return False
         ext = _image_ext_from_magic(data)
@@ -887,7 +926,7 @@ def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]
         if digest in seen_hashes:
             return True
         seen_hashes.add(digest)
-        out.append((max(1, int(created_ms)), digest, ext, data))
+        out.append((max(1, int(created_ms)), digest, ext, slug, data))
         return True
 
     for msg in msgs or []:
@@ -898,13 +937,15 @@ def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]
             ptype = p.get("type")
             if ptype == "file" and str(p.get("mime") or "").startswith("image/"):
                 uri = p.get("url") or p.get("uri") or ""
+                fname = str(p.get("filename") or p.get("name") or "")
                 if str(uri).startswith("data:"):
-                    add_bytes(created_ms, _decode_data_image(str(uri)))
+                    add_bytes(created_ms, _decode_data_image(str(uri)), _shot_slug(fname, "capture"))
                 elif uri:
-                    add_bytes(created_ms, _read_safe_image_file(str(uri)))
+                    add_bytes(created_ms, _read_safe_image_file(str(uri)), _shot_slug(fname or str(uri), "capture"))
                 continue
             if ptype != "tool":
                 continue
+            tname = _tool_name(p)
             state = p.get("state") if isinstance(p.get("state"), dict) else {}
             content = state.get("content") if isinstance(state.get("content"), list) else []
             attachments = state.get("attachments") if isinstance(state.get("attachments"), list) else []
@@ -917,10 +958,11 @@ def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]
                     txt = str(item.get("text") or "")
                     has_media_marker = '"type":"media"' in txt or '"type": "media"' in txt
                     for m in _FILE_IMG_RE.finditer(txt):
-                        if add_bytes(created_ms, _read_safe_image_file(m.group(1))) and has_media_marker:
+                        if add_bytes(created_ms, _read_safe_image_file(m.group(1)), _shot_slug(m.group(1), tname)) and has_media_marker:
                             found_media_file = True
                 elif item.get("type") == "file" and not str(item.get("uri") or item.get("url") or "").startswith("data:"):
-                    add_bytes(created_ms, _read_safe_image_file(str(item.get("uri") or item.get("url") or "")))
+                    u = str(item.get("uri") or item.get("url") or "")
+                    add_bytes(created_ms, _read_safe_image_file(u), _shot_slug(str(item.get("name") or u), tname))
             for item in [*content, *attachments]:
                 if not isinstance(item, dict):
                     continue
@@ -928,7 +970,8 @@ def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]
                 if uri.startswith("data:image/"):
                     if found_media_file and uri.lower().startswith("data:image/jpeg"):
                         continue
-                    add_bytes(created_ms, _decode_data_image(uri))
+                    fname = str(item.get("filename") or item.get("name") or "")
+                    add_bytes(created_ms, _decode_data_image(uri), _shot_slug(fname, tname or "capture"))
     return out[-_MAX_SCREENSHOTS_PER_SESSION:]
 
 
@@ -947,13 +990,18 @@ def _sync_screenshots(root: Path, sid: str, msgs: list[dict]) -> int:
                 existing_by_hash[parts[-1]] = p
     writes = 0
     keep_names: set[str] = set()
-    for created_ms, digest, ext, data in shots:
-        fname = f"shot-{created_ms:013d}-{digest}.{ext}"
+    for created_ms, digest, ext, slug, data in shots:
+        mid_part = f"{slug}-{digest[:8]}" if slug else digest
+        fname = f"shot-{created_ms:013d}-{mid_part}.{ext}"
         keep_names.add(fname)
-        prev = existing_by_hash.get(digest)
+        prev = existing_by_hash.get(digest) or existing_by_hash.get(digest[:8])
         target = sdir / fname
         if prev is not None and prev.exists():
-            keep_names.add(prev.name)
+            if prev.name != fname and slug and prev.name == f"shot-{created_ms:013d}-{digest}.{ext}":
+                os.replace(prev, target)
+                writes += 1
+            else:
+                keep_names.add(prev.name)
             continue
         tmp = sdir / f".{fname}.{os.getpid()}.tmp"
         tmp.write_bytes(data)

@@ -3358,3 +3358,52 @@ test('summarizeTranscript preserves lastContextTokens across trailing finish=idl
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('replyQuestion ignores markdown table rows/headings, working peek avoids Idle on turn, and shot captions strip timestamp/hash', () => {
+  const dir = makeScratchDir('cleanup-polish-');
+  try {
+    const appData = join(dir, 'appdata');
+    const cid = 'ses_polish0001';
+    const swDir = join(appData, 'brain', cid, '.system_generated', 'swarm');
+    const logsDir = join(appData, 'brain', cid, '.system_generated', 'logs');
+    const shotsDir = join(appData, 'brain', cid, 'screenshots');
+    mkdirSync(swDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+    mkdirSync(shotsDir, { recursive: true });
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Polish test',
+        members: {
+          mahoraga: { conversation_id: cid, role: 'coordinator', wake_mode: 'mentions', phase: 'RUNNING' },
+          scout: { conversation_id: 'ses_polish0002', role: 'worker', wake_mode: 'mentions', phase: 'WAITING' },
+        },
+      }),
+    );
+    // Coordinator has only USER_INPUT so status is working, peek must not say "Idle on turn".
+    writeFileSync(join(logsDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', step_index: 0, created_at: '2026-12-10T12:00:00.000Z', content: 'Go' }) + '\n');
+    const wLogs = join(appData, 'brain', 'ses_polish0002', '.system_generated', 'logs');
+    mkdirSync(wLogs, { recursive: true });
+    writeFileSync(
+      join(wLogs, 'transcript.jsonl'),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        step_index: 0,
+        created_at: '2026-12-10T12:01:00.000Z',
+        content: '## Summary?\n| File | Verified feature? |\n| --- | --- |\n| a.md | Yes |',
+      }) + '\n',
+    );
+    const fakePng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(128, 0x41)]);
+    writeFileSync(join(shotsDir, 'shot-1796908250816-thumb-6-raw-712f440e.png'), fakePng);
+
+    const snap = buildSwarmSnapshot(appData, cid);
+    const coord = snap.members.find((m) => m.name === 'mahoraga');
+    const scout = snap.members.find((m) => m.name === 'scout');
+    assert.equal(coord.status, 'working');
+    assert.notEqual(coord.activityPeek?.label, 'Idle on turn');
+    assert.equal(scout.replyAsk, '');
+    assert.equal(snap.frames[0]?.caption, 'thumb 6 raw');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

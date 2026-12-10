@@ -560,6 +560,30 @@ class SyncIntegrationTests(unittest.TestCase):
         sync._sync_screenshots(self.root, "ses_cap0001", cap_msgs)
         self.assertEqual(len(list((self.root / "brain" / "ses_cap0001" / "screenshots").glob("shot-*"))), 16)
 
+    def test_execute_skips_const_setup_lines_and_preserves_shot_slug(self):
+        code = 'const tag = "v1";\nlet res = await tools.websearch({ query: "opencode ultra" });'
+        self.assertEqual(sync.tool_summary("execute", {"code": code}), "Search web opencode ultra")
+        self.assertEqual(sync.tool_summary("execute", {"code": "await tools.edit({\n  path: target"}), "Edit file via Code Mode")
+        self.assertEqual(sync.tool_summary("execute", {"code": "await tools.shell({"}), "Run shell command via Code Mode")
+        import struct, zlib
+        def make_png():
+            raw = b"\x00" + b"\xff\x00\x00\xff" * 10
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", 10, 1, 8, 6, 0, 0, 0)
+            pad = chunk(b"tEXt", b"Comment\x00" + b"A" * 1100)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + pad + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        named_png = self.tmp / "upgrades-844x390.png"
+        named_png.write_bytes(make_png())
+        msgs = [asst_msg("a_slug", NOW, completed=NOW + 1, finish="stop", tools=(("execute", {"code": "x"}, "completed"),))]
+        msgs[0]["content"][0]["state"]["content"] = [
+            {"type": "text", "text": json.dumps({"type": "media", "mime": "image/png", "uri": named_png.as_uri()})},
+        ]
+        sync._sync_screenshots(self.root, "ses_slug0001", msgs)
+        files = list((self.root / "brain" / "ses_slug0001" / "screenshots").glob("shot-*"))
+        self.assertEqual(len(files), 1)
+        self.assertIn("upgrades-844x390", files[0].name)
+
 
 if __name__ == "__main__":
     unittest.main()

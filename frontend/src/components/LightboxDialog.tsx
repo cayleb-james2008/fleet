@@ -217,15 +217,17 @@ export function LightboxDialog({ swarmId, frames, messages, activeIndex, onStep,
                   </Button>
                 </>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                className="fleet-press"
-                onClick={() => openFileInAuxPane(frame.path)}
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.5} />
-                <span>Open file</span>
-              </Button>
+              {typeof window !== "undefined" && typeof window.sidecar?.ui?.toggleAuxPane === "function" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="fleet-press"
+                  onClick={() => openFileInAuxPane(frame.path)}
+                >
+                  <ExternalLink className="size-3.5" strokeWidth={1.5} />
+                  <span>Open file</span>
+                </Button>
+              )}
             </div>
           </div>
         </div>

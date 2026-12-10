@@ -54,8 +54,6 @@ const STANDALONE_PRELOAD_JS = `(function(){
     getWorkspaceUris: async function() { return []; },
     onWorkspaceChange: function() { return function() {}; },
     ui: {
-      toggleConversation: function() {},
-      toggleAuxPane: function() {},
       addArtifactComment: function() {}
     },
     agent: null

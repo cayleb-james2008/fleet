@@ -118,6 +118,20 @@ function matchingBudgets(limits, providerID, modelID) {
   return out;
 }
 
+/**
+ * @param {{
+ *   model: { providerID: string; modelID?: string; variant?: string } | undefined;
+ *   providerName?: string;
+ *   limits?: any;
+ *   todayStats?: any;
+ *   monthStats?: any;
+ *   sessionCost?: number;
+ *   contextPct?: number | null;
+ *   now?: number;
+ *   onRefresh?: () => void;
+ *   onOpenExternal?: (url: string) => void;
+ * }} opts
+ */
 export function buildPlanUsageView({
   model,
   providerName = "",

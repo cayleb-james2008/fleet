@@ -699,6 +699,8 @@ function replyQuestion(text) {
     .replace(/\*\*|__/g, '');
   const qs = plain
     .split(/\n+|(?<=[.!?])\s+/)
+    .map((x) => x.trim())
+    .filter((x) => !/^\|/.test(x) && !/^#{1,6}\s/.test(x))
     .map((x) => x.replace(/^[\s>*-]+/, '').trim())
     .filter((x) => /\?$/.test(x) && x.length > 3);
   return qs.length ? oneLine(qs[qs.length - 1], 200) : '';
@@ -1704,10 +1706,12 @@ function scanCaptureSubdir(dirPath, rootReal, agent, limitPerDir = 16) {
       if (!real) continue;
       const st = statOf(real);
       if (st.size <= 0 || st.size > MAX_FRAME_BYTES) continue;
+      const rawStem = entry.replace(/\.[a-z]+$/i, '');
+      const cleanStem = rawStem.replace(/^(?:shot-)?\d{10,14}-/, '').replace(/-[0-9a-f]{6,12}$/i, '').trim();
       found.push({
         path: full,
         seq: 0,
-        caption: entry.replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 80),
+        caption: (cleanStem || rawStem).replace(/[-_]+/g, ' ').slice(0, 80),
         agent,
         mtimeMs: st.mtime || 0,
         source: 'live',
@@ -5350,7 +5354,7 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
       ? tailPeek
         ? {
             status: tailPeek.tool === 'swarm_wait' ? 'waiting' : status === 'killed' ? 'waiting' : status,
-            label: tailPeek.label,
+            label: status === 'working' && tailPeek.label === 'Idle on turn' ? 'Working on task' : tailPeek.label,
             tool: tailPeek.tool,
             ts: tailPeek.ts,
           }
