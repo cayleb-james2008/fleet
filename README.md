@@ -43,7 +43,7 @@ git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && 
 | Antigravity | `~/.gemini/config/plugins/fleet` + `AGENTS.md` | `/fleet <goal>` or Fleet side pane (`fleet ui`) |
 | Claude Code / Desktop (Code) | `fleet@fleet-local` plugin + `CLAUDE.md` | `/fleet <goal>` + `Agent` worktrees |
 | Claude Desktop (Chat & Cowork) | `claude_desktop_config.json` (`fleet` MCP) | `harness_context`, `lessons_*`, `memory_*` |
-| OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet.ts}` | `/fleet <goal>` + `subagent` |
+| OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet-opencode}` | `/fleet <goal>`, native Fleet GUI panel, in-app updater |
 | Codex CLI | `fleet@fleet-local` marketplace + `AGENTS.md` | `$fleet <goal>` |
 
 <details>
@@ -82,7 +82,8 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 
 - **Synced across every project.** One rule file ([CORE.md](CORE.md) plus your optional private overlay), 9 skills, lifecycle hooks, and Hindsight memory are installed globally once. New repositories inherit the full setup without per-repo boilerplate.
 - **Dynamic swarms sized to the job.** Small fixes run with one agent directly. Multi-part or high-stakes tasks fan out into a Scout, Architect, isolated git-worktree Knights, and a cold Sentinel verifier who never wrote the code.
-- **Recursive self-improvement inlined throughout.** Every session starts with standing decisions, top ranked lessons, `[3x+]` code-check promotion alerts, and project memory recall. Repeating a lesson (`2x`) writes a sanitized note that feeds `fleet evolve`, which researches frontier updates every three days, runs tests and evals in an isolated worktree, passes a cold reviewer, and updates every app copy.
+- **Trust Pyramid environment audit (`fleet audit`).** Scans any repo across all four automatable layers — codebase weeds (workaround comments, timer quick-fixes, >1,000-line files), static checks & suppressions/`any` casts, verification feature maps & formal specs, and Turn-0 root prose token budgets — and ranks fixes from architecture down to prose.
+- **Efficiency-gated self-improvement (`fleet evolve`).** Every session loads standing decisions, ranked lessons, and `[3x+]` pyramid-level promotion alerts (`fleet lessons promote --level architecture|static|verification|hook`). Every three days `fleet evolve` researches updates in an isolated worktree, runs unit tests, blocks both accuracy regressions and >35% cost/turn spikes with no score gain, requires a cold reviewer, and syncs all four apps.
 
 ## How a goal runs
 
@@ -110,8 +111,9 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 
 ### Hooks, CLI, and MCP tools
 
-- **Lifecycle hooks:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `hooks/opencode-fleet.ts` (OpenCode) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop` without disturbing existing `guard.py` safety gates.
-- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet lessons`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **Lifecycle hooks & GUI:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `opencode-plugin/` (OpenCode server hooks, native Fleet side panel, model plan usage pill, and in-app OpenCode updater) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop`.
+- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet audit [PATH] [--json]`, `fleet lessons [add|again|promote --level|drop]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **Verification map:** Fleet ships its own maintained user-POV verification map in [`docs/verification/features/`](docs/verification/features/README.md).
 - **MCP (`harness.py mcp`):** Exposes `harness_context`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `library_*`, and `research_*` over stdio for Claude Desktop and CLI harnesses.
 
 ## Architecture & Security
