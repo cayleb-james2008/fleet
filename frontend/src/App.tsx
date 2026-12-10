@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Toaster, toast } from "sonner";
@@ -13,11 +12,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TransitionPanel } from "@/components/ui/transition-panel";
 import { useSwarmSync } from "@/hooks/useSwarmSync";
-import { deriveNeedsInput, extractTaskItems, maskHome } from "@/lib/humanize";
+import { deriveNeedsInput, extractTaskItems } from "@/lib/humanize";
 import { cn } from "@/lib/utils";
 import * as preset from "@/motion";
-import { applyTheme, inferThemeFromCssColor } from "@/sidecar";
-import type { FrameAsset, TabId, ThemeMode, ThemePreference } from "@/types";
+import { applyTheme } from "@/sidecar";
+import type { FrameAsset, TabId } from "@/types";
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "progress", label: "Progress" },
@@ -25,73 +24,19 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: "harness", label: "Harness" },
 ];
 
-function readThemePreference(): ThemePreference {
-  try {
-    const raw = localStorage.getItem("fleet-theme");
-    if (raw === "dark" || raw === "system") return raw;
-  } catch {
-    // Ignore storage read failures
-  }
-  return "light";
-}
-
-function resolveTheme(pref: ThemePreference): ThemeMode {
-  if (pref === "dark") return "dark";
-  if (pref === "system" && typeof window !== "undefined") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-  return "light";
-}
-
 export function App() {
-  const { snap, swarms, selectedSwarmId, selectSwarm, harnessState, setHarnessState, loading, error, refreshSwarm } =
-    useSwarmSync();
+  const { snap, harnessState, setHarnessState, loading, error, refreshSwarm } = useSwarmSync();
   const [tab, setTab] = useState<TabId>("progress");
   const [instantSwap, setInstantSwap] = useState(false);
-  const [themePref, setThemePref] = useState<ThemePreference>(() => readThemePreference());
-  const [hostTheme, setHostTheme] = useState<ThemeMode | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [lightboxFrames, setLightboxFrames] = useState<FrameAsset[] | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const activeTheme: ThemeMode = hostTheme ?? resolveTheme(themePref);
-
+  // Dark only: light mode was removed by the owner (2026-12-10).
   useEffect(() => {
-    applyTheme(activeTheme, false);
-  }, [activeTheme]);
-
-  useEffect(() => {
-    if (themePref !== "system" || hostTheme !== null || typeof window === "undefined") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => applyTheme(mq.matches ? "dark" : "light", false);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [themePref, hostTheme]);
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type !== "theme-change") return;
-      const vars = event.data?.payload?.cssVariables;
-      if (!vars || typeof vars !== "object") return;
-      const bg = vars["--background"] || vars["--vscode-editor-background"] || vars["--surface"];
-      const detected = inferThemeFromCssColor(String(bg || ""));
-      if (detected) setHostTheme(detected);
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    applyTheme("dark", false);
   }, []);
-
-  const handleSelectTheme = (pref: ThemePreference) => {
-    setHostTheme(null);
-    setThemePref(pref);
-    try {
-      localStorage.setItem("fleet-theme", pref);
-    } catch {
-      // Ignore storage failures
-    }
-    applyTheme(resolveTheme(pref), false);
-  };
 
   const selectTab = (next: TabId, fromKeyboard = false) => {
     setInstantSwap(fromKeyboard);
@@ -228,34 +173,6 @@ export function App() {
         })}
       </nav>
 
-      {swarms.length > 1 && (
-        <div className="flex items-center gap-2 border-b border-hairline bg-surface px-3 py-1.5">
-          <label htmlFor="fleet-picker" className="shrink-0 text-[12px] font-medium text-ink-3">
-            Fleet
-          </label>
-          <div className="relative min-w-0 flex-1">
-            <select
-              id="fleet-picker"
-              aria-label="Select fleet"
-              value={selectedSwarmId ?? snap?.swarm ?? ""}
-              onChange={(e) => selectSwarm(e.target.value)}
-              className="h-7 w-full cursor-pointer appearance-none truncate rounded-md border border-hairline bg-canvas px-2 pr-7 text-[12px] text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-            >
-              {swarms.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {maskHome(s.title || s.id)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              strokeWidth={1.5}
-              className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-icon"
-            />
-          </div>
-        </div>
-      )}
-
       <main className="flex-1 px-3 py-3.5">
         {error && (
           <div className="mb-3 flex items-center justify-between gap-2 rounded-card border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[13px] text-destructive-foreground">
@@ -335,8 +252,6 @@ export function App() {
 
       <SettingsSheet
         open={settingsOpen}
-        preference={themePref}
-        onSelectTheme={handleSelectTheme}
         onRefresh={() => {
           void refreshSwarm(true);
           toast.success("Updated");

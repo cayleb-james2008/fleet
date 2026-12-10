@@ -41,7 +41,6 @@ export default Plugin.define({
     },
   },
   setup(ctx) {
-    console.log("fleet gui: setup running")
     const mainTab: PanelTab = {
       id: "main",
       title: "Fleet",
@@ -63,7 +62,6 @@ export default Plugin.define({
     } catch (err) {
       console.error("fleet gui: panel registration failed", err)
     }
-    console.log("fleet gui: setup done")
     try {
       ctx.add(
         Command,
@@ -77,7 +75,6 @@ export default Plugin.define({
           },
         }),
       )
-      console.log("fleet gui: command registered")
     } catch (err) {
       console.error("fleet gui: command registration failed", err)
     }

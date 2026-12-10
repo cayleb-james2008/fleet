@@ -676,12 +676,17 @@ function turnEnded(tailSteps) {
 }
 
 function finalReply(tailSteps) {
-  if (!tailSteps.length) return null;
-  const step = tailSteps[tailSteps.length - 1];
-  if (!step) return null;
-  const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-  const content = safeStr(step.content);
-  return step.type === 'PLANNER_RESPONSE' && calls.length === 0 && content.trim() ? content : null;
+  for (let i = tailSteps.length - 1; i >= 0; i--) {
+    const step = tailSteps[i];
+    if (!step) continue;
+    if (step.type === 'USER_INPUT') return null;
+    if (step.type !== 'PLANNER_RESPONSE') continue;
+    if (step.finish === 'idle') continue; // terminal marker written after the real reply
+    const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+    const content = safeStr(step.content);
+    return calls.length === 0 && content.trim() ? content : null;
+  }
+  return null;
 }
 
 function replyQuestion(text) {
@@ -1291,6 +1296,7 @@ export function summarizeTranscript(appData, conv) {
       error: errText,
       createdAt: stepCreatedAt,
       tool_calls: compactCalls,
+      finish: safeStr(step.finish),
       thinkingHeading: th,
       content: stepType === 'PLANNER_RESPONSE' && calls.length === 0 ? safeStr(step.content).slice(0, 1200) : '',
     };

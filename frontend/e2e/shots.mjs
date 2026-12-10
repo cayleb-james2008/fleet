@@ -1,4 +1,4 @@
-// shots.mjs — Captures Progress, Team, and Harness screenshots at 1440x900 and 390x844 (Light & Dark).
+// shots.mjs — Captures Progress, Team, and Harness screenshots at 1440x900 and 390x844 (Dark only).
 import { chromium } from "playwright-core";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,18 +20,12 @@ const br = await chromium.launch(CHROME_LAUNCH_OPTS);
 
 try {
   for (const [vn, vp] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
-    for (const scheme of ["light", "dark"]) {
+    for (const scheme of ["dark"]) {
       const ctx = await br.newContext({ viewport: vp, colorScheme: scheme });
       const page = await ctx.newPage();
       await page.goto(BASE, { waitUntil: "networkidle" });
       await page.waitForSelector("#panel-progress");
 
-      if (scheme === "dark") {
-        await page.locator('header button[aria-label="Open settings"]').click();
-        await page.locator('[role="radiogroup"] button[role="radio"]:has-text("Dark")').click();
-        await page.locator('button[aria-label="Close dialog"]').click();
-        await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "dark");
-      }
 
       await page.waitForTimeout(180);
       await page.screenshot({ path: path.join(SHOTS_DIR, `ui-${vn}-${scheme}.png`) });

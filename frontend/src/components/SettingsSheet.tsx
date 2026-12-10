@@ -1,27 +1,17 @@
-import { Monitor, Moon, RefreshCw, Sun, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Drawer } from "vaul";
-import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import * as preset from "@/motion";
-import type { ThemePreference } from "@/types";
 
 interface SettingsSheetProps {
   open: boolean;
-  preference: ThemePreference;
-  onSelectTheme: (pref: ThemePreference) => void;
   onRefresh: () => void;
   onClose: () => void;
 }
 
-const THEME_OPTIONS: Array<{ id: ThemePreference; label: string; Icon: typeof Sun }> = [
-  { id: "light", label: "Light", Icon: Sun },
-  { id: "dark", label: "Dark", Icon: Moon },
-  { id: "system", label: "System", Icon: Monitor },
-];
 
-export function SettingsSheet({ open, preference, onSelectTheme, onRefresh, onClose }: SettingsSheetProps) {
+export function SettingsSheet({ open, onRefresh, onClose }: SettingsSheetProps) {
   const desktop = useMediaQuery("(min-width: 640px)");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -73,48 +63,11 @@ export function SettingsSheet({ open, preference, onSelectTheme, onRefresh, onCl
           <h2 id="settings-title" className="text-[16px] font-medium tracking-[-0.02em] text-balance text-ink">
             Settings
           </h2>
-          <p className="text-[13px] text-ink-2">Appearance and connection</p>
+          <p className="text-[13px] text-ink-2">Connection</p>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label="Close dialog" className="fleet-press" onClick={onClose}>
           <X className="size-4" strokeWidth={1.5} />
         </Button>
-      </div>
-
-      <div className="space-y-2">
-        <span className="block text-[13px] font-medium text-ink">Appearance</span>
-        <div
-          role="radiogroup"
-          aria-label="Theme preference"
-          className="grid grid-cols-3 rounded-lg border border-hairline bg-track p-1"
-        >
-          <AnimatedBackground
-            defaultValue={preference}
-            onValueChange={(next) => {
-              if (next === "light" || next === "dark" || next === "system") {
-                onSelectTheme(next);
-              }
-            }}
-            transition={preset.glide}
-            className="rounded-md bg-raised shadow-raised"
-          >
-            {THEME_OPTIONS.map(({ id, label, Icon }) => {
-              const checked = preference === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  data-id={id}
-                  className="fleet-tr flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                >
-                  <Icon className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </AnimatedBackground>
-        </div>
       </div>
 
       <div className="flex items-center justify-between gap-3 border-t border-hairline pt-4">

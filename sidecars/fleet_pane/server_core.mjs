@@ -336,7 +336,7 @@ export function createFleetHandlers({
   const MAX_DELTA_WAITERS = 64;
   const DELTA_MAX_WAIT_MS = 25000;
   const DELTA_WATCH_COALESCE_MS = 15;
-  const DELTA_FALLBACK_POLL_MS = 500;
+  const DELTA_FALLBACK_POLL_MS = 125;
   const deltaWaiters = new Set();
   const swarmWatchers = new Map(); // `${appData}\0${swarmId}` -> { appData, swarmId, watchers, waiters, debounceTimer, fallbackTimer }
 
@@ -2394,7 +2394,7 @@ export async function createStandaloneRouter({
   let preloadBuf = null;
   let preloadHdrs = null;
   const MAX_SSE_CLIENTS = 64;
-  const SSE_POLL_MS = 350;
+  const SSE_POLL_MS = 150;
   const SSE_PING_MS = 15000;
   const sseClients = new Set();
   let sseTimer = null;

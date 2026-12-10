@@ -90,24 +90,6 @@ try {
       );
     });
 
-    await check("fleet picker lists fleets and switches the pane to the chosen one", async () => {
-      const picker = page.locator('select[aria-label="Select fleet"]');
-      if ((await picker.count()) !== 1) return false;
-      const options = (await picker.locator("option").allTextContents()).map((o) => o.trim());
-      if (options.length < 2) return false;
-      const before = ((await page.locator("header h1").textContent()) || "").trim();
-      const beforeIndex = options.indexOf(before);
-      const targetIndex = options.findIndex((o, i) => i !== beforeIndex && o !== before);
-      if (targetIndex < 0) return false;
-      await picker.selectOption({ index: targetIndex });
-      await page.waitForFunction((t) => ((document.querySelector("header h1")?.textContent || "").trim()) === t, options[targetIndex]);
-      if (beforeIndex >= 0) {
-        await picker.selectOption({ index: beforeIndex });
-        await page.waitForFunction((t) => ((document.querySelector("header h1")?.textContent || "").trim()) === t, before);
-      }
-      return true;
-    });
-
     await check("Progress hero shows ProgressCircle, goal, and expanding step checklist", async () => {
       const ring = await page.locator('[data-testid="progress-hero"] [role="progressbar"]').count();
       const txt = (await page.locator('[data-testid="progress-hero"]').textContent()) || "";
@@ -221,18 +203,18 @@ try {
       );
     });
 
-    await check("Theme switching lives strictly inside Settings and host theme-change message syncs Dark/Light", async () => {
-      const outsideThemeBtn = await page.locator('header button:has-text("Dark"), header button[aria-label*="theme" i]').count();
+    await check("Dark only: no theme picker anywhere and host theme-change cannot switch to light", async () => {
+      const pickerCount = await page.locator('[role="radiogroup"]').count();
       await page.locator('header button[aria-label="Open settings"]').click();
-      await page.locator('[role="radiogroup"] button[role="radio"]:has-text("Dark")').click();
-      const isDark = await page.evaluate(() => document.documentElement.getAttribute("data-theme") === "dark");
+      const dialogPickerCount = await page.locator('[role="radiogroup"]').count();
       await page.locator('[role="dialog"] button[aria-label="Close dialog"]').click();
-      await page.waitForTimeout(200);
       await page.evaluate(() => {
+        try { localStorage.setItem("fleet-theme", "light"); } catch {}
         window.postMessage({ type: "theme-change", payload: { cssVariables: { "--background": "#ffffff" } } }, "*");
       });
-      await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "light");
-      return outsideThemeBtn === 0 && isDark;
+      await page.waitForTimeout(300);
+      const lockedDark = await page.evaluate(() => document.documentElement.getAttribute("data-theme") === "dark");
+      return pickerCount === 0 && dialogPickerCount === 0 && lockedDark;
     });
 
     await check("Typography and self-hosted Geist font floors (>= 14px body, >= 12px UI) hold cleanly", async () => {

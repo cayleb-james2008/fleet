@@ -951,9 +951,6 @@ export function applyTheme(theme: ThemeMode, persist = true): void {
 }
 
 export function readStoredTheme(): ThemeMode {
-  try {
-    return localStorage.getItem("fleet-theme") === "dark" ? "dark" : "light";
-  } catch {
-    return "light";
-  }
+  // Dark only: light mode was removed by the owner (2026-12-10).
+  return "dark";
 }

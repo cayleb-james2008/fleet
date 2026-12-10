@@ -2,8 +2,9 @@
  *
  * Look: the "Square UI" kit, as measured and written down in
  *   skill/references/square-ui-spec.md   (called SPEC below; the owner's notes and numbers, no kit artwork)
- * Light is the default. Dark is selected by [data-theme="dark"], or by the system
- * preference when no data-theme attribute is set on <html>.
+ * Dark only (owner removed light mode, 2026-12-10): the app always sets
+ * data-theme="dark"; the light custom-property values below are the base
+ * the dark block overrides and are never shown on their own.
  *
  * Source labels, used beside every value (the same words square-ui-spec.md uses):
  *   MEASURED   read from the kit pictures by square-ui-spec.md (that file marks them "M")
@@ -20,7 +21,7 @@
 
 /* ---------- 1. Light theme (default) ---------- */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
   /* Surfaces: three-tone stack */
   --canvas: #f0f2f5;     /* page behind the shell. MEASURED */
