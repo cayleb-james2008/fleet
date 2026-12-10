@@ -462,6 +462,104 @@ class SyncIntegrationTests(unittest.TestCase):
         lines = [json.loads(x) for x in tpath.read_text().strip().splitlines()]
         self.assertEqual(lines[-1].get("finish"), "idle")
 
+    def test_extracts_visual_progress_screenshots_from_messages(self):
+        import base64
+        import struct
+        import zlib
+
+        def make_png(w=40, h=40, color=(20, 120, 220, 255)):
+            raw = b"".join(b"\x00" + bytes(color) * w for _ in range(h))
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            pad = chunk(b"tEXt", b"Comment\x00" + b"A" * 1100)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + pad + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+        png1 = make_png(color=(255, 0, 0, 255))
+        png2 = make_png(color=(0, 255, 0, 255))
+        local_png = self.tmp / "capture-1.png"
+        local_png.write_bytes(png1)
+        b64_png2 = "data:image/png;base64," + base64.b64encode(png2).decode()
+        tiny_png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\nbad").decode()
+
+        s = sess("ses_shots0001", updated=NOW, busy=NOW - 1000)
+        msgs = [
+            user_msg("u1", NOW - 9000, "Verify UI"),
+            {
+                "id": "a1",
+                "type": "assistant",
+                "time": {"created": NOW - 5000, "completed": NOW - 4000},
+                "content": [
+                    {
+                        "type": "tool",
+                        "name": "execute",
+                        "state": {
+                            "status": "completed",
+                            "input": {"code": "take shot"},
+                            "content": [
+                                {"type": "text", "text": json.dumps({"type": "media", "mime": "image/png", "uri": local_png.as_uri()})},
+                                {"type": "file", "mime": "image/png", "uri": b64_png2},
+                                {"type": "file", "mime": "image/png", "uri": tiny_png},
+                            ],
+                        },
+                    }
+                ],
+            },
+        ]
+        sync.sync_once(FakeFetcher([s], {"ses_shots0001": msgs}), self.root, now_ms=NOW, state=self.state)
+        shots_dir = self.root / "brain" / "ses_shots0001" / "screenshots"
+        files = sorted(shots_dir.glob("shot-*"))
+        self.assertEqual(len(files), 2)
+        self.assertTrue(all(f.stat().st_size >= 1024 for f in files))
+
+        # Edge cases: parent-dir symlink, /./ sensitive bypass, percent-encoded space, wrapped 8MiB, paired JPEG skip, 16-cap
+        target_dir = self.tmp / "secret_target"
+        target_dir.mkdir()
+        (target_dir / "leak.png").write_bytes(png1)
+        alias_dir = self.tmp / "alias_dir"
+        alias_dir.symlink_to(target_dir)
+        self.assertIsNone(sync._read_safe_image_file((alias_dir / "leak.png").as_uri()))
+        fifo_path = self.tmp / "pipe.png"
+        os.mkfifo(fifo_path)
+        self.assertIsNone(sync._read_safe_image_file(fifo_path.as_uri()))
+
+        sens_dir = self.tmp / ".config" / "opencode"
+        sens_dir.mkdir(parents=True)
+        (sens_dir / "shot.png").write_bytes(png1)
+        self.assertIsNone(sync._read_safe_image_file(f"file://{self.tmp}/.config/./opencode/shot.png"))
+
+        space_png = self.tmp / "my shot.png"
+        space_png.write_bytes(png1)
+        space_msgs = [asst_msg("a_sp", NOW, completed=NOW + 1, finish="stop", tools=(
+            ("execute", {"code": "x"}, "completed"),
+        ))]
+        space_msgs[0]["content"][0]["state"]["content"] = [
+            {"type": "text", "text": json.dumps({"type": "media", "mime": "image/png", "uri": space_png.as_uri()})},
+            {"type": "file", "mime": "image/jpeg", "uri": "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"J" * 1200).decode()},
+        ]
+        self.assertEqual(len(sync._extract_message_shots(space_msgs)), 1)
+
+        # Wrapped exact 8 MiB JPEG base64 must succeed; 8 MiB + 1 must fail.
+        exact_8m = b"\xff\xd8\xff\xe0" + b"A" * (8 * 1024 * 1024 - 4)
+        b64_8m = base64.b64encode(exact_8m).decode()
+        wrapped_8m = "\n".join(b64_8m[i:i+76] for i in range(0, len(b64_8m), 76))
+        self.assertIsNotNone(sync._decode_data_image("data:image/jpeg;base64," + wrapped_8m))
+        over_8m = exact_8m + b"B"
+        self.assertIsNone(sync._decode_data_image("data:image/jpeg;base64," + base64.b64encode(over_8m).decode()))
+
+        # 16-shot cap pruning
+        cap_msgs = []
+        for idx in range(20):
+            img = make_png(color=(idx, 10, 20, 255))
+            cap_msgs.append({
+                "id": f"c{idx}",
+                "type": "assistant",
+                "time": {"created": NOW + idx * 1000, "completed": NOW + idx * 1000 + 100},
+                "content": [{"type": "file", "mime": "image/png", "uri": "data:image/png;base64," + base64.b64encode(img).decode()}],
+            })
+        sync._sync_screenshots(self.root, "ses_cap0001", cap_msgs)
+        self.assertEqual(len(list((self.root / "brain" / "ses_cap0001" / "screenshots").glob("shot-*"))), 16)
+
 
 if __name__ == "__main__":
     unittest.main()

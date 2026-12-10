@@ -786,6 +786,194 @@ def _transcript_conflicts(root: Path, sid: str, session: dict, *, active: bool |
     return False
 
 
+_MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
+_MIN_SCREENSHOT_BYTES = 1024
+_MAX_SCREENSHOTS_PER_SESSION = 16
+_DATA_IMG_RE = re.compile(r"^data:image/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$", re.I)
+_FILE_IMG_RE = re.compile(r"""((?:file://)?/[^\s'"`<>|()]+?\.(?:png|jpe?g|webp))""", re.I)
+_SENSITIVE_PATH_RE = re.compile(
+    r"/(?:\.ssh|\.gnupg|\.talos-wallet|\.bifrost|\.mahoraga-backup|\.hermes|\.config/chromium|\.config/opencode)(?:/|$)"
+)
+
+
+def _image_ext_from_magic(raw: bytes) -> str | None:
+    if len(raw) < _MIN_SCREENSHOT_BYTES or len(raw) > _MAX_SCREENSHOT_BYTES:
+        return None
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _read_safe_image_file(raw_uri: str) -> bytes | None:
+    import posixpath
+    import stat
+
+    clean = str(raw_uri or "").strip()
+    if clean.lower().startswith("file://"):
+        clean = urllib.parse.unquote(clean[7:])
+    if not clean.startswith("/") or ".." in clean.split("/"):
+        return None
+    norm = posixpath.normpath(clean)
+    if not norm.startswith("/") or ".." in norm.split("/"):
+        return None
+    if _SENSITIVE_PATH_RE.search(norm):
+        return None
+    p = Path(norm)
+    try:
+        for anc in (p, *p.parents):
+            if anc != Path("/") and anc.is_symlink():
+                return None
+        if not stat.S_ISREG(p.lstat().st_mode):
+            return None
+        resolved = str(p.resolve())
+        if _SENSITIVE_PATH_RE.search(resolved):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(norm, flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            if st.st_size < _MIN_SCREENSHOT_BYTES or st.st_size > _MAX_SCREENSHOT_BYTES:
+                return None
+            chunks: list[bytes] = []
+            total = 0
+            while total <= _MAX_SCREENSHOT_BYTES:
+                buf = os.read(fd, 65536)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > _MAX_SCREENSHOT_BYTES:
+                    return None
+                chunks.append(buf)
+            data = b"".join(chunks)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    return data if _image_ext_from_magic(data) else None
+
+
+def _decode_data_image(uri: str) -> bytes | None:
+    m = _DATA_IMG_RE.match(str(uri or "").strip())
+    if not m:
+        return None
+    b64 = re.sub(r"\s+", "", m.group(2))
+    if len(b64) > (_MAX_SCREENSHOT_BYTES * 4) // 3 + 16:
+        return None
+    try:
+        data = base64.b64decode(b64, validate=False)
+    except Exception:
+        return None
+    return data if _image_ext_from_magic(data) else None
+
+
+def _extract_message_shots(msgs: list[dict]) -> list[tuple[int, str, str, bytes]]:
+    import hashlib
+    out: list[tuple[int, str, str, bytes]] = []
+    seen_hashes: set[str] = set()
+
+    def add_bytes(created_ms: int, data: bytes | None) -> bool:
+        if not data:
+            return False
+        ext = _image_ext_from_magic(data)
+        if not ext:
+            return False
+        digest = hashlib.sha256(data).hexdigest()[:10]
+        if digest in seen_hashes:
+            return True
+        seen_hashes.add(digest)
+        out.append((max(1, int(created_ms)), digest, ext, data))
+        return True
+
+    for msg in msgs or []:
+        if not isinstance(msg, dict):
+            continue
+        created_ms = _msg_created_ms(msg)
+        for p in _parts(msg):
+            ptype = p.get("type")
+            if ptype == "file" and str(p.get("mime") or "").startswith("image/"):
+                uri = p.get("url") or p.get("uri") or ""
+                if str(uri).startswith("data:"):
+                    add_bytes(created_ms, _decode_data_image(str(uri)))
+                elif uri:
+                    add_bytes(created_ms, _read_safe_image_file(str(uri)))
+                continue
+            if ptype != "tool":
+                continue
+            state = p.get("state") if isinstance(p.get("state"), dict) else {}
+            content = state.get("content") if isinstance(state.get("content"), list) else []
+            attachments = state.get("attachments") if isinstance(state.get("attachments"), list) else []
+            # Prefer real file:// images when a tool call emits both a local URI and a thumbnail preview.
+            found_media_file = False
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "text":
+                    txt = str(item.get("text") or "")
+                    has_media_marker = '"type":"media"' in txt or '"type": "media"' in txt
+                    for m in _FILE_IMG_RE.finditer(txt):
+                        if add_bytes(created_ms, _read_safe_image_file(m.group(1))) and has_media_marker:
+                            found_media_file = True
+                elif item.get("type") == "file" and not str(item.get("uri") or item.get("url") or "").startswith("data:"):
+                    add_bytes(created_ms, _read_safe_image_file(str(item.get("uri") or item.get("url") or "")))
+            for item in [*content, *attachments]:
+                if not isinstance(item, dict):
+                    continue
+                uri = str(item.get("uri") or item.get("url") or "")
+                if uri.startswith("data:image/"):
+                    if found_media_file and uri.lower().startswith("data:image/jpeg"):
+                        continue
+                    add_bytes(created_ms, _decode_data_image(uri))
+    return out[-_MAX_SCREENSHOTS_PER_SESSION:]
+
+
+def _sync_screenshots(root: Path, sid: str, msgs: list[dict]) -> int:
+    shots = _extract_message_shots(msgs)
+    if not shots:
+        return 0
+    sdir = root / "brain" / sid / "screenshots"
+    sdir.mkdir(parents=True, exist_ok=True)
+    existing_by_hash: dict[str, Path] = {}
+    for p in sdir.iterdir():
+        if p.is_file() and not p.is_symlink() and p.name.startswith("shot-"):
+            stem = p.stem
+            parts = stem.split("-")
+            if len(parts) >= 3:
+                existing_by_hash[parts[-1]] = p
+    writes = 0
+    keep_names: set[str] = set()
+    for created_ms, digest, ext, data in shots:
+        fname = f"shot-{created_ms:013d}-{digest}.{ext}"
+        keep_names.add(fname)
+        prev = existing_by_hash.get(digest)
+        target = sdir / fname
+        if prev is not None and prev.exists():
+            keep_names.add(prev.name)
+            continue
+        tmp = sdir / f".{fname}.{os.getpid()}.tmp"
+        tmp.write_bytes(data)
+        ts = created_ms / 1000.0
+        os.utime(tmp, (ts, ts))
+        os.replace(tmp, target)
+        writes += 1
+    existing_shots = sorted(
+        (p for p in sdir.iterdir() if p.is_file() and not p.is_symlink() and p.name.startswith("shot-")),
+        key=lambda p: p.name,
+    )
+    if len(existing_shots) > _MAX_SCREENSHOTS_PER_SESSION:
+        for old in existing_shots[: len(existing_shots) - _MAX_SCREENSHOTS_PER_SESSION]:
+            if old.name not in keep_names:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    return writes
+
 def _last_final(messages: list[dict]):
     """(msg_id, text, completed_ms) for the latest finished text turn, or None."""
     for msg in reversed(messages or []):
@@ -1018,6 +1206,7 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
             payload = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in steps)
             if write_if_changed(tpath, payload):
                 writes += 1
+        writes += _sync_screenshots(root, sid, msgs)
     busy_by_id = {
         sid: effective_busy(s, messages_by_id.get(sid), now_ms, active=(sid in active_ids) if active_ids is not None else None)
         for sid, s in kept.items()

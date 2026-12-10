@@ -26,9 +26,9 @@ function FleetView(props: { session: { id: string } }) {
     ),
   )
   return (
-    <div style="height:100%;display:flex;flex-direction:column">
+    <div style="height:100%;width:100%">
       <Show when={embedId()} fallback={<div style="padding:12px">Starting Fleet preview…</div>}>
-        <ctx.embeds.View id={embedId()} visible page={uiUrl(props.session?.id ?? "")} radius={8} />
+        <ctx.embeds.View id={embedId()} visible page={uiUrl(props.session?.id ?? "")} radius={8} class="h-full w-full" />
       </Show>
     </div>
   )
@@ -46,7 +46,8 @@ export default Plugin.define({
     const mainTab: PanelTab = {
       id: "main",
       title: "Fleet",
-      closable: "compact",
+      pinned: true,
+      closable: false,
       fallback: true,
     }
     try {
@@ -58,7 +59,7 @@ export default Plugin.define({
           order: 45,
           kind: "menu",
         },
-        list: (input) => (input.open.includes("main") ? [mainTab] : []),
+        list: () => [mainTab],
         render: (props) => <FleetView session={props.session} />,
       })
     } catch (err) {
