@@ -84,7 +84,7 @@ export const OPS_TIMEOUT_MS = 45_000;
 const OP_STATUSES = new Set(['dispatched', 'verified', 'failed', 'timed_out', 'dismissed']);
 const STATE_FILE = 'fleet_state.json';
 const STATE_MAX_BYTES = 1024 * 1024;
-const SUMMARY_CACHE_LIMIT = 64;
+const SUMMARY_CACHE_LIMIT = 512;
 const INACTIVE_SWARM_MS = 5 * 60 * 1000;
 const CHECKPOINT_CAP = 64;
 const PIN_CAP = 512;
@@ -680,7 +680,8 @@ function finalReply(tailSteps) {
   const step = tailSteps[tailSteps.length - 1];
   if (!step) return null;
   const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-  return step.type === 'PLANNER_RESPONSE' && calls.length === 0 ? safeStr(step.content) : null;
+  const content = safeStr(step.content);
+  return step.type === 'PLANNER_RESPONSE' && calls.length === 0 && content.trim() ? content : null;
 }
 
 function replyQuestion(text) {

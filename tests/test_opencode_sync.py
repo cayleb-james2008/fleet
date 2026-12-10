@@ -1,0 +1,381 @@
+"""OpenCode swarm sync: real transcripts, board, plan, canonical members, GC."""
+import importlib.util
+import json
+import os
+import time
+import unittest
+from pathlib import Path
+
+FLEET = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("oc_sync", FLEET / "scripts" / "opencode_swarm_sync.py")
+sync = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(sync)
+
+NOW = 1_796_900_000_000
+DAY = 24 * 3600 * 1000
+
+
+def sess(sid, *, parent=None, updated=NOW, busy=None, idle=None, archived=False, agent="mahoraga", title="Root title"):
+    t = {"created": updated - 3600_000, "updated": updated}
+    if busy is not None:
+        t["busy"] = busy
+    if idle is not None:
+        t["idle"] = idle
+    if archived:
+        t["archived"] = updated
+    s = {"id": sid, "title": title, "agent": agent, "time": t}
+    if parent:
+        s["parentID"] = parent
+    return s
+
+
+def user_msg(mid, created, text):
+    return {"id": mid, "type": "user", "time": {"created": created}, "text": text}
+
+
+def asst_msg(mid, created, *, completed=None, finish=None, text="", tools=(), reasoning="", tokens=None):
+    content = []
+    if reasoning:
+        content.append({"type": "reasoning", "text": reasoning, "native": {"reasoningEncryptedContent": "DO_NOT_COPY"}})
+    if text:
+        content.append({"type": "text", "text": text})
+    for name, inp, status in tools:
+        content.append({"type": "tool", "id": f"part-{name}", "name": name, "state": {"status": status, "input": inp}})
+    t = {"created": created}
+    if completed:
+        t["completed"] = completed
+    m = {"id": mid, "type": "assistant", "time": t, "agent": "mahoraga",
+         "model": {"providerID": "opencode-go", "id": "muse-test", "variant": "max"}, "content": content}
+    if finish:
+        m["finish"] = finish
+    if tokens:
+        m["tokens"] = tokens
+    return m
+
+
+class FakeFetcher:
+    def __init__(self, sessions, messages):
+        self._sessions = sessions
+        self._messages = messages
+        self.message_calls = []
+
+    def sessions(self):
+        return list(self._sessions)
+
+    def fetch_messages(self, sid):
+        self.message_calls.append(sid)
+        return list(self._messages.get(sid, []))
+
+
+class CanonicalTests(unittest.TestCase):
+    def test_payload_matches_js_layout_byte_for_byte(self):
+        members = {
+            "mahoraga": {"conversation_id": "ses_root", "role": "coordinator", "desired_state": "RUNNING",
+                         "desired_model": "", "applied_model": "", "workspace_mode": "inherit", "phase": "WAITING",
+                         "wake_mode": "mentions", "wait_since": 0, "last_read_seq": 0, "last_nudged_seq": 0,
+                         "last_park_blocked_seq": 0, "killed": False, "model": ""},
+        }
+        payload = sync.canonical_members_payload("Téxt — dash", members)
+        # JS JSON.stringify keeps unicode raw; ensure_ascii=False must match.
+        self.assertIn('"title": "Téxt — dash"', payload)
+        self.assertTrue(payload.endswith("\n"))
+        parsed = json.loads(payload)
+        self.assertEqual(list(parsed["members"]["mahoraga"].keys()),
+                         ["conversation_id", "role", "desired_state", "desired_model", "applied_model",
+                          "workspace_mode", "phase", "wake_mode", "wait_since", "last_read_seq",
+                          "last_nudged_seq", "last_park_blocked_seq", "killed", "model"])
+
+
+class VerifierRegressionTests(unittest.TestCase):
+    def test_window_default_is_seven_days(self):
+        self.assertEqual(sync.WINDOW_DAYS, 7)
+
+    def test_user_last_with_idle_timestamps_is_not_busy(self):
+        s_idle = sess("ses_root12345", updated=NOW - 1000, busy=NOW - 9000, idle=NOW - 1000)
+        msgs = [user_msg("m1", NOW - 9000, "hi")]
+        self.assertFalse(sync.derive_busy(s_idle, msgs, NOW))
+        s_busy = sess("ses_root12345", updated=NOW - 1000, busy=NOW - 1000)
+        self.assertTrue(sync.derive_busy(s_busy, msgs, NOW))
+
+    def test_summary_and_user_content_are_redacted(self):
+        out = sync.tool_summary("subagent", {"agent": "general", "description": "token=supersecret123 do x"})
+        self.assertNotIn("supersecret123", out)
+        steps = sync.steps_from_messages([user_msg("m1", NOW, "the api_key=abc123secret value")])
+        self.assertNotIn("abc123secret", steps[0]["content"])
+
+
+class SelectTests(unittest.TestCase):
+    def test_window_closure_and_archived(self):
+        root_old = sess("ses_rootold1", updated=NOW - 8 * DAY, busy=NOW - 8 * DAY, idle=NOW - 8 * DAY)
+        kid_recent = sess("ses_kidrecent1", parent="ses_rootold1", updated=NOW - 3600_000, agent="general")
+        stray_old = sess("ses_strayold1", updated=NOW - 9 * DAY, busy=NOW - 9 * DAY, idle=NOW - 9 * DAY)
+        arch_recent = sess("ses_archrecent1", updated=NOW - 1000, archived=True, agent="verifier")
+        stale_busy = sess("ses_stalebusy1", updated=NOW - 9 * DAY, busy=NOW - 9 * DAY)
+        self.assertNotIn("ses_stalebusy1", sync.select_sessions([stale_busy], NOW, window_days=7))
+        kept = sync.select_sessions([root_old, kid_recent, stray_old, arch_recent], NOW, window_days=7)
+        self.assertIn("ses_kidrecent1", kept)
+        self.assertIn("ses_rootold1", kept, "ancestor of recent child is kept")
+        self.assertNotIn("ses_strayold1", kept)
+        self.assertNotIn("ses_archrecent1", kept, "archived with no recent kin is dropped")
+
+
+class StepTests(unittest.TestCase):
+    def test_steps_map_real_parts_and_never_copy_native(self):
+        msgs = [
+            user_msg("m1", NOW - 10000, "Do the thing"),
+            asst_msg("m2", NOW - 9000, reasoning="**Plan the work**\nsteps", tools=(("execute", {"code": "run tests\nmore"}, "running"),)),
+            asst_msg("m3", NOW - 5000, completed=NOW - 4000, finish="tool-calls", text="Checking.",
+                     tools=(("read", {"path": "/home/cayleb/Work/x.py"}, "completed"),),
+                     tokens={"input": 10, "output": 5, "reasoning": 3, "cache": {"read": 7, "write": 0}}),
+        ]
+        steps = sync.steps_from_messages(msgs)
+        self.assertEqual([s["type"] for s in steps], ["USER_INPUT", "PLANNER_RESPONSE", "PLANNER_RESPONSE"])
+        self.assertEqual(steps[1]["tool_calls"][0]["name"], "execute")
+        self.assertIn("run tests", steps[1]["tool_calls"][0]["args"]["toolSummary"])
+        self.assertIn("x.py", steps[2]["tool_calls"][0]["args"]["toolSummary"])
+        self.assertEqual(steps[2]["usage"], {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 7})
+        self.assertEqual(steps[2]["model"], "opencode-go/muse-test#max")
+        self.assertTrue(steps[0]["created_at"].endswith("Z"))
+        blob = json.dumps(steps)
+        self.assertNotIn("DO_NOT_COPY", blob)
+        self.assertNotIn("native", blob)
+
+    def test_derive_busy_from_messages(self):
+        s = sess("ses_root12345", updated=NOW, busy=NOW - 5000)
+        final = [user_msg("m1", NOW - 9000, "hi"), asst_msg("m2", NOW - 8000, completed=NOW - 7000, finish="stop", text="done")]
+        self.assertFalse(sync.derive_busy(s, final))
+        tooling = [user_msg("m1", NOW - 9000, "hi"), asst_msg("m2", NOW - 8000, completed=NOW - 7000, finish="tool-calls", tools=(("execute", {"code": "x"}, "completed"),))]
+        self.assertTrue(sync.derive_busy(s, tooling))
+        running = [asst_msg("m2", NOW - 8000, tools=(("execute", {"code": "x"}, "running"),))]
+        self.assertTrue(sync.derive_busy(s, running))
+        awaiting = [user_msg("m1", NOW - 9000, "hi")]
+        self.assertTrue(sync.derive_busy(s, awaiting))
+
+    def test_idle_and_error_endings_are_terminal(self):
+        msgs = [
+            user_msg("m1", NOW - 9000, "hi"),
+            asst_msg("m2", NOW - 8000, completed=NOW - 7000, finish="tool-calls",
+                     tools=(("execute", {"code": "x"}, "completed"),)),
+        ]
+        err = asst_msg("m3", NOW - 6000, completed=NOW - 5000, finish="error")
+        err["error"] = {"type": "aborted", "message": "Step interrupted"}
+        msgs.append(err)
+        msgs.append({"id": "m4", "type": "idle", "time": {"created": NOW - 4900}, "outcome": "interrupted"})
+        steps = sync.steps_from_messages(msgs)
+        self.assertEqual(steps[-2]["type"], "ERROR_MESSAGE")
+        self.assertEqual(steps[-2]["error"], "Step interrupted")
+        self.assertEqual(steps[-1]["type"], "PLANNER_RESPONSE")
+        self.assertEqual(steps[-1].get("finish"), "idle")
+
+    def test_terminalize_only_when_idle_and_unfinished(self):
+        steps = [{"type": "PLANNER_RESPONSE", "step_index": 0, "created_at": "2026-01-01T00:00:00.000Z",
+                  "tool_calls": [{"name": "execute", "args": {}}]}]
+        out = sync.terminalize_steps(steps, busy=True, updated_ms=NOW)
+        self.assertEqual(len(out), 1)
+        out = sync.terminalize_steps(steps, busy=False, updated_ms=NOW)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[-1]["finish"], "idle")
+        self.assertEqual(len(steps), 1, "input list not mutated")
+        done = [{"type": "PLANNER_RESPONSE", "step_index": 0, "created_at": "2026-01-01T00:00:00.000Z", "content": "ok"}]
+        self.assertEqual(len(sync.terminalize_steps(done, busy=False, updated_ms=NOW)), 1)
+
+    def test_transcript_state_reads_only_the_tail(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "transcript.jsonl"
+            p.write_text('{"type":"USER_INPUT"}\n{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"execute"}]}\n')
+            self.assertEqual(sync._transcript_state(Path(td), "ses_x"), "missing")  # wrong root layout -> missing
+            root = Path(td)
+            tpath = root / "brain" / "ses_x" / ".system_generated" / "logs" / "transcript.jsonl"
+            tpath.parent.mkdir(parents=True)
+            tpath.write_text(p.read_text())
+            self.assertEqual(sync._transcript_state(root, "ses_x"), "working")
+            tpath.write_text(p.read_text() + '{"type":"PLANNER_RESPONSE","finish":"idle"}\n')
+            self.assertEqual(sync._transcript_state(root, "ses_x"), "terminal")
+
+    def test_effective_busy_stale_user_last_and_final_text(self):
+        # user-last, busy clock stuck, untouched >10m -> idle (defect 1)
+        s = sess("ses_root12345", updated=NOW - 11 * 60 * 1000, busy=NOW - 11 * 60 * 1000)
+        msgs = [user_msg("m1", NOW - 11 * 60 * 1000, "hi")]
+        self.assertFalse(sync.effective_busy(s, msgs, NOW))
+        # final text but busy clock not yet idle-stamped -> busy (JS convergence)
+        s2 = sess("ses_root12345", updated=NOW - 1000, busy=NOW - 5000)
+        msgs2 = [user_msg("m1", NOW - 9000, "hi"),
+                 asst_msg("m2", NOW - 8000, completed=NOW - 7000, finish="stop", text="done")]
+        self.assertTrue(sync.effective_busy(s2, msgs2, NOW))
+        s3 = sess("ses_root12345", updated=NOW - 1000, busy=NOW - 9000, idle=NOW - 1000)
+        self.assertFalse(sync.effective_busy(s3, msgs2, NOW))
+
+    def test_redact_bearer_quoted_and_space_forms(self):
+        cases = [
+            "Authorization: Bearer BEARERSECRET4",
+            '{"token": "QUOTEDSECRET"}',
+            "api_key abc123secret value",
+            "password=hunter2secret",
+        ]
+        cases += [
+            "Bearer AbC123+/def456== rest",
+            "password HunterPassSecret22",
+            "token TokenEqSecret11",
+            "secret SecretEqValue88",
+            "{'token': 'SingleQuoteSecret1'}",
+        ]
+        for text in cases:
+            out = sync._redact(text)
+            for secret in ("BEARERSECRET4", "QUOTEDSECRET", "abc123secret", "hunter2secret",
+                           "AbC123+/def456==", "HunterPassSecret22", "TokenEqSecret11",
+                           "SecretEqValue88", "SingleQuoteSecret1"):
+                self.assertNotIn(secret, out, text)
+        msgs = [asst_msg("m1", NOW, completed=NOW + 1, finish="stop", text="password=TEXTSECRET3 done",
+                         reasoning="**Head** token=THINKSECRET2")]
+        steps = sync.steps_from_messages(msgs)
+        blob = json.dumps(steps)
+        self.assertNotIn("TEXTSECRET3", blob)
+        self.assertNotIn("THINKSECRET2", blob)
+
+    def test_transcript_conflicts_detects_clock_mismatch(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tpath = root / "brain" / "ses_x" / ".system_generated" / "logs" / "transcript.jsonl"
+            tpath.parent.mkdir(parents=True)
+            tpath.write_text('{"type":"PLANNER_RESPONSE","finish":"idle"}\n')
+            busy_s = {"id": "ses_x", "time": {"busy": 10}}
+            idle_s = {"id": "ses_x", "time": {"busy": 5, "idle": 10}}
+            self.assertTrue(sync._transcript_conflicts(root, "ses_x", busy_s))
+            self.assertFalse(sync._transcript_conflicts(root, "ses_x", idle_s))
+            tpath.write_text('{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"execute"}]}\n')
+            self.assertTrue(sync._transcript_conflicts(root, "ses_x", idle_s))
+            self.assertFalse(sync._transcript_conflicts(root, "ses_x", busy_s))
+            # Last step larger than the old 8KB tail window must still read.
+            big = '{"type":"PLANNER_RESPONSE","finish":"idle","content":"' + "x" * 20000 + '"}\n'
+            tpath.write_text('{"type":"USER_INPUT"}\n' + big)
+            self.assertEqual(sync._transcript_state(root, "ses_x"), "terminal")
+            self.assertTrue(sync._transcript_conflicts(root, "ses_x", busy_s))
+
+    def test_plan_from_latest_todowrite(self):
+        msgs = [
+            asst_msg("m1", NOW - 9000, completed=NOW - 8000, finish="tool-calls",
+                     tools=(("todowrite", {"todos": [{"content": "old task", "status": "pending"}]}, "completed"),)),
+            asst_msg("m2", NOW - 7000, completed=NOW - 6000, finish="tool-calls",
+                     tools=(("todowrite", {"todos": [{"content": "first", "status": "completed"},
+                                                      {"content": "second", "status": "in_progress"},
+                                                      {"content": "third", "status": "pending"}]}, "completed"),)),
+        ]
+        plan = sync.plan_from_messages(msgs)
+        self.assertEqual(plan["tasks"], {"first": "completed", "second": "in_progress", "third": "pending"})
+        leak = [asst_msg("m9", NOW - 1000, completed=NOW - 900, finish="tool-calls",
+                         tools=(("todowrite", {"todos": [{"content": "ship token=PlanSecretValue1 now", "status": "pending"}]}, "completed"),))]
+        self.assertNotIn("PlanSecretValue1", json.dumps(sync.plan_from_messages(leak)))
+
+
+class SyncIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix="oc-sync-test-", dir="/home/cayleb/Work/scratch"))
+        self.root = self.tmp / "swarm"
+        self.root.mkdir(parents=True)
+        self.state = sync.new_sync_state()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _fixture(self):
+        root_s = sess("ses_root12345", updated=NOW, busy=NOW - 60_000)
+        kid = sess("ses_kid1234567", parent="ses_root12345", updated=NOW - 1000,
+                   busy=NOW - 5000, idle=NOW - 1000, agent="general", title="child work")
+        root_msgs = [
+            user_msg("rm1", NOW - 120_000, "Fix the plugin"),
+            asst_msg("rm2", NOW - 110_000, completed=NOW - 100_000, finish="tool-calls",
+                     tools=(("todowrite", {"todos": [{"content": "audit", "status": "completed"},
+                                                      {"content": "fix", "status": "in_progress"}]}, "completed"),
+                            ("subagent", {"agent": "general", "description": "Audit lane", "prompt": "Audit the bridge./nSecond line"}, "completed"))),
+            asst_msg("rm3", NOW - 90_000, tools=(("execute", {"code": "run checks"}, "running"),)),
+        ]
+        kid_msgs = [
+            user_msg("km1", NOW - 100_000, "Audit the bridge.\nReport findings."),
+            asst_msg("km2", NOW - 50_000, completed=NOW - 40_000, finish="stop", text="Bridge drops activity events.\nDetails follow."),
+        ]
+        return [root_s, kid], {"ses_root12345": root_msgs, "ses_kid1234567": kid_msgs}
+
+    def test_sync_writes_transcript_board_plan_and_is_idempotent(self):
+        sessions, messages = self._fixture()
+        fetcher = FakeFetcher(sessions, messages)
+        groups, writes, gc = sync.sync_once(fetcher, self.root, now_ms=NOW, state=self.state)
+        self.assertEqual(groups, 1)
+        self.assertGreater(writes, 0)
+        brain = self.root / "brain"
+        members = json.loads((brain / "ses_root12345/.system_generated/swarm/members.json").read_text())
+        self.assertEqual(members["title"], "Root title")
+        self.assertEqual(set(members["members"]), {"mahoraga", "general"})
+        self.assertEqual(members["members"]["general"]["last_read_seq"], 2)
+        kid_tr = (brain / "ses_kid1234567/.system_generated/logs/transcript.jsonl").read_text().strip().splitlines()
+        self.assertEqual(len(kid_tr), 2)
+        board = [json.loads(x) for x in (brain / "ses_root12345/.system_generated/swarm/board.jsonl").read_text().strip().splitlines()]
+        self.assertEqual([b["seq"] for b in board], [1, 2])
+        self.assertEqual(board[0]["kind"], "brief")
+        self.assertIn("@general", board[0]["text"])
+        self.assertEqual(board[1]["agent"], "general")
+        self.assertIn("Bridge drops activity", board[1]["text"])
+        plan = json.loads((brain / "ses_root12345/.system_generated/swarm/plan.json").read_text())
+        self.assertEqual(plan["tasks"], {"audit": "completed", "fix": "in_progress"})
+        members_path = brain / "ses_root12345/.system_generated/swarm/members.json"
+        mtime1 = members_path.stat().st_mtime_ns
+        groups2, writes2, gc2 = sync.sync_once(fetcher, self.root, now_ms=NOW, state=self.state)
+        self.assertEqual(writes2, 0, "second identical sync writes nothing")
+        self.assertEqual(members_path.stat().st_mtime_ns, mtime1)
+        # Restart state: board dedupe survives via on-disk board.jsonl.
+        groups3, writes3, gc3 = sync.sync_once(fetcher, self.root, now_ms=NOW, state=sync.new_sync_state())
+        board3 = (brain / "ses_root12345/.system_generated/swarm/board.jsonl").read_text().strip().splitlines()
+        self.assertEqual(len(board3), 2)
+
+    def test_plan_clears_when_todowrite_leaves_tail(self):
+        sessions, messages = self._fixture()
+        sync.sync_once(FakeFetcher(sessions, messages), self.root, now_ms=NOW, state=self.state)
+        plan_path = self.root / "brain" / "ses_root12345/.system_generated/swarm/plan.json"
+        self.assertTrue(plan_path.exists())
+        sessions2, _ = self._fixture()
+        root2 = dict(sessions2[0])
+        root2["time"] = dict(root2["time"], updated=NOW + 5000)
+        msgs2 = [user_msg("rm1", NOW - 120000, "Fix the plugin"),
+                 asst_msg("rm9", NOW + 4000, completed=NOW + 4500, finish="stop", text="all done")]
+        fetch2 = FakeFetcher([root2, sessions2[1]], {"ses_root12345": msgs2, "ses_kid1234567": messages["ses_kid1234567"]})
+        sync.sync_once(fetch2, self.root, now_ms=NOW + 5000, state=self.state)
+        self.assertFalse(plan_path.exists())
+
+    def test_board_restores_from_archive_on_resume(self):
+        arch = self.root / "brain-archive" / "ses_root12345/.system_generated/swarm"
+        arch.mkdir(parents=True)
+        (arch / "board.jsonl").write_text(json.dumps(
+            {"seq": 1, "agent": "mahoraga", "text": "@general archived dispatch", "time": "2026-12-01 00:00:00",
+             "kind": "brief", "request_id": "oc-dispatch-ses_kid1234567"}) + "\n")
+        sessions, messages = self._fixture()
+        sync.sync_once(FakeFetcher(sessions, messages), self.root, now_ms=NOW, state=self.state)
+        board = [json.loads(x) for x in (self.root / "brain/ses_root12345/.system_generated/swarm/board.jsonl").read_text().strip().splitlines()]
+        self.assertEqual([b["seq"] for b in board], [1, 2])
+        self.assertIn("archived dispatch", board[0]["text"])
+
+    def test_empty_session_list_never_gcs(self):
+        stale = self.root / "brain" / "ses_stale00001" / ".system_generated" / "swarm"
+        stale.mkdir(parents=True)
+        (stale / "members.json").write_text("{}")
+        groups, writes, gc = sync.sync_once(FakeFetcher([], {}), self.root, now_ms=NOW, state=self.state)
+        self.assertEqual((groups, gc), (0, 0))
+        self.assertTrue((stale / "members.json").exists())
+
+    def test_gc_moves_stale_brain_dir_to_archive(self):
+        stale = self.root / "brain" / "ses_stale00001" / ".system_generated" / "swarm"
+        stale.mkdir(parents=True)
+        mf = stale / "members.json"
+        mf.write_text("{}")
+        old = (NOW - 10 * DAY) / 1000
+        os.utime(mf, (old, old))
+        sessions, messages = self._fixture()
+        sync.sync_once(FakeFetcher(sessions, messages), self.root, now_ms=NOW, state=self.state)
+        self.assertFalse((self.root / "brain" / "ses_stale00001").exists())
+        self.assertTrue((self.root / "brain-archive" / "ses_stale00001" / ".system_generated" / "swarm" / "members.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

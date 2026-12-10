@@ -146,6 +146,61 @@ def _recall_project_memory(cwd: Path | None) -> str | None:
     return f"RECALLED MEMORY ({cwd.name}):\n" + "\n".join(bullets)
 
 
+def _git_common_dir(path: Path) -> Path | None:
+    """Resolve Git's local worktree metadata without invoking Git or reading its database."""
+    try:
+        for parent in (path, *path.parents):
+            dotgit = parent / '.git'
+            if dotgit.is_dir():
+                return dotgit.resolve()
+            if dotgit.is_file():
+                pointer = dotgit.read_text(encoding='utf-8').strip()
+                if not pointer.startswith('gitdir: '):
+                    return None
+                gitdir = (parent / pointer[8:]).resolve()
+                common = gitdir / 'commondir'
+                return (gitdir / common.read_text(encoding='utf-8').strip()).resolve() if common.is_file() else gitdir
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return None
+
+
+def _game_preset(cwd: Path | None) -> str | None:
+    """Load the one matching game preset, including when cwd is a subdirectory."""
+    if cwd is None:
+        return None
+    projects = Path(os.environ.get('FLEET_PROJECTS_ROOT', str(Path.home() / 'Work' / 'projects'))).expanduser().resolve()
+    games = {
+        'untitled-anime-card-game-v2': 'untitled-anime-card-game.md',
+        'anime-card-legends': 'anime-card-legends.md',
+    }
+    selected = None
+    for folder, preset in games.items():
+        root = (projects / folder).resolve()
+        if cwd == root or cwd.is_relative_to(root):
+            selected = (root, preset)
+            break
+    if selected is None:
+        common = _git_common_dir(cwd)
+        if common is not None:
+            for folder, preset in games.items():
+                root = (projects / folder).resolve()
+                if (root / '.git').exists() and common == _git_common_dir(root):
+                    selected = (root, preset)
+                    break
+    if selected:
+        root, preset = selected
+        path = projects / 'open-ro' / 'playbook' / 'presets' / preset
+        try:
+            text = path.read_text(encoding='utf-8').strip()
+            if text:
+                return f'GAME PRODUCTION PRESET ({root}; source {path}; overrides conflicting default and historical recalled art and game guidance):\n\n{text}'
+        except OSError:
+            pass
+        return f'GAME PRESET MISSING: {path}. Do not generate or add game content until the preset is restored.'
+    return None
+
+
 def build_context(payload: dict | None = None) -> str:
     payload = payload or {}
     parts: list[str] = []
@@ -176,7 +231,12 @@ def build_context(payload: dict | None = None) -> str:
     if recent:
         parts.append(recent)
 
-    recalled = _recall_project_memory(_extract_cwd(payload))
+    cwd = _extract_cwd(payload)
+    game_preset = _game_preset(cwd)
+    if game_preset:
+        parts.append(game_preset)
+
+    recalled = _recall_project_memory(cwd)
     if recalled:
         parts.append(recalled)
 

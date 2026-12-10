@@ -41,11 +41,10 @@ export default Plugin.define({
     },
   },
   setup(ctx) {
+    console.log("fleet gui: setup running")
     const mainTab: PanelTab = {
       id: "main",
-      get title() {
-        return ctx.t("panel.title")
-      },
+      title: "Fleet",
       closable: "compact",
       fallback: true,
     }
@@ -54,30 +53,34 @@ export default Plugin.define({
       id: "main",
       region: "side",
       mobile: {
-        get title() {
-          return ctx.t("panel.title")
-        },
+        title: "Fleet",
         order: 45,
         kind: "menu",
       },
       list: (input) => (input.open.includes("main") ? [mainTab] : []),
       render: (props) => <FleetView session={props.session} />,
     })
-    } catch { /* panel registration must never block the toggle command below */ }
-    ctx.add(
-      Command,
-      (): Command => ({
-        id: "toggle",
-        title: ctx.t("command.toggle"),
-        keywords: "swarm live preview watch fleet",
-        group: ctx.t("command.category.view"),
-        featured: true,
-        run: () => {
-          const session = ctx.sessions.current()
-          if (session) ctx.layout.toggle(`${ctx.id}:main`, session)
-        },
-      }),
-    )
+    } catch (err) {
+      console.error("fleet gui: panel registration failed", err)
+    }
+    console.log("fleet gui: setup done")
+    try {
+      ctx.add(
+        Command,
+        (): Command => ({
+          id: "toggle",
+          title: "Toggle Fleet pane",
+          keywords: "swarm live preview watch fleet",
+          run: () => {
+            const session = ctx.sessions.current()
+            if (session) ctx.layout.toggle(`${ctx.id}:main`, session)
+          },
+        }),
+      )
+      console.log("fleet gui: command registered")
+    } catch (err) {
+      console.error("fleet gui: command registration failed", err)
+    }
   },
   main(ctx) {
     const views = new Map<number, { view: WebContentsView; embed: { id: string; show: (v: boolean) => void; dispose: () => void }; url: string }>()

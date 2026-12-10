@@ -3,7 +3,12 @@
  * Binds loopback HTTP immediately for sub-55ms cold boot and delegates full
  * routing, SSE, gzip/ETag caching, and SidecarApp RPC lazily to ./server_core.mjs.
  */
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 if (!process.env.UV_THREADPOOL_SIZE) {
   process.env.UV_THREADPOOL_SIZE = '1';
@@ -25,6 +30,54 @@ function isLoopbackHost(host) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   }
   return true;
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Standalone-mode sendMessageFn backed by the local OpenCode service prompt
+ * API. Mirrors the Antigravity sidecar injection: the pane's nudge/reply
+ * actions call sendMessageFn(conversationId, text). Only OpenCode (ses_*)
+ * conversations are supported here; the Antigravity sidecar runtime injects
+ * its own sender on its path and never reaches this code. The service
+ * password is read locally and never logged or returned in errors.
+ */
+export function createOpenCodeSendMessageFn(deps = {}) {
+  const fetchFn = deps.fetchFn || fetch;
+  let cached = null;
+  const resolveTarget = async () => {
+    if (deps.getBase && deps.getPassword) return { base: await deps.getBase(), password: await deps.getPassword() };
+    if (cached && Date.now() - cached.at < 30_000) return cached;
+    let base = process.env.FLEET_OPENCODE_SERVICE_URL || '';
+    if (!base) {
+      const { stdout } = await execFileAsync('opencode', ['service', 'status'], { timeout: 10_000 });
+      const match = /https?:\/\/127\.0\.0\.1:\d+/.exec(stdout || '');
+      if (!match) throw new Error('OpenCode service URL not found');
+      base = match[0];
+    }
+    const svc = JSON.parse(await readFile(join(homedir(), '.config', 'opencode', 'service.json'), 'utf8'));
+    if (!svc.password) throw new Error('OpenCode service password not configured');
+    cached = { base: base.replace(/\/$/, ''), password: String(svc.password), at: Date.now() };
+    return cached;
+  };
+  const sendMessageFn = async (conversationId, text) => {
+    if (!/^ses_[A-Za-z0-9_-]+$/.test(conversationId || '')) {
+      throw new Error('Standalone direct send supports OpenCode sessions only');
+    }
+    const { base, password } = await resolveTarget();
+    const resp = await fetchFn(`${base.replace(/\/$/, '')}/api/session/${conversationId}/prompt`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!resp.ok) throw new Error(`OpenCode prompt failed (${resp.status})`);
+  };
+  sendMessageFn.sesOnly = true;
+  return sendMessageFn;
 }
 
 export async function createFleetHandlers(opts) {
@@ -62,9 +115,10 @@ async function runCli() {
 
   let router = null;
   let routerPromise = null;
+  const sendMessageFn = process.env.FLEET_OPENCODE_SEND === '0' ? null : createOpenCodeSendMessageFn();
   const ensureRouter = () =>
     (routerPromise ||= import('./server_core.mjs').then(({ createStandaloneRouter }) =>
-      createStandaloneRouter({ appDataDir, deferStore: true }).then((r) => (router = r)),
+      createStandaloneRouter({ appDataDir, deferStore: true, sendMessageFn }).then((r) => (router = r)),
     ));
 
   let bootHealthBuf = null;

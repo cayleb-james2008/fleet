@@ -1,6 +1,6 @@
 // Bridge OpenCode sessions into the Fleet swarm pane's on-disk view.
 // Writes only under <data>/unified-agent-harness/opencode-swarm/brain/<root>/.
-import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -52,8 +52,22 @@ function nameFor(s, used) {
   return name;
 }
 
+function boardHead(dir) {
+  let head = 0;
+  try {
+    for (const line of readFileSync(join(dir, "board.jsonl"), "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      const seq = JSON.parse(line)?.seq;
+      if (Number.isFinite(seq) && seq > head) head = seq;
+    }
+  } catch { /* no board yet */ }
+  return head;
+}
+
 function writeRoot(rootId, triggerId) {
-  const all = [...sessions.values()].filter((s) => rootOf(s) === rootId);
+  const all = [...sessions.values()]
+    .filter((s) => rootOf(s) === rootId)
+    .sort((a, b) => (a.id !== rootId) - (b.id !== rootId) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!all.length) return;
   const root = sessions.get(rootId);
   const dir = join(swarmRoot(), "brain", rootId, ".system_generated", "swarm");
@@ -66,6 +80,7 @@ function writeRoot(rootId, triggerId) {
     return;
   }
   mkdirSync(dir, { recursive: true });
+  const head = boardHead(dir);
   const members = {};
   const used = new Set();
   for (const s of all) {
@@ -81,16 +96,25 @@ function writeRoot(rootId, triggerId) {
       phase: killed ? "KILLED" : s.busy ? "RUNNING" : "WAITING",
       wake_mode: s.busy ? "working" : "mentions",
       wait_since: 0,
-      last_read_seq: 0,
+      last_read_seq: head,
       last_nudged_seq: 0,
       last_park_blocked_seq: 0,
       killed,
       model: s.model || "",
     };
   }
-  const tmp = join(dir, `.members.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmp, JSON.stringify({ title: root?.title || "OpenCode session", members }, null, 1));
-  renameSync(tmp, join(dir, "members.json"));
+  // Canonical bytes (must match scripts/opencode_swarm_sync.py exactly) and
+  // change-only writes: the poller writes the same file, so identical logical
+  // state must produce identical bytes or the two writers flip-flop forever.
+  const payload = JSON.stringify({ title: root?.title || "OpenCode session", members }, null, 1) + "\n";
+  const target = join(dir, "members.json");
+  let current = null;
+  try { current = readFileSync(target, "utf8"); } catch { /* not written yet */ }
+  if (current !== payload) {
+    const tmp = join(dir, `.members.${process.pid}.${Date.now()}.tmp`);
+    writeFileSync(tmp, payload);
+    renameSync(tmp, target);
+  }
   const meta = join(dir, "swarm.json");
   if (!existsSync(meta)) {
     writeFileSync(meta, JSON.stringify({ version: 1, backend: "opencode", swarm_id: rootId, created_at: new Date().toISOString() }));
@@ -116,9 +140,14 @@ export function recordEvent(event) {
     if (typeof info.model === "string") {
       rec.model = info.model;
     } else if (info.model && typeof info.model === "object") {
-      rec.model = `${info.model.providerID || info.model.providerId || ""}/${info.model.id || info.model.modelId || ""}${info.model.variant ? "#" + info.model.variant : ""}`;
+      rec.model = (`${info.model.providerID || info.model.providerId || ""}/${info.model.id || info.model.modelID || info.model.modelId || ""}${info.model.variant ? "#" + info.model.variant : ""}`).replace(/^\/+|\/+$/g, "");
     }
     if (info.time && info.time.archived) rec.archived = true;
+    if (info.time && typeof info.time.busy === "number") {
+      // Seed busy from the session clock (same rule as the poller) so a
+      // (re)loaded bridge does not overwrite a working session as WAITING.
+      rec.busy = info.time.busy > (info.time.idle || 0);
+    }
   }
   if (type === "session.status") {
     const st = p?.status?.type;

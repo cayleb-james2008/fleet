@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -52,6 +52,25 @@ const doc2 = JSON.parse(readFileSync(join(root, 'brain', 'root2', '.system_gener
 assert.equal(doc2.members.explore.role, 'worker');
 assert.equal(doc2.members.explore.wake_mode, 'working');
 assert.equal(doc.members.explore, undefined, 'root1 has no root2 members');
+
+// Canonical bytes + change-only writes: repeating the same logical state must
+// not rewrite the file (the python poller writes identical bytes; a rewrite
+// here would flip-flop mtimes and churn the pane fingerprint).
+recordEvent(ev('session.created', { sessionID: 'root3', info: { id: 'root3', title: 'Canon', agent: 'mahoraga', model, time: { created: 1, updated: 1, busy: 10 } } }));
+const canonPath = join(root, 'brain', 'root3', '.system_generated', 'swarm', 'members.json');
+const canon1 = readFileSync(canonPath, 'utf8');
+assert.ok(canon1.endsWith('\n'), 'canonical payload ends with newline');
+assert.equal(JSON.parse(canon1).members.mahoraga.wake_mode, 'working', 'busy seeded from session clock');
+const mtime1 = statSync(canonPath).mtimeMs;
+await new Promise((r) => setTimeout(r, 30));
+recordEvent(ev('session.created', { sessionID: 'root3', info: { id: 'root3', title: 'Canon', agent: 'mahoraga', model, time: { created: 1, updated: 1, busy: 10 } } }));
+assert.equal(statSync(canonPath).mtimeMs, mtime1, 'identical state is not rewritten');
+
+// modelID-shaped models (no id field) must format like the python poller.
+recordEvent(ev('session.created', { sessionID: 'root4', info: { id: 'root4', title: 'ModelID', agent: 'mahoraga', model: { providerID: 'prov', modelID: 'model-x', variant: 'max' }, time: { busy: 10, idle: 20 } } }));
+const doc4 = JSON.parse(readFileSync(join(root, 'brain', 'root4', '.system_generated', 'swarm', 'members.json'), 'utf8'));
+assert.equal(doc4.members.mahoraga.model, 'prov/model-x#max', 'modelID branch formats');
+assert.equal(doc4.members.mahoraga.wake_mode, 'mentions', 'idle>busy seeds waiting');
 
 rmSync(root, { recursive: true, force: true });
 console.log('opencode swarm bridge: PASS');

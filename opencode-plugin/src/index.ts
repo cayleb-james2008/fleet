@@ -4,6 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
+import { registerContextHooks } from "./context-hooks.mjs";
 import { Plugin } from "@opencode/plugin";
 
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
@@ -126,7 +127,7 @@ async function seedSwarm(ctx: any, cwd: string): Promise<void> {
     for (const s of sorted) {
       if (!s?.id || s.time?.archived) continue;
       const updated = s.time?.updated ?? s.time?.created ?? 0;
-      if (updated && now - updated > 30 * 24 * 3600_000) continue; // 30d freshness bound: seed recent sessions, do not flood the pane with history
+      if (updated && now - updated > 7 * 24 * 3600_000) continue; // 7d retention window, same as scripts/opencode_swarm_sync.py: do not flood the pane with history
       try {
         recordEvent({ type: "session.created", data: { sessionID: s.id, info: s } });
       } catch { /* ledger must never break a session */ }
@@ -156,12 +157,7 @@ export default Plugin.define({
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
     if (ctx?.session?.hook) {
-      await ctx.session.hook("context", (event: any) => {
-        const text = getSessionContext(cwd);
-        if (text && Array.isArray(event?.system)) {
-          event.system.push({ type: "text", text });
-        }
-      });
+      await registerContextHooks(ctx.session, () => getSessionContext(cwd));
     }
 
     const controller = new AbortController();

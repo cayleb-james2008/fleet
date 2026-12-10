@@ -238,6 +238,10 @@ export function createFleetHandlers({
   isSidecar = false,
   sendMessageFn = null,
 } = {}) {
+  // Per-conversation send capability: a sesOnly sender (standalone OpenCode)
+  // must not advertise reply capability for Antigravity conversations.
+  const canSendFor = (convId) =>
+    Boolean(sendMessageFn) && (!sendMessageFn.sesOnly || /^ses_[A-Za-z0-9_-]+$/.test(convId || ''));
   const {
     ID_RE = SIDE_ID_RE,
     ackTriageItem,
@@ -332,7 +336,7 @@ export function createFleetHandlers({
   const MAX_DELTA_WAITERS = 64;
   const DELTA_MAX_WAIT_MS = 25000;
   const DELTA_WATCH_COALESCE_MS = 15;
-  const DELTA_FALLBACK_POLL_MS = 125;
+  const DELTA_FALLBACK_POLL_MS = 500;
   const deltaWaiters = new Set();
   const swarmWatchers = new Map(); // `${appData}\0${swarmId}` -> { appData, swarmId, watchers, waiters, debounceTimer, fallbackTimer }
 
@@ -393,7 +397,7 @@ export function createFleetHandlers({
           ...snap,
           ...unseenBy(snap, member),
           etag: fullEtag,
-          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
+          capabilities: { canSendMessage: canSendFor(id), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
         }),
         fastEtag(fullEtag),
       );
@@ -456,7 +460,7 @@ export function createFleetHandlers({
           swarm: null,
           member: null,
           resolvedFrom,
-          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          capabilities: { canSendMessage: canSendFor(conv), isSidecar, deltaStream: true, transcriptInspector: true },
           swarms: isSidecar ? [] : getSwarmsEntry().swarms,
         }),
       );
@@ -488,7 +492,7 @@ export function createFleetHandlers({
           swarm: null,
           member: null,
           resolvedFrom,
-          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          capabilities: { canSendMessage: canSendFor(conv), isSidecar, deltaStream: true, transcriptInspector: true },
           swarms: isSidecar ? [] : getSwarmsEntry().swarms,
         }),
       );
@@ -511,7 +515,7 @@ export function createFleetHandlers({
           swarm: null,
           member: null,
           resolvedFrom,
-          capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, deltaStream: true, transcriptInspector: true },
+          capabilities: { canSendMessage: canSendFor(conv), isSidecar, deltaStream: true, transcriptInspector: true },
           swarms: getSwarmsEntry().swarms,
         }),
       );
@@ -541,7 +545,7 @@ export function createFleetHandlers({
         ...snap,
         ...unseenBy(snap, res.member),
         etag,
-        capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
+        capabilities: { canSendMessage: canSendFor(conv), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
       }),
       fastEtag(etag),
     );
@@ -755,7 +759,7 @@ export function createFleetHandlers({
       swarm: res.swarm,
       member: res.member,
       etag: fullEtag,
-      capabilities: { canSendMessage: Boolean(sendMessageFn), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
+      capabilities: { canSendMessage: canSendFor(conv), isSidecar, sseStream: !isSidecar, deltaStream: true, transcriptInspector: true },
     };
     if (delta.mode === 'full') {
       Object.assign(base, unseenBy(delta, res.member));
@@ -2390,7 +2394,7 @@ export async function createStandaloneRouter({
   let preloadBuf = null;
   let preloadHdrs = null;
   const MAX_SSE_CLIENTS = 64;
-  const SSE_POLL_MS = 150;
+  const SSE_POLL_MS = 350;
   const SSE_PING_MS = 15000;
   const sseClients = new Set();
   let sseTimer = null;

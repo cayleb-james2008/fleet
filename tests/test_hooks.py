@@ -82,6 +82,62 @@ class DecisionsHookTests(unittest.TestCase):
         self.assertIn('RECENT HARNESS UPDATE', ctx)
         self.assertIn('v3.1.0', ctx)
 
+    def test_game_preset_is_selected_by_project_and_not_a_sibling(self):
+        projects = Path(self.tmp.name) / 'projects'
+        book = projects / 'open-ro' / 'playbook' / 'presets'
+        book.mkdir(parents=True)
+        (book / 'untitled-anime-card-game.md').write_text('UACG 740x1024 Pinterest', encoding='utf-8')
+        (book / 'anime-card-legends.md').write_text('ACL 4x3 Pinterest', encoding='utf-8')
+        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
+        for project, expected, excluded in (
+            ('untitled-anime-card-game-v2', 'UACG 740x1024', 'ACL 4x3'),
+            ('anime-card-legends', 'ACL 4x3', 'UACG 740x1024'),
+        ):
+            sub = projects / project / 'src'
+            sub.mkdir(parents=True)
+            result = self.run_hook('--format', 'opencode', payload={'cwd': str(sub)})
+            ctx = json.loads(result.stdout)['context']
+            self.assertIn(expected, ctx)
+            self.assertNotIn(excluded, ctx)
+        other = projects / 'another-game'
+        other.mkdir()
+        result = self.run_hook('--format', 'opencode', payload={'cwd': str(other)})
+        self.assertNotIn('UACG 740x1024', json.loads(result.stdout)['context'])
+
+    def test_missing_game_preset_is_visible_not_silent(self):
+        projects = Path(self.tmp.name) / 'projects'
+        game = projects / 'anime-card-legends'
+        game.mkdir(parents=True)
+        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
+        result = self.run_hook('--format', 'opencode', payload={'cwd': str(game)})
+        self.assertIn('GAME PRESET MISSING', json.loads(result.stdout)['context'])
+
+    def test_detached_game_worktrees_keep_their_own_preset(self):
+        projects = Path(self.tmp.name) / 'projects'
+        book = projects / 'open-ro' / 'playbook' / 'presets'
+        book.mkdir(parents=True)
+        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
+        for game, preset, marker, other in (
+            ('untitled-anime-card-game-v2', 'untitled-anime-card-game.md', 'UACG_UNIQUE', 'ACL_UNIQUE'),
+            ('anime-card-legends', 'anime-card-legends.md', 'ACL_UNIQUE', 'UACG_UNIQUE'),
+        ):
+            root = projects / game
+            root.mkdir()
+            (book / preset).write_text(marker, encoding='utf-8')
+            subprocess.run(['git', 'init', '-q', str(root)], check=True, timeout=10)
+            (root / 'fixture.txt').write_text('fixture', encoding='utf-8')
+            subprocess.run(['git', '-C', str(root), 'add', 'fixture.txt'], check=True, timeout=10)
+            subprocess.run(['git', '-C', str(root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], check=True, timeout=10)
+            worktree = Path(self.tmp.name) / ('delegated-' + game)
+            subprocess.run(['git', '-C', str(root), 'worktree', 'add', '--detach', '-q', str(worktree)], check=True, timeout=10)
+            nested = worktree / 'nested'
+            nested.mkdir()
+            result = self.run_hook('--format', 'opencode', payload={'cwd': str(nested)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            context = json.loads(result.stdout)['context']
+            self.assertIn(marker, context)
+            self.assertNotIn(other, context)
+
 
 class StopGateTests(unittest.TestCase):
     def setUp(self):
