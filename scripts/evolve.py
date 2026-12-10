@@ -12,6 +12,7 @@ import contextlib
 from datetime import datetime, timezone
 import difflib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -302,11 +303,86 @@ def evaluate(repo, folder):
     return {case['name']: case['aggregates']['score'] for case in data['cases']}
 
 
+def _finite_num(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _nonneg_num(value):
+    return _finite_num(value) and value >= 0
+
+
+def eval_efficiency(folder):
+    """Read total costUsd and mean turns per arm from eval.json (returns {} if absent/malformed)."""
+    path = Path(folder) / 'eval.json'
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    if _nonneg_num(data.get('costUsd')):
+        out['cost_usd'] = float(data['costUsd'])
+    turns = []
+    cases = data.get('cases')
+    if isinstance(cases, list):
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            arms_obj = case.get('arms')
+            arms = arms_obj.get('with') if isinstance(arms_obj, dict) else None
+            if not isinstance(arms, list):
+                continue
+            for arm in arms:
+                if isinstance(arm, dict) and _nonneg_num(arm.get('turns')):
+                    turns.append(float(arm['turns']))
+    if turns:
+        out['mean_turns'] = sum(turns) / len(turns)
+    return out
+
+
+def format_efficiency_delta(before_eff, after_eff):
+    """Format observed eval cost and turn deltas for ship logs."""
+    if not before_eff or not after_eff:
+        return ''
+    parts = []
+    b_cost, a_cost = before_eff.get('cost_usd'), after_eff.get('cost_usd')
+    if _finite_num(b_cost) and _finite_num(a_cost):
+        parts.append(f'cost ${b_cost:.3f}->${a_cost:.3f}')
+    b_turns, a_turns = before_eff.get('mean_turns'), after_eff.get('mean_turns')
+    if _finite_num(b_turns) and _finite_num(a_turns):
+        parts.append(f'turns {b_turns:.1f}->{a_turns:.1f}')
+    return f' (eval {", ".join(parts)})' if parts else ''
+
+
 def compare(before, after):
     worse = [f'{name}: {before[name]:.2f} -> {after.get(name, 0):.2f}' for name in before
              if after.get(name, 0) < before[name] - CONFIG['eval_tolerance']]
     if sum(after.values()) < sum(before.values()) - CONFIG['eval_tolerance']:
         worse.append(f'total: {sum(before.values()):.2f} -> {sum(after.values()):.2f}')
+    return worse
+
+
+def compare_efficiency(before_eff, after_eff, before_scores, after_scores):
+    """Reject large cost or turn spikes when mean per-case accuracy did not improve."""
+    if not before_eff or not after_eff:
+        return []
+    tol = float(CONFIG.get('eval_cost_tolerance', 0.35))
+    case_count = max(1, len(before_scores))
+    mean_gain = (sum(after_scores.values()) - sum(before_scores.values())) / case_count
+    if round(mean_gain, 6) > 0.05:
+        return []
+    worse = []
+    b_cost, a_cost = before_eff.get('cost_usd'), after_eff.get('cost_usd')
+    if _finite_num(b_cost) and _finite_num(a_cost) and b_cost > 0 and a_cost > b_cost * (1.0 + tol):
+        pct = (a_cost / b_cost - 1.0) * 100.0
+        worse.append(f'cost: ${b_cost:.3f} -> ${a_cost:.3f} (+{pct:.0f}% with no score gain)')
+    b_turns, a_turns = before_eff.get('mean_turns'), after_eff.get('mean_turns')
+    if _finite_num(b_turns) and _finite_num(a_turns) and b_turns > 0 and a_turns > b_turns * (1.0 + tol):
+        pct = (a_turns / b_turns - 1.0) * 100.0
+        worse.append(f'turns: {b_turns:.1f} -> {a_turns:.1f} (+{pct:.0f}% with no score gain)')
     return worse
 
 
@@ -516,9 +592,16 @@ def evolve(candidate=None, why=None):
                 if problems:
                     raise Rejected('gate: ' + '; '.join(problems))
                 run_tests(work)
-                worse = compare(evaluate(REPO, folder / 'before'), evaluate(work, folder / 'after'))
+                before_scores = evaluate(REPO, folder / 'before')
+                after_scores = evaluate(work, folder / 'after')
+                worse = compare(before_scores, after_scores)
                 if worse:
                     raise Rejected('behaviour got worse: ' + '; '.join(worse))
+                before_eff = eval_efficiency(folder / 'before')
+                after_eff = eval_efficiency(folder / 'after')
+                eff_worse = compare_efficiency(before_eff, after_eff, before_scores, after_scores)
+                if eff_worse:
+                    raise Rejected('efficiency got worse: ' + '; '.join(eff_worse))
                 review(work, findings)
                 tidy(work)
                 problems = gate(work, findings, CONFIG['size_cap'])
@@ -527,7 +610,8 @@ def evolve(candidate=None, why=None):
                 git(work, 'reset', '-q')
                 version, commit = ship(work, branch, ' '.join(summary.split())[:70] or 'update', folder)
                 state['shipped'] = (state['shipped'] + [commit])[-20:]
-                outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}'
+                eff_note = format_efficiency_delta(before_eff, after_eff)
+                outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}{eff_note}: {summary}'
             acknowledge(signals)
             done = state_dir() / 'lessons' / 'read'
             for file in files:

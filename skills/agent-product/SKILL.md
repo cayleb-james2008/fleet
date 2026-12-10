@@ -20,7 +20,7 @@ For an agent that works proactively, start from these and adapt to the job: a pl
 
 ## Run it responsibly
 
-Give agents scoped tools, context, durable state and clear stop, retry and escalation behaviour. Define actions and permissions server-side. Require human review where the user's authority or the effect requires it, and do not claim autonomy when a person must finish a step. Measure task outcomes, quality, latency and cost per successful outcome from observed data, and label projections and missing data. Evaluate with realistic synthetic scenarios and real integration checks, and record limits.
+Give agents scoped tools, context, durable state and clear stop, retry and escalation behaviour. Define actions, keys and permissions in the host/server proxy — never inside a code-execution sandbox; prefer typed tool schemas chained inside one sandboxed code/script call over noisy multi-turn tool loops. Preprocess raw telemetry, documents or media through deterministic domain tools or specialist models before passing compact summaries to the LLM. Pair execution traces with delayed human/production review outcomes so recurring misses turn into better tools or domain context first. Require human review where the user's authority or the effect requires it, and do not claim autonomy when a person must finish a step. Measure task outcomes, quality, latency, turns and cost per successful outcome from observed data, and label projections and missing data. Evaluate with realistic synthetic scenarios and real integration checks, and record limits.
 
 ## Shared library
 

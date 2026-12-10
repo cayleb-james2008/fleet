@@ -23,8 +23,11 @@ def parser():
     sdiff = commands.add_parser('swarm-diff', help='Check Antigravity built-in Swarm sidecar for upstream drift')
     sdiff.add_argument('--json', action='store_true', help='Output JSON drift report')
     sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
+    audit = commands.add_parser('audit', help='Read-only Trust Pyramid environment audit for a repository')
+    audit.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
+    audit.add_argument('--json', action='store_true', help='Emit JSON report')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
-    lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK | drop N')
+    lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
     evo = commands.add_parser('evolve', help='Inspect or run the recursive self-improvement loop')
     evo.add_argument('evolve_args', nargs=argparse.REMAINDER, help='status | run | rollback | install-timer')
     ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
@@ -78,6 +81,12 @@ def main(argv=None):
         if args.command == 'status' and args.json:
             print(json.dumps({'state': str(root), 'library': 'configured remote service' if os.environ.get('HARNESS_REGISTRY_URL') else str(root / 'library.sqlite3'), 'memory': 'Hindsight (configured)' if os.environ.get('HINDSIGHT_API_URL') and os.environ.get('HINDSIGHT_BANK_ID') else 'Hindsight (local default or not configured)', 'research_interval_hours': 72}, indent=2))
             return 0
+        if args.command == 'audit':
+            cmd = [sys.executable, str(here / 'scripts' / 'env_audit.py')]
+            if args.json:
+                cmd.append('--json')
+            cmd.extend(['--', args.path])
+            return subprocess.run(cmd).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
         if args.command == 'evolve':

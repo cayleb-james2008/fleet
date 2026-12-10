@@ -54,6 +54,29 @@ class LessonsTest(unittest.TestCase):
         self.run_lessons('drop', '1')
         self.assertEqual(self.kept(), [])
 
+    def test_promote_supports_pyramid_level_and_rejects_invalid_level(self):
+        self.run_lessons('add', 'Separate renderer and main imports.')
+        res = self.run_lessons(
+            'promote', '1', 'eslint.config.js: forbid renderer->main imports with fix message',
+            '--level', 'architecture',
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        proposal = self.proposals.read_text(encoding='utf-8')
+        self.assertIn('pyramid level: architecture', proposal)
+        self.assertIn('planted-violation proof:', proposal)
+        self.assertIn('weed old examples:', proposal)
+
+        before = self.proposals.read_text(encoding='utf-8')
+        for bad_args in (
+            ('promote', '1', 'check', '--level', 'vibes'),
+            ('promote', '1', 'check', '--level', 'vibes', '--level', 'static'),
+            ('promote', '1', '--unknown-flag'),
+            ('promote', '1', '   ', '--level', 'static'),
+        ):
+            bad = self.run_lessons(*bad_args)
+            self.assertNotEqual(bad.returncode, 0, bad_args)
+            self.assertEqual(self.proposals.read_text(encoding='utf-8'), before)
+
     def test_bad_input_changes_nothing(self):
         self.run_lessons('add', 'Keep this one.')
         before = self.file.read_text(encoding='utf-8')

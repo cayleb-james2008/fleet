@@ -1,5 +1,5 @@
 {
-  "size_cap": 524000,
+  "size_cap": 545000,
   "areas_per_run": 3,
   "areas": [
     "build-and-verify",
@@ -26,5 +26,6 @@
     "eval": 5
   },
   "eval_runs": 2,
-  "eval_tolerance": 0.25
+  "eval_tolerance": 0.25,
+  "eval_cost_tolerance": 0.35
 }

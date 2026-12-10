@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Read-only Trust Pyramid environment audit for a repository.
+
+Measures the four automatable layers from top (cheapest, most deterministic)
+to bottom (most fragile):
+  1. Codebase hygiene  - comment density, workaround comments, timer quick-fixes
+  2. Static analysis   - detected lint/type/test/CI checks and lint/type suppressions
+  3. Verification      - tests, runtime feature maps / verify skills, formal/property specs
+  4. Agent prose       - always-on root files and skill/rule Markdown byte budgets
+
+Usage:
+  fleet audit [PATH] [--json]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from typing import Any
+
+SKIP_DIRS = {
+    '.git', 'node_modules', 'target', 'dist', 'dist-live-web', 'build',
+    '__pycache__', '.venv', 'venv', '.next', '.nuxt', '.out', '.pytest_cache',
+    '.mypy_cache', '.ruff_cache', 'vendor', '_archive', 'scratch', 'coverage',
+    '.turbo', '.parcel-cache',
+}
+
+ALLOWED_DOT_DIRS = {'.agents', '.cursor', '.claude', '.codex', '.github', '.harness', '.loop'}
+ALLOWED_DOT_FILES = {'.eslintrc.json', '.luaurc', '.editorconfig', '.gitignore'}
+
+CODE_EXTS = {
+    '.py', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.go',
+    '.lua', '.luau', '.java', '.kt', '.rb', '.c', '.cc', '.cpp', '.h', '.hpp',
+    '.sh', '.bash', '.zsh', '.svelte', '.vue',
+}
+
+FORMAL_EXTS = {'.tla', '.lean'}
+MAX_FILE_BYTES = 512 * 1024
+OVERSIZED_ROOT_BYTES = 6000
+MAX_SAMPLES = 8
+
+SENSITIVE_NAME_RE = re.compile(
+    r'^(?:.*(?:secret|credential|wallet).*|id_(?:rsa|ed25519).*)$',
+    re.I,
+)
+SENSITIVE_EXTS = {'.pem', '.key', '.p12', '.pfx', '.jks', '.kdbx'}
+
+SUPPRESSION_RE = re.compile(
+    r'(?:(?://|/\*)\s*(?:eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|nolint\b)'
+    r'|(?<!\\)#\s*(?:noqa\b|type:\s*ignore\b|pylint:\s*disable\b|pragma:\s*no\s+cover\b)'
+    r'|^\s*#\[allow\(|^\s*--!nocheck\b|--\s*luacheck:\s*ignore\b)',
+    re.I,
+)
+
+COMMENT_LINE_RE = re.compile(r'^\s*(?://|#(?!\[)|/\*|\*)')
+LUA_COMMENT_LINE_RE = re.compile(r'^\s*--')
+WORKAROUND_RE = re.compile(
+    r'\b(?:workaround|quick[- ]fix|hack\s*:|temporary\s+fix|temp\s+fix|do\s+not\s+remove|don\x27t\s+remove|fixme)\b',
+    re.I,
+)
+TIMER_HACK_RE = re.compile(
+    r'\bsetTimeout\s*\([^\n]{0,120},\s*0\s*\)|\brequest(?:AnimationFrame|IdleCallback)\s*\(',
+)
+PROPERTY_TOOL_RE = re.compile(r'\b(?:fast-check|hypothesis|proptest|bombadil)\b', re.I)
+
+ROOT_PROSE_NAMES = {'AGENTS.md', 'CLAUDE.md', 'CORE.md', 'GEMINI.md'}
+
+
+def is_sensitive_name(name: str) -> bool:
+    """Deny-by-default for hidden dotfiles (except explicit safe configs) and key/secret names."""
+    if name.startswith('.') and name not in ALLOWED_DOT_FILES and name not in ALLOWED_DOT_DIRS:
+        return True
+    low = name.lower()
+    if any(low.endswith(ext) for ext in SENSITIVE_EXTS):
+        return True
+    return bool(SENSITIVE_NAME_RE.match(name))
+
+
+def _scrub_home(text: str) -> str:
+    home = str(Path.home())
+    out = text.replace(home, '~') if home else text
+    return re.sub(r'/(?:home|Users)/[A-Za-z0-9_.-]+', '~', out)
+
+
+def _iter_files(root: Path):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        kept = []
+        for d in sorted(dirnames):
+            if d in SKIP_DIRS or is_sensitive_name(d):
+                continue
+            if d.startswith('.') and d not in ALLOWED_DOT_DIRS:
+                continue
+            kept.append(d)
+        dirnames[:] = kept
+        base = Path(dirpath)
+        for fname in sorted(filenames):
+            if is_sensitive_name(fname):
+                continue
+            p = base / fname
+            if p.is_symlink():
+                continue
+            yield p
+
+
+def _no_symlink_components(path: Path, root: Path) -> bool:
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        try:
+            if cur.is_symlink():
+                return False
+        except OSError:
+            return False
+    try:
+        return path.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
+def _is_local_file(path: Path, root: Path) -> bool:
+    if not _no_symlink_components(path, root):
+        return False
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _read_local_text(path: Path, root: Path) -> str | None:
+    if not _is_local_file(path, root):
+        return None
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return None
+        return path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+
+
+def _detect_static_checks(root: Path) -> tuple[list[str], bool]:
+    checks: set[str] = set()
+    has_property_dep = False
+
+    subdirs = ('frontend', 'web', 'app', 'client', 'opencode-plugin')
+    pkg_candidates = [root / 'package.json', *(root / sub / 'package.json' for sub in subdirs)]
+    for pkg in pkg_candidates:
+        raw = _read_local_text(pkg, root)
+        if raw is None:
+            continue
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            continue
+        scripts = doc.get('scripts') if isinstance(doc, dict) else None
+        if isinstance(scripts, dict):
+            for k, v in scripts.items():
+                kl = k.lower()
+                vl = str(v).lower()
+                if 'lint' in kl or any(t in vl for t in ('eslint', 'biome', 'oxlint', 'lints.sh')):
+                    checks.add('lint')
+                if 'type' in kl or kl == 'check' or 'tsc ' in vl or vl.endswith('tsc'):
+                    checks.add('typecheck')
+                if 'test' in kl or 'e2e' in kl or any(t in vl for t in ('vitest', 'jest', 'playwright', 'pytest')):
+                    checks.add('test')
+        deps = {}
+        if isinstance(doc, dict):
+            for section in ('dependencies', 'devDependencies'):
+                sec = doc.get(section)
+                if isinstance(sec, dict):
+                    deps.update(sec)
+        if any(PROPERTY_TOOL_RE.search(dep) for dep in deps):
+            has_property_dep = True
+
+    pp_text = _read_local_text(root / 'pyproject.toml', root)
+    if pp_text is not None:
+        if 'pytest' in pp_text:
+            checks.add('test')
+        if any(tok in pp_text for tok in ('ruff', 'flake8', 'pylint')):
+            checks.add('lint')
+        if any(tok in pp_text for tok in ('mypy', 'pyright')):
+            checks.add('typecheck')
+        if PROPERTY_TOOL_RE.search(pp_text):
+            has_property_dep = True
+
+    cargo_text = _read_local_text(root / 'Cargo.toml', root)
+    if cargo_text is not None:
+        checks.update({'typecheck', 'test'})
+        if PROPERTY_TOOL_RE.search(cargo_text):
+            has_property_dep = True
+
+    lint_files = ('selene.toml', '.eslintrc.json', 'eslint.config.js', 'eslint.config.mjs', 'biome.json', 'frontend/e2e/lints.sh')
+    if any(_is_local_file(root / f, root) for f in lint_files):
+        checks.add('lint')
+    ts_files = ('tsconfig.json', '.luaurc', *(f'{sub}/tsconfig.json' for sub in subdirs))
+    if any(_is_local_file(root / f, root) for f in ts_files):
+        checks.add('typecheck')
+    workflows = root / '.github' / 'workflows'
+    if _no_symlink_components(workflows, root) and workflows.is_dir() and any(_is_local_file(w, root) for w in workflows.glob('*.y*ml')):
+        checks.add('ci')
+
+    return sorted(checks), has_property_dep
+
+
+def _is_agent_prose(rel_posix: str, path: Path) -> tuple[bool, bool]:
+    parts = path.parts
+    if path.suffix.lower() != '.md':
+        return False, False
+    if len(parts) == 1 and parts[0] in ROOT_PROSE_NAMES:
+        return True, True
+    if parts[0] in {'.agents', '.cursor', '.claude', '.codex', 'skills', 'agents', 'rules'}:
+        return True, False
+    if len(parts) >= 2 and parts[-1] == 'SKILL.md':
+        return True, False
+    return False, False
+
+
+def audit_repo(target: Path) -> dict[str, Any]:
+    root = target.expanduser().resolve()
+    if not root.exists():
+        raise ValueError(f'path does not exist: {_scrub_home(str(target))}')
+    if not root.is_dir():
+        raise ValueError(f'path is not a directory: {_scrub_home(str(target))}')
+
+    detected_checks, has_property_dep = _detect_static_checks(root)
+
+    files_scanned = 0
+    code_lines = 0
+    comment_lines = 0
+    suppressions: list[str] = []
+    workarounds: list[str] = []
+    timer_hacks: list[str] = []
+
+    has_feature_map = False
+    feature_maps: list[str] = []
+    has_contract = _is_local_file(root / '.harness' / 'contract.json', root) or _is_local_file(root / '.loop' / 'verify', root)
+    has_tests = False
+    formal_specs: list[str] = []
+
+    prose_files: list[dict[str, Any]] = []
+    root_bytes = 0
+    oversized_roots: list[dict[str, Any]] = []
+
+    for p in _iter_files(root):
+        rel = p.relative_to(root)
+        rel_posix = rel.as_posix()
+        parts = rel.parts
+
+        if parts and (parts[0] in {'tests', 'test', 'e2e'} or 'test_' in p.name or '.test.' in p.name or '.spec.' in p.name):
+            has_tests = True
+
+        if rel_posix.endswith('/features/README.md') or rel_posix == 'features/README.md':
+            has_feature_map = True
+            feature_maps.append(rel_posix)
+
+        if p.suffix.lower() in FORMAL_EXTS:
+            formal_specs.append(rel_posix)
+
+        is_prose, is_root_prose = _is_agent_prose(rel_posix, rel)
+        if is_prose:
+            try:
+                size = p.stat().st_size
+            except OSError:
+                continue
+            entry = {'path': rel_posix, 'bytes': size}
+            prose_files.append(entry)
+            if is_root_prose:
+                root_bytes += size
+                if size > OVERSIZED_ROOT_BYTES:
+                    oversized_roots.append(entry)
+            continue
+
+        if p.suffix.lower() not in CODE_EXTS:
+            continue
+        try:
+            if p.stat().st_size > MAX_FILE_BYTES:
+                continue
+            text = p.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+
+        files_scanned += 1
+        is_test_file = bool(
+            (parts and parts[0] in {'tests', 'test', 'e2e'})
+            or p.name.startswith('test_')
+            or '.test.' in p.name
+            or '.spec.' in p.name
+        )
+        ext = p.suffix.lower()
+        is_js_ts = ext in {'.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.svelte', '.vue'}
+        is_lua = ext in {'.lua', '.luau'}
+
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            is_comment = bool(LUA_COMMENT_LINE_RE.match(line) if is_lua else COMMENT_LINE_RE.match(line))
+            if is_comment:
+                comment_lines += 1
+                if not is_test_file and WORKAROUND_RE.search(line):
+                    workarounds.append(f'{rel_posix}:{lineno}')
+            else:
+                code_lines += 1
+                if is_js_ts and not is_test_file and TIMER_HACK_RE.search(line):
+                    timer_hacks.append(f'{rel_posix}:{lineno}')
+            if not is_test_file and SUPPRESSION_RE.search(line):
+                suppressions.append(f'{rel_posix}:{lineno}')
+
+    if has_tests and 'test' not in detected_checks:
+        detected_checks = sorted(set(detected_checks) | {'test'})
+
+    comment_ratio = round(comment_lines / max(1, code_lines + comment_lines), 3)
+    prose_total = sum(item['bytes'] for item in prose_files)
+    prose_files.sort(key=lambda item: item['bytes'], reverse=True)
+
+    recommendations: list[dict[str, str]] = []
+    if workarounds or timer_hacks:
+        parts = []
+        if workarounds:
+            parts.append(f'{len(workarounds)} workaround comments')
+        if timer_hacks:
+            parts.append(f'{len(timer_hacks)} timer quick-fixes')
+        recommendations.append({
+            'layer': '1-codebase',
+            'action': (
+                f'Eliminate {" and ".join(parts)} at the root cause before agents copy them as patterns.'
+            ),
+        })
+    if suppressions:
+        recommendations.append({
+            'layer': '2-static',
+            'action': (
+                f'Audit {len(suppressions)} lint/type suppressions; replace recurring escapes with safer APIs '
+                'or lint diagnostics that name the fix.'
+            ),
+        })
+    if 'lint' not in detected_checks or 'typecheck' not in detected_checks:
+        missing = [c for c in ('lint', 'typecheck', 'test') if c not in detected_checks]
+        recommendations.append({
+            'layer': '2-static',
+            'action': f'Add deterministic static checks ({", ".join(missing)}) so mistakes fail locally before review.',
+        })
+    if not has_feature_map:
+        recommendations.append({
+            'layer': '3-verification',
+            'action': (
+                'Add a project-local verification kit with a user-POV feature map (features/README.md) '
+                'and reusable launch/doctor/drive CLI so agents verify real behavior.'
+            ),
+        })
+    if oversized_roots:
+        names = ', '.join(f"{r['path']} ({r['bytes']}B)" for r in oversized_roots)
+        recommendations.append({
+            'layer': '4-prose',
+            'action': (
+                f'Shrink oversized always-on prose ({names}): move enforceable rules into types/lints/tests '
+                'and delete replaced text.'
+            ),
+        })
+    if code_lines >= 100 and comment_ratio > 0.25:
+        recommendations.append({
+            'layer': '1-codebase',
+            'action': (
+                f'High comment density ({comment_ratio:.1%}); strip narration comments and encode real constraints in checks.'
+            ),
+        })
+
+    recommendations.sort(key=lambda item: item['layer'])
+
+    return {
+        'ok': True,
+        'target': root.name,
+        'codebase': {
+            'files_scanned': files_scanned,
+            'code_lines': code_lines,
+            'comment_lines': comment_lines,
+            'comment_ratio': comment_ratio,
+            'suppressions': {'count': len(suppressions), 'samples': suppressions[:MAX_SAMPLES]},
+            'workaround_comments': {'count': len(workarounds), 'samples': workarounds[:MAX_SAMPLES]},
+            'timer_hacks': {'count': len(timer_hacks), 'samples': timer_hacks[:MAX_SAMPLES]},
+        },
+        'static': {
+            'detected_checks': detected_checks,
+        },
+        'verification': {
+            'has_tests': has_tests,
+            'has_contract': has_contract,
+            'has_feature_map': has_feature_map,
+            'feature_maps': feature_maps[:MAX_SAMPLES],
+            'has_formal_specs': bool(formal_specs),
+            'formal_specs': formal_specs[:MAX_SAMPLES],
+            'has_property_testing': has_property_dep,
+        },
+        'prose': {
+            'file_count': len(prose_files),
+            'total_bytes': prose_total,
+            'root_bytes': root_bytes,
+            'est_root_tokens': round(root_bytes / 4),
+            'oversized_roots': oversized_roots,
+            'largest': prose_files[:MAX_SAMPLES],
+        },
+        'recommendations': recommendations,
+    }
+
+
+def format_human(report: dict[str, Any]) -> str:
+    cb = report['codebase']
+    st = report['static']
+    vr = report['verification']
+    pr = report['prose']
+    lines = [
+        f"Trust Pyramid Audit — {report['target']}",
+        f"  1. Codebase      {cb['files_scanned']} code files, {cb['comment_ratio']:.1%} comments, "
+        f"{cb['workaround_comments']['count']} workaround comments, {cb['timer_hacks']['count']} timer quick-fixes",
+        f"  2. Static        checks={', '.join(st['detected_checks']) or 'none'}, "
+        f"suppressions={cb['suppressions']['count']}",
+        f"  3. Verification  tests={'yes' if vr['has_tests'] else 'no'}, "
+        f"feature-map={'yes' if vr['has_feature_map'] else 'no'}, "
+        f"contract={'yes' if vr['has_contract'] else 'no'}, "
+        f"formal={'yes' if vr['has_formal_specs'] else 'no'}, "
+        f"property={'yes' if vr['has_property_testing'] else 'no'}",
+        f"  4. Prose         {pr['file_count']} agent docs, {pr['total_bytes']} bytes "
+        f"(Turn-0 roots: {pr['root_bytes']}B / ~{pr['est_root_tokens']} tok), "
+        f"oversized roots={len(pr['oversized_roots'])}",
+    ]
+    if report['recommendations']:
+        lines.append('  Next moves (highest pyramid layer first):')
+        for rec in report['recommendations']:
+            lines.append(f"    [{rec['layer']}] {rec['action']}")
+    else:
+        lines.append('  Next moves: clean baseline across all four layers.')
+    return '\n'.join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description='Read-only Trust Pyramid environment audit for a repository')
+    ap.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
+    ap.add_argument('--json', action='store_true', help='Emit JSON report')
+    args = ap.parse_args(argv)
+    try:
+        report = audit_repo(Path(args.path))
+    except ValueError as exc:
+        print(f'Error: {exc}', file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_human(report))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

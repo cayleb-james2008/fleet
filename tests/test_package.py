@@ -65,5 +65,26 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(market['plugins'][0]['name'], 'fleet')
 
 
+    def test_doctor_budget_checks_catch_over_cap(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import doctor
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp)
+            (fake / 'CORE.md').write_text('x' * 3600, encoding='utf-8')
+            (fake / 'evolve').mkdir()
+            (fake / 'evolve' / 'config.json').write_text(json.dumps({'size_cap': 100}), encoding='utf-8')
+            errs = doctor.check_budgets(fake)
+            joined = '\n'.join(errs)
+            self.assertIn('CORE.md', joined)
+            self.assertIn('size_cap', joined)
+            (fake / 'evolve' / 'config.json').write_text('[]', encoding='utf-8')
+            self.assertIsInstance(doctor.check_budgets(fake), list)
+            (fake / 'CORE.md').write_text('x' * 100, encoding='utf-8')
+            (fake / 'evolve' / 'config.json').write_text('{"size_cap": true}', encoding='utf-8')
+            self.assertEqual(doctor.check_budgets(fake), [])
+
+
 if __name__ == '__main__':
     unittest.main()

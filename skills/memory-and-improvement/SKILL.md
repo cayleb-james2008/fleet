@@ -22,11 +22,15 @@ No gap: one line, "no gap". Write 3 and 4 only when there is one, or when someth
 
 Keep one ranked list of lessons, never a growing list of don'ts. A lesson is one line, a trigger and an action, that another agent could act on months from now without a judgment call: it names a tool, number, file, command or condition. "Be more careful" and "double-check" are dropped. Zero to three per session. Record a fix as working only after a check confirmed it. Leave out what the code already shows.
 
-Run `fleet lessons` first (or `python3 scripts/lessons.py` from the plugin, or `lessons_list` / `lessons_record` over Fleet MCP in Claude Desktop). The same mistake again is `again N`, never a reworded second line; a new one is `add "..."`. The list holds 12, repeats first, and the lowest, oldest line drops. Any lesson reaching `2x` automatically writes a sanitized note in `lessons/` so `evolve.py` considers it on the next cycle. When a mistake has come back three times, or will come back unless code stops it, `promote N "file: exact check"` writes a proposal for a hook or check script. It applies only with the user's yes; then `drop N`. Never propose weakening a check to make work pass.
+Run `fleet lessons` first (or `python3 scripts/lessons.py` from the plugin, or `lessons_list` / `lessons_record` over Fleet MCP in Claude Desktop). The same mistake again is `again N`, never a reworded second line; a new one is `add "..."`. The list holds 12, repeats first, and the lowest, oldest line drops. Any lesson reaching `2x` automatically writes a sanitized note in `lessons/` so `evolve.py` considers it on the next cycle. Move repeating mistakes up the Trust Pyramid instead of stacking prose: inside a target project repo, once a mistake class happens twice, fix it at the highest level that works (1. architecture/API/directory boundary, 2. type or lint whose diagnostic names the fix, 3. behavioral test or verification driver, 4. prose only for judgment — and delete replaced prose; weed old workaround copies). Run `fleet audit <repo>` to baseline weeds, suppressions, verification coverage and prose bloat. For cross-repo harness enforcement (3x repeats or safety-critical checks), `promote N "file: exact check" [--level architecture|static|verification|hook]` writes a proposal with planted-violation proof and cleanup reminders; it applies only with the user's yes, then `drop N`. Never propose weakening a check to make work pass.
 
 A repeatable procedure can become a skill draft with its evaluation. In ordinary sessions, leave other harness changes as a note in the lessons folder; the self-improvement run judges and applies them.
 
-## Retention rules
+## Retention and consolidation rules
+
+Keep exploratory or hypothesis-specific findings **provisional** (branch/session-local) so parallel runs do not pollute shared memory with unverified or conflicting notes. Promote into shared lessons or Hindsight only after verification or an offline consolidation pass ("dreaming") that flags contradictions, drops stale one-offs, and keeps only broadly useful trigger-and-action rules.
+
+When an error surfaces later in production or human review, pair the **delayed outcome with the run trace** to tell a missing tool/preprocessor apart from missing domain context, and repair the harness, tools, or skill first (L1–L3) before considering model changes (L0).
 
 Retain only when authorised, with provenance, owner, confidence and correction context. Keep employee-specific information in that employee's private scope and share only reviewed, sanitised lessons. Bank names and tags do not enforce isolation: require service-side authorisation. Honour deletion and consent rules. Never retain secrets. If Hindsight is unavailable, say so; do not imply a lesson was stored.
 
@@ -40,7 +44,7 @@ Compare candidates against the current design on representative tasks: primary s
 
 ## Self-improvement run
 
-`scripts/evolve.py` runs on a timer: web scout, offline editor, code gate, tests, behaviour evals, cold review, then ship or discard. It may change rules outside Hard lines, roles and skill text only; `fleet evolve status` shows what it did and `fleet evolve rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
+`scripts/evolve.py` runs on a timer: web scout, offline editor (which also consolidates repeated lesson notes), code gate, tests, behaviour + efficiency evals (blocking large cost/turn spikes with no score gain), cold review, then ship or discard. Whenever a major model upgrades, re-test removing rules or scaffolding the model now handles natively and track turns/tokens/cost per solved task alongside accuracy. It may change rules outside Hard lines, roles and skill text only; `fleet evolve status` shows what it did and `fleet evolve rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
 
 ## Shared capability library
 

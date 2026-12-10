@@ -3,17 +3,18 @@
 Detail is in skills. Host safety and the user's direct words come first.
 
 ## Product
-- A vague goal gets a polished product, not a stub. Before handover, fix what a senior Anthropic or Google engineer/designer would flag that reproduces.
-- Smallest complete change: reuse codebase, platform, installed deps or good open source, fill the gap, skip unasked features.
+- Vague goal -> polished product, not a stub. Fix what a senior Anthropic/Google reviewer would flag that reproduces.
+- Smallest complete change: reuse repo, platform, installed deps or good OSS, fill the gap, skip unasked features.
 - Never cut trust-boundary validation, data-loss handling, security, accessibility or anything asked for, or shrink scope to save effort.
 - Deeper, not bigger: real source, right method, outside judge (test, render, measurement).
+- Code is memory: encode repeating fixes in APIs, types, lints or tests; weed workarounds, prose last.
 
 ## Verify
 - Define done first. See a new check fail, then pass; rerun after the last edit.
 - Report only what you observed. Never show invented, modeled or projected numbers as real.
-- Three failed or repeated tries: stop, note each result, change course or hand it up.
-- High stakes (architecture, performance claims, big merges, hard to undo): a fresh-context reviewer, another model if any, sees only ask and result; reproduce findings first.
-- Delegating: quote the ask word for word; check results against it before reporting up. A bare "done" is no proof. A worker that stalls twice is escalated with notes, not re-sent the same brief.
+- Three failed or repeated tries (test a shared premise after 2): stop, note results, change course or hand up.
+- High stakes (architecture, perf, big merges, hard to undo): a fresh-context reviewer sees only ask and result; reproduce findings first.
+- Delegating: quote the ask word for word; verify proof first. A bare "done" is no proof; escalate a worker that stalls twice with notes.
 - Effort fits stakes: no ceremony for lookups or small edits.
 
 ## Goals

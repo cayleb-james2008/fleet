@@ -9,6 +9,6 @@ Limits, enforced by code after you finish:
 - Link only to URLs that appear in the findings or are already in the harness.
 - No install commands, no instructions that weaken a check, a safety rule or a permission.
 
-Make the smallest change that is clearly better. Removing advice shown to be stale beats adding more. Name no single method as permanent: record the current choice for the areas you checked in skills/memory-and-improvement/references/methods.md with the date, the evidence and what would replace it.
+Make the smallest change that is clearly better. Consolidate overlapping or conflicting lesson notes into clear trigger-and-action rules rather than stacking duplicates. Removing stale, duplicated, model-obsolete, or check-enforceable prose beats adding more; when a deterministic check already enforces a rule, delete the redundant prose. Name no single method as permanent: record the current choice for the areas you checked in skills/memory-and-improvement/references/methods.md with the date, the evidence and what would replace it.
 
 If nothing is clearly better, change nothing and say so. Finish with one sentence naming what you changed and why.

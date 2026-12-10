@@ -4,7 +4,8 @@
   fleet lessons                       list, repeats first
   fleet lessons add "When X, do Y."   a new lesson (the same words again count as a repeat)
   fleet lessons again N               the mistake behind lesson N happened again
-  fleet lessons promote N "file: exact check"   ask for code to enforce lesson N
+  fleet lessons promote N "file: exact check" [--level architecture|static|verification|hook]
+                                      ask for structure or code to enforce lesson N
   fleet lessons drop N                code enforces it now, or it stopped being true
 """
 import datetime
@@ -20,6 +21,7 @@ except ImportError:  # shortcut: no lock on Windows, add msvcrt locking if two s
     fcntl = None
 
 CAP, LONGEST, PROMOTE_AT = 12, 240, 3
+PYRAMID_LEVELS = ('architecture', 'static', 'verification', 'hook')
 HEADER = f'# Top lessons\n\nAt most {CAP}, repeats first. Change it with `fleet lessons`.\n\n'
 LINE = re.compile(r'- (?:\[(\d+)x, (\d{4}-\d\d-\d\d)\] )?(.+)')
 
@@ -136,9 +138,50 @@ def record_lesson(words, lessons_path=None):
     }
 
 
+def _parse_promote(rest):
+    level = 'static'
+    pos = []
+    i = 0
+    end_opts = False
+    while i < len(rest):
+        tok = rest[i]
+        if not end_opts and tok == '--':
+            end_opts = True
+            i += 1
+            continue
+        if not end_opts and tok == '--level':
+            if i + 1 >= len(rest):
+                return None, None
+            cand = rest[i + 1].strip().lower()
+            if cand not in PYRAMID_LEVELS:
+                return None, None
+            level = cand
+            i += 2
+        elif not end_opts and tok.startswith('--level='):
+            cand = tok.split('=', 1)[1].strip().lower()
+            if cand not in PYRAMID_LEVELS:
+                return None, None
+            level = cand
+            i += 1
+        elif not end_opts and tok.startswith('-'):
+            return None, None
+        else:
+            pos.append(tok)
+            i += 1
+    if len(pos) != 2 or not pos[1].strip():
+        return None, None
+    return pos, level
+
+
 def main(argv):
     command, rest = (argv[0], argv[1:]) if argv else ('list', [])
-    if (command, len(rest)) not in {('list', 0), ('add', 1), ('again', 1), ('drop', 1), ('promote', 2)}:
+    promote_args, promote_level = (None, None)
+    if command == 'promote':
+        promote_args, promote_level = _parse_promote(rest)
+        if promote_args is None:
+            print(f'Usage: fleet lessons promote N "file: exact check" [--level {"|".join(PYRAMID_LEVELS)}]', file=sys.stderr)
+            return 2
+    elif (command, len(rest)) not in {('list', 0), ('add', 1), ('again', 1), ('drop', 1)}:
         print(__doc__)
         return 2
     file, today = state_file('HARNESS_LESSONS', 'top-lessons.md'), datetime.date.today().isoformat()
@@ -151,15 +194,18 @@ def main(argv):
             print('\n'.join(f'{i}. [{n}x, {day}] {text}' for i, (n, day, text) in enumerate(rows, 1)) or 'No lessons yet.')
             return 0
         if command == 'promote':
-            row = pick(rows, rest[0])
+            row = pick(rows, promote_args[0])
             proposals = state_file('HARNESS_PROPOSALS', 'proposals.md')
             proposals.parent.mkdir(parents=True, exist_ok=True)
             with proposals.open('a', encoding='utf-8') as out:  # append, so a linked proposals file is kept
                 out.write(f'\n## Hard check for a repeated mistake ({today})\n\n'
-                          f'- target and exact change: {" ".join(rest[1].split())}\n'
+                          f'- pyramid level: {promote_level} (prefer architecture > static > verification > hook > prose)\n'
+                          f'- target and exact change: {" ".join(promote_args[1].split())}\n'
                           f'- supporting lesson: "{row[2]}" (seen {row[0]} times)\n'
-                          '- cuts to pay for itself: the lesson line, dropped once the check is in place\n')
-            print(f'Proposed in {proposals}. It applies only with the owner\'s yes; then `fleet lessons drop {rest[0]}`.')
+                          '- planted-violation proof: confirm the new check fails on a real past violation before trusting it\n'
+                          '- weed old examples: clean up existing workaround copies so agents stop imitating them\n'
+                          '- cuts to pay for itself: drop the lesson line and any duplicate prose once enforced\n')
+            print(f'Proposed in {proposals} (level={promote_level}). Applies only with owner yes; then `fleet lessons drop {promote_args[0]}`.')
             return 0
         if command == 'drop':
             rows.remove(pick(rows, rest[0]))

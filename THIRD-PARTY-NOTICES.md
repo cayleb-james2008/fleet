@@ -23,6 +23,7 @@ This package includes or adapts the following work. Versions and copy commands f
 - Kibo UI, Copyright (c) 2023 - Present shadcnblocks
 - Sonner, Vaul, Motion, dnd kit, Radix UI and the other npm packages listed in the starter's `STACK.lock.md`, each under its own notice in the installed package
 - ponytail, Copyright (c) 2026 DietrichGebert: the "first option that fully works" ladder in `build-and-verify` is condensed from it
+- pstack (`cursor/plugins`, commit `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb`), Copyright (c) 2026 Lauren Tan: the Trust Pyramid environment ladder, feature-map verification kit, formal-verification checklist, attack-the-premise rule, and `fleet audit` weed/prose checks are condensed and adapted from it
 - shadcn registry default files copied into the starter: their licence was not read when they were copied
 
 For the MIT-licensed work above:
