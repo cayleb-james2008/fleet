@@ -3,6 +3,7 @@ import { Show, createEffect, createSignal, on } from "solid-js"
 import { WebContentsView } from "electron"
 import { FleetPane } from "./contract"
 import { registerUsagePill } from "./usage-pill"
+import { registerUpdaterMain, registerUpdaterUI } from "./updater"
 
 const UI_BASE = "http://127.0.0.1:18430"
 const uiUrl = (sessionID: string) => `${UI_BASE}/?conversationId=${encodeURIComponent(sessionID)}`
@@ -109,8 +110,18 @@ export default Plugin.define({
     } catch (err) {
       console.error("fleet gui: usage pill registration failed", err)
     }
+    try {
+      registerUpdaterUI(ctx)
+    } catch (err) {
+      console.error("fleet gui: updater UI registration failed", err)
+    }
   },
   main(ctx) {
+    try {
+      registerUpdaterMain(ctx)
+    } catch (err) {
+      console.error("fleet gui: updater main registration failed", err)
+    }
     const views = new Map<
       number,
       {

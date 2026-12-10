@@ -36,9 +36,11 @@ declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
 }
 
+declare const require: ((id: string) => any) | undefined;
 declare const process: {
   cwd(): string;
   pid: number;
   kill(pid: number, signal?: string | number): boolean | void;
+  exit?(code?: number): never;
   env: Record<string, string | undefined>;
 };
