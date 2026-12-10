@@ -253,6 +253,14 @@ class StepTests(unittest.TestCase):
             self.assertEqual(sync._transcript_state(root, "ses_x"), "terminal")
             self.assertTrue(sync._transcript_conflicts(root, "ses_x", busy_s))
 
+    def test_execute_summary_unwraps_command_wrapper(self):
+        wrapped = "const sh=tools.shell; const r=await sh({command:`grep -rn foo bar/ | head -5\ntail`})"
+        out = sync.tool_summary("execute", {"code": wrapped})
+        self.assertIn("grep -rn foo bar/", out)
+        self.assertNotIn("tools.shell", out)
+        plain = sync.tool_summary("execute", {"code": "npm test 2>&1 | tail -5"})
+        self.assertEqual(plain, "Run npm test 2>&1 | tail -5")
+
     def test_plan_from_latest_todowrite(self):
         msgs = [
             asst_msg("m1", NOW - 9000, completed=NOW - 8000, finish="tool-calls",

@@ -487,7 +487,21 @@ def _tool_summary_impl(name: str, inp: dict) -> str:
     base = Path(path).name if path else ""
     if name in ("execute", "shell", "bash", "terminal", "run"):
         code = s("code", "command", "CommandLine", "cmd")
-        line = _redact(code.splitlines()[0].strip()) if code else ""
+        # Unwrap Code Mode shell wrappers so the summary names the actual
+        # command, not the boilerplate around it.
+        wrapped = (
+            re.search(r"command\s*:\s*`([^`]*)`", code, re.S)
+            or re.search(r'command\s*:\s*"([^"]*)"', code)
+            or re.search(r"command\s*:\s*'([^']*)'", code)
+        )
+        if wrapped:
+            code = wrapped.group(1)
+        line = ""
+        for part in code.splitlines():
+            if part.strip():
+                line = part.strip()
+                break
+        line = _redact(line)
         return _one_line(f"Run {line}", 110) if line else name
     if name == "read":
         return f"Read {base or path or 'file'}"

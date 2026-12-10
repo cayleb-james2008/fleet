@@ -69,22 +69,26 @@ export function humanizeActivity(member: SwarmMember): string {
   }
 
   const raw = maskHome(member.activityPeek?.label || member.activity || member.thinkingHeading || "");
+  const cleaned = raw.replace(/^(?:tool|thinking|running)\s*[:·-]\s*/i, "").trim();
+  const truncate = (s: string) => (s.length > 72 ? `${s.slice(0, 69)}...` : s);
+
+  // Specific activity beats generic phrases: poller summaries already start
+  // with a plain verb (Run/Read/Write/Edit/Delegate/Load/Ask/Search/Fetch),
+  // so show what the agent is actually doing instead of relabeling every
+  // execute call as "Running checks".
+  if (/^(Run|Read|Write|Edit|Delete|Delegate to|Load skill|Ask question|Search|Fetch|Update todo list)\b/.test(cleaned)) {
+    return truncate(cleaned);
+  }
+  if (cleaned && cleaned.length >= 4 && !/^[a-z0-9_./-]+$/i.test(cleaned)) {
+    return truncate(cleaned);
+  }
+
   const tool = member.activityPeek?.tool || "";
   const combined = `${tool} ${raw}`.trim();
-
   for (const [re, phrase] of TOOL_PHRASES) {
     if (re.test(combined)) {
       return phrase;
     }
-  }
-
-  const cleaned = raw
-    .replace(/^(?:tool|thinking|running)\s*[:·-]\s*/i, "")
-    .replace(/\b[a-z_]+\([^)]*\)/gi, "")
-    .trim();
-
-  if (cleaned && cleaned.length >= 4 && !/^[a-z0-9_./-]+$/i.test(cleaned)) {
-    return cleaned.length > 72 ? `${cleaned.slice(0, 69)}...` : cleaned;
   }
   return "Working on task";
 }
