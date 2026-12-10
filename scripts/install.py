@@ -381,9 +381,16 @@ def install(journal, where, apps, retire):
                 journal.replace(home / 'skills' / name, link=PLUGIN / 'skills' / name)
             for agent in sorted((PLUGIN / 'agents').glob('*.md')):
                 journal.replace(home / 'agents' / agent.name, link=agent)
-            oc_hook = PLUGIN / 'hooks' / 'opencode-fleet.ts'
-            if oc_hook.is_file():
-                journal.replace(home / 'plugins' / 'fleet.ts', link=oc_hook)
+            oc_pkg = PLUGIN / 'opencode-plugin'
+            if (oc_pkg / 'package.json').is_file():
+                # Package form: server part (src/index.ts re-export) + GUI panel bundle.
+                # Retire the legacy single-file plugin so the server part loads once.
+                journal.retire(home / 'plugins' / 'fleet.ts')
+                journal.replace(home / 'plugins' / 'fleet-opencode', link=oc_pkg)
+            else:
+                oc_hook = PLUGIN / 'hooks' / 'opencode-fleet.ts'
+                if oc_hook.is_file():
+                    journal.replace(home / 'plugins' / 'fleet.ts', link=oc_hook)
             journal.replace(home / 'commands' / f'{NAME}.md', text=COMMAND)
             if retire:
                 journal.retire(home / 'commands' / 'pharos.md')

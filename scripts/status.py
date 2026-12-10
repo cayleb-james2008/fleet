@@ -159,7 +159,8 @@ def checks():
                             if link.is_symlink() and link.resolve() != (PLUGIN / 'skills' / link.name).resolve()})
         agents_ok = all((where['opencode'] / 'agents' / a.name).resolve() == a.resolve()
                         for a in sorted((PLUGIN / 'agents').glob('*.md')))
-        plugin_ok = (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve()
+        plugin_ok = (where['opencode'] / 'plugins' / 'fleet-opencode').resolve() == (PLUGIN / 'opencode-plugin').resolve() or \
+            (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve()
         server = str(PLUGIN / 'harness.py') in ''.join(read(where['opencode'] / n) for n in ('opencode.json', 'opencode.jsonc'))
         oc_ok = linked and agents_ok and plugin_ok and server
         oc_detail = (
@@ -191,7 +192,9 @@ def checks():
         else:
             hook_missing.append('claude')
     if present['opencode']:
-        if (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve():
+        oc_plugins = where['opencode'] / 'plugins'
+        if (oc_plugins / 'fleet-opencode').resolve() == (PLUGIN / 'opencode-plugin').resolve() or \
+           (oc_plugins / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve():
             hook_wired.append('opencode')
         else:
             hook_missing.append('opencode')
