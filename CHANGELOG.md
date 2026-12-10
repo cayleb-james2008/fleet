@@ -3,6 +3,25 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.2.2] - 2026-12-10
+
+### Highlights
+
+- **Trust Pyramid Environment Audit (`fleet audit`, `scripts/env_audit.py`)**: Added a zero-dependency read-only CLI checking codebase weeds (workaround comments, timer quick-fixes, comment ratio), static checks and suppressions, verification kits / feature maps / formal specs, and agent prose bytes + Turn-0 token estimates.
+- **Efficiency Regression Guard (`scripts/evolve.py`, `evolve/config.json`)**: Tracked `costUsd` and mean `turns` from `eval.json`, rejecting candidates that spike cost or turns past `eval_cost_tolerance` (0.35) without a score gain and logging observed deltas on ship.
+- **Pyramid-Aware Lesson Promotion & Doctor Budgets (`scripts/lessons.py`, `scripts/doctor.py`)**: Added `--level architecture|static|verification|hook` to `fleet lessons promote`, enforced `CORE.md` and editable prose caps in `doctor.py`, and ran `claude plugin update` during `scripts/install.py` so Claude Code/Desktop plugin caches stay on the current version.
+- **Unified Agent Architecture Guidance (`CORE.md`, `skills/`, `agents/`, `evolve/`)**: Added `verification-environment.md` (Trust Pyramid, gardening, feature-map verification kits, formal/property checks, attack-the-premise) and updated `architecture.md`, `parallel-work.md`, `memory-and-improvement`, `agent-product`, and `agent-security` with batch execution / Code Mode, full branchable state, provisional vs consolidated memory, sandbox/grader integrity, and trace+outcome harness repair.
+
+### Verification
+
+- `pytest -q`, `scripts/doctor.py`, `scripts/authority_check.py --json` (`ok: true`), `agy plugin validate`, `gitleaks dir .`, and two cold adversarial `verifier` rounds.
+
+## [3.2.1] - 2026-12-10
+
+### Highlights
+
+- **OpenCode Fleet Pane Parity & Live Poller (`opencode-plugin/`, `scripts/opencode_swarm_sync.py`)**: Ported Fleet pane to OpenCode as a self-contained GUI package, added model plan usage pill, real activity summaries, screenshot timeline sync, question detection cleanup, and canonical poller/bridge writers.
+
 ## [3.2.0] - 2026-12-09
 
 ### Highlights

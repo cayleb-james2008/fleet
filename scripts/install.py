@@ -350,6 +350,7 @@ def install(journal, where, apps, retire):
                         undo=['claude', 'plugin', 'marketplace', 'remove', MARKET])
             journal.run(['claude', 'plugin', 'marketplace', 'update', MARKET])
             journal.run(['claude', 'plugin', 'install', PLUGIN_ID], undo=['claude', 'plugin', 'uninstall', PLUGIN_ID])
+            journal.run(['claude', 'plugin', 'update', PLUGIN_ID])
             for legacy_id in LEGACY_IDS:
                 if mentions(home / 'settings.json', legacy_id):
                     journal.run(['claude', 'plugin', 'uninstall', legacy_id], undo=['claude', 'plugin', 'install', legacy_id])
