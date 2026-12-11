@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Read-only Trust Pyramid environment audit for a repository.
 
-Measures the four automatable layers from top (cheapest, most deterministic)
-to bottom (most fragile):
+Measures four automatable layers from top (cheapest, most deterministic) to
+bottom (most fragile), plus an advisory harness-structure scan:
   1. Codebase hygiene  - comment density, workaround comments, timer quick-fixes
   2. Static analysis   - detected lint/type/test/CI checks and lint/type suppressions
   3. Verification      - tests, runtime feature maps / verify skills, formal/property specs
   4. Agent prose       - always-on root files and skill/rule Markdown byte budgets
+  5. Harness structure - agent-placed anti-patterns in instruction prose (advisory, not a gate)
 
 Usage:
   fleet audit [PATH] [--json]
@@ -67,6 +68,37 @@ TIMER_HACK_RE = re.compile(
 )
 ANY_CAST_RE = re.compile(r'(?:\bas\s+any\b|:\s*any\b)')
 PROPERTY_TOOL_RE = re.compile(r'\b(?:fast-check|hypothesis|proptest|bombadil)\b', re.I)
+
+HARNESS_ORIGIN_RE = re.compile(r'\b(?:owner|proposed)\([^)]*\)')
+HARNESS_PATTERNS: dict[str, list[re.Pattern[str]]] = {
+    'verification_rituals': [
+        re.compile(r'(?:double[- ]check|re[- ]check)\s+(?:your|the|its)\s+(?:work|output|answer|result)', re.I),
+        re.compile(r'after\s+every\s+(?:change|edit|step|round)\s+(?:run|rerun|re-run)\s+(?:all\s+)?(?:the\s+)?checks?', re.I),
+        re.compile(r'\bcheck\s+every\s+tool\s+call\b', re.I),
+        re.compile(r'\b(?:verify|review)\s+(?:every|all)\s+intermediate\b', re.I),
+    ],
+    'reasoning_scaffolds': [
+        re.compile(r'<\s*brainstorm\s*>', re.I),
+        re.compile(r'\bthink\s+out\s+loud\b', re.I),
+        re.compile(r'\bthink\s+step\s+by\s+step\b', re.I),
+        re.compile(r'\bdedicated\s+think\s+tool\b', re.I),
+    ],
+    # A mid-sentence "must" is ordinary obligation in prose, not an effort booster.
+    'boosters': [
+        re.compile(r'\b(?:important|must|critical)\s*[:!]', re.I),
+        re.compile(r'^\s*(?:IMPORTANT|MUST|CRITICAL)\s+(?!not\b|never\b)[A-Za-z]', re.I),
+    ],
+    'mandatory_delegation': [
+        re.compile(r'\b(?:always|must)\s+delegate\b', re.I),
+        re.compile(r'\b(?:mandatory|required)\s+(?:delegation|sub-agent)\b', re.I),
+        re.compile(r'\bdelegate\s+every\b', re.I),
+        re.compile(r'\bfixed\s+sub-agent\s+roles?\b', re.I),
+    ],
+    'hidden_limits': [
+        re.compile(r'\b(?:hide|hidden|do\s+not\s+show|don\x27t\s+show)\s+(?:the\s+)?(?:time|clock|budget|limit|deadline)\b', re.I),
+        re.compile(r'\btoken\s+budget\s+of\s+\d+\b', re.I),
+    ],
+}
 
 ROOT_PROSE_NAMES = {'AGENTS.md', 'CLAUDE.md', 'CORE.md', 'GEMINI.md'}
 
@@ -223,6 +255,33 @@ def _is_agent_prose(rel_posix: str, path: Path) -> tuple[bool, bool]:
     return False, False
 
 
+def _scan_harness_prose(root: Path) -> dict[str, Any]:
+    """Flag agent-placed harness anti-patterns; owner/proposed origin lines are not agent-placed."""
+    found: dict[str, list[str]] = {name: [] for name in HARNESS_PATTERNS}
+    for path in _iter_files(root):
+        rel = path.relative_to(root)
+        if not _is_agent_prose(rel.as_posix(), rel)[0]:
+            continue
+        text = _read_local_text(path, root)
+        if text is None:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if HARNESS_ORIGIN_RE.search(line):
+                continue
+            stripped = line.strip()
+            if not stripped:
+                continue
+            for name, patterns in HARNESS_PATTERNS.items():
+                if any(pattern.search(stripped) for pattern in patterns):
+                    found[name].append(f'{rel.as_posix()}:{lineno}: {stripped[:120]}')
+    report: dict[str, Any] = {
+        name: {'count': len(items), 'samples': items[:MAX_SAMPLES]}
+        for name, items in found.items()
+    }
+    report['finding_count'] = sum(len(items) for items in found.values())
+    return report
+
+
 def audit_repo(target: Path) -> dict[str, Any]:
     root = target.expanduser().resolve()
     if not root.exists():
@@ -326,6 +385,7 @@ def audit_repo(target: Path) -> dict[str, Any]:
         detected_checks = sorted(set(detected_checks) | {'test'})
 
     comment_ratio = round(comment_lines / max(1, code_lines + comment_lines), 3)
+    harness = _scan_harness_prose(root)
     prose_total = sum(item['bytes'] for item in prose_files)
     prose_files.sort(key=lambda item: item['bytes'], reverse=True)
 
@@ -384,6 +444,20 @@ def audit_repo(target: Path) -> dict[str, Any]:
                 'and delete replaced text.'
             ),
         })
+    if harness['finding_count']:
+        parts = [
+            f"{entry['count']} {name.replace('_', ' ')}"
+            for name, entry in harness.items()
+            if name != 'finding_count' and entry['count']
+        ]
+        recommendations.append({
+            'layer': '5-harness',
+            'action': (
+                f"Remove agent-placed harness anti-patterns ({', '.join(parts)}): verify finished work once "
+                'against clear criteria, state goals instead of fixed steps, avoid boosters and mandatory delegation, '
+                'and show real time/token limits.'
+            ),
+        })
     if code_lines >= 100 and comment_ratio > 0.25:
         recommendations.append({
             'layer': '1-codebase',
@@ -428,6 +502,7 @@ def audit_repo(target: Path) -> dict[str, Any]:
             'oversized_roots': oversized_roots,
             'largest': prose_files[:MAX_SAMPLES],
         },
+        'harness': harness,
         'recommendations': recommendations,
     }
 
@@ -437,6 +512,7 @@ def format_human(report: dict[str, Any]) -> str:
     st = report['static']
     vr = report['verification']
     pr = report['prose']
+    hr = report['harness']
     lines = [
         f"Trust Pyramid Audit — {report['target']}",
         f"  1. Codebase      {cb['files_scanned']} code files ({cb['oversized_files']['count']} >{OVERSIZED_FILE_LINES}L), {cb['comment_ratio']:.1%} comments, "
@@ -451,13 +527,17 @@ def format_human(report: dict[str, Any]) -> str:
         f"  4. Prose         {pr['file_count']} agent docs, {pr['total_bytes']} bytes "
         f"(Turn-0 roots: {pr['root_bytes']}B / ~{pr['est_root_tokens']} tok), "
         f"oversized roots={len(pr['oversized_roots'])}",
+        f"  5. Harness       {hr['finding_count']} advisory lines "
+        f"(verification={hr['verification_rituals']['count']}, boosters={hr['boosters']['count']}, "
+        f"delegation={hr['mandatory_delegation']['count']}, scaffolds={hr['reasoning_scaffolds']['count']}, "
+        f"limits={hr['hidden_limits']['count']})",
     ]
     if report['recommendations']:
         lines.append('  Next moves (highest pyramid layer first):')
         for rec in report['recommendations']:
             lines.append(f"    [{rec['layer']}] {rec['action']}")
     else:
-        lines.append('  Next moves: clean baseline across all four layers.')
+        lines.append('  Next moves: clean baseline across all five layers.')
     return '\n'.join(lines)
 
 
