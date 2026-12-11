@@ -26,9 +26,11 @@ Follow the Core rules so the user hands off a plain goal and reviews, tests, and
 5. **Verify on the real path**: Run tests, UI checks, and a fresh-context **Sentinel** (`verifier`) check after the last edit.
 6. **Hand over & reflect**: Report what works, exact observed checks, and any go-aheads needed (never push, deploy, or spend without a yes). Record durable lessons via `fleet lessons` or `lessons_record` and Hindsight.
 
+**Reusable prompts:** when a request repeats, read [references/snippets.md](references/snippets.md) and use the matching snippet; compress verbose output with the concise rewrite.
+
 ## Dynamic per-task agent swarms
 
-Size the swarm to the job, never ceremony for a 1-file fix:
+Size the swarm to the job, never ceremony for a 1-file fix. Keep it flat: one task per thread, a short pinned set of active threads. Prefer flat parallel agents to nested sub-agent trees; use a sub-agent for review or a slice that needs its own context. From David Ondrej's 3,000-hour workflow, not a rule for every task.
 
 | Task shape | Squad shape | Isolation |
 |---|---|---|
