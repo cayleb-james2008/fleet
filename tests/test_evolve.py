@@ -192,7 +192,7 @@ class RefreshTests(unittest.TestCase):
 
 
 class RunHelperTests(unittest.TestCase):
-    def _flow(self, home, ready, ship_result=('3.3.1', 'abcdef123456'), state=None, propose=None, applies=True):
+    def _flow(self, home, ready, ship_result=('3.3.1', 'abcdef123456'), state=None, propose=None, applies=True, review=None):
         def fake_git(repo, *args, **kwargs):
             if args[:2] == ('branch', '--show-current'):
                 return 'main\n'
@@ -216,7 +216,7 @@ class RunHelperTests(unittest.TestCase):
             propose=propose or (lambda *a: ([], 'tighten skill', {}, [])),
             changes=lambda repo: [('M', 'skills/media-production/SKILL.md')],
             gate=lambda repo, findings, cap: calls['gate'].append(findings) or [], run_tests=lambda repo: None,
-            ratchet_gate=lambda *a: None, review=lambda *a: ['m1', 'm2'], tidy=lambda repo: None,
+            ratchet_gate=lambda *a: None, review=review or (lambda *a: ['m1', 'm2']), tidy=lambda repo: None,
             ship=lambda *a: ship_result, acknowledge=lambda s: None, run=fake_run,
         )
         with mock.patch.multiple(evolve, **patches):
@@ -260,6 +260,30 @@ class RunHelperTests(unittest.TestCase):
             self.assertEqual(calls['gate'][0], [finding])
             self.assertTrue(any('apply' in c for c in calls['run']))
             self.assertEqual(json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [])
+
+    def test_a_crash_while_judging_a_saved_change_keeps_it_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            item = {'diff': str(home / 'change.diff'), 'summary': 'earlier change', 'findings': [], 'since': '20261212-000000'}
+            state = {'failures': 0, 'areas': {}, 'shipped': [], 'pending': [item]}
+
+            def crash(*a):
+                raise RuntimeError('reviewer service down')
+            code, calls, log = self._flow(home, ready=True, state=state, review=crash)
+            self.assertEqual(code, 1)
+            self.assertIn('FAILED: RuntimeError: reviewer service down', log)
+            self.assertEqual(json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [item])
+
+    def test_the_waiting_queue_keeps_five_and_logs_what_it_drops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            old = [{'diff': f'd{i}', 'summary': f'old {i}', 'findings': [], 'since': '20261212-000000'} for i in range(5)]
+            code, calls, log = self._flow(home, ready=False, ship_result=(None, None),
+                                          state={'failures': 0, 'areas': {}, 'shipped': [], 'pending': old})
+            pending = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending']
+            self.assertEqual(len(pending), 5)
+            self.assertEqual(pending[0]['summary'], 'old 1')
+            self.assertIn('DROPPED: five newer saved changes queued behind it: old 0', log)
 
     def test_a_saved_change_that_no_longer_applies_is_rejected_and_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,6 +342,7 @@ class RunHelperTests(unittest.TestCase):
             config = json.loads((Path(env['XDG_CONFIG_HOME']) / 'opencode' / 'opencode.jsonc').read_text(encoding='utf-8'))
             seen.append((command, config, stdin, Path(cwd)))
             self.assertFalse((Path(cwd) / '.git').exists(), 'workers never see git metadata')
+            self.assertFalse((Path(cwd) / 'link.md').exists() or (Path(cwd) / 'link.md').is_symlink(), 'links are not copied')
             (Path(cwd) / 'notes.md').write_text('changed by the editor\n', encoding='utf-8')
             (Path(cwd) / 'new.md').write_text('new\n', encoding='utf-8')
             (Path(cwd) / 'gone.md').unlink()
@@ -328,6 +353,8 @@ class RunHelperTests(unittest.TestCase):
             (work / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
             (work / 'notes.md').write_text('original\n', encoding='utf-8')
             (work / 'gone.md').write_text('old\n', encoding='utf-8')
+            (Path(tmp) / 'secret.txt').write_text('outside\n', encoding='utf-8')
+            (work / 'link.md').symlink_to(Path(tmp) / 'secret.txt')
             with mock.patch.object(evolve, 'run', fake), mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'):
                 refusals = []
                 self.assertEqual(evolve.agent('p', str(work), role='editor', refusals=refusals), 'done')
@@ -335,6 +362,7 @@ class RunHelperTests(unittest.TestCase):
             self.assertEqual((work / 'new.md').read_text(encoding='utf-8'), 'new\n')
             self.assertFalse((work / 'gone.md').exists())
             self.assertTrue((work / '.git' / 'HEAD').is_file(), 'the real checkout keeps its git metadata')
+            self.assertTrue((work / 'link.md').is_symlink(), 'links in the real checkout are left alone')
         command, config, stdin, cwd = seen[0]
         self.assertNotEqual(cwd, work)
         self.assertEqual(command[:3], ['opencode', 'run', '--standalone'])

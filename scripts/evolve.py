@@ -229,11 +229,12 @@ def worker_config(role):
 
 
 def _files(root, skip=None):
+    """Regular files under root. Symlinks are left out of the copy and the sync, so a link cannot lead a worker outside."""
     out = {}
     skip = Path(skip).resolve() if skip else None
     for path in Path(root).rglob('*'):
         rel = path.relative_to(root)
-        if any(part in MIRROR_SKIP for part in rel.parts) or (path.is_dir() and not path.is_symlink()):
+        if any(part in MIRROR_SKIP for part in rel.parts) or path.is_dir() or path.is_symlink():
             continue
         if skip and path.resolve().is_relative_to(skip):
             continue
@@ -246,7 +247,11 @@ def mirror(source, into):
     target = Path(into) / 'work'
     if Path(into).resolve().is_relative_to(Path(source).resolve()):
         raise RuntimeError(f'the copy for {source} would sit inside it')
-    shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*MIRROR_SKIP))
+    skipped = shutil.ignore_patterns(*MIRROR_SKIP)
+
+    def ignore(folder, names):
+        return set(skipped(folder, names)) | {name for name in names if (Path(folder) / name).is_symlink()}
+    shutil.copytree(source, target, symlinks=True, ignore=ignore)
     return target
 
 
@@ -255,8 +260,6 @@ def sync_back(copy, source):
     theirs, ours = _files(copy), _files(source, skip=copy)
     for rel, path in theirs.items():
         dest = Path(source) / rel
-        if path.is_symlink():
-            continue
         if dest.is_symlink() or not dest.is_file() or dest.read_bytes() != path.read_bytes():
             dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.is_symlink():
@@ -766,7 +769,10 @@ def evolve(candidate=None, why=None):
                     state['shipped'] = (state['shipped'] + [commit])[-20:]
                     outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}' + (' (it had waited for a clean checkout)' if waiting else '')
                 else:
-                    state['pending'] = (state['pending'] + [{'diff': str(saved), 'summary': text[:600], 'findings': findings, 'since': stamp}])[-5:]
+                    state['pending'].append({'diff': str(saved), 'summary': text[:600], 'findings': findings, 'since': stamp})
+                    while len(state['pending']) > 5:
+                        dropped = state['pending'].pop(0)
+                        note(home, 'DROPPED', 'five newer saved changes queued behind it: ' + str(dropped.get('summary', ''))[:300])
                     outcome, detail = 'READY', f'passed every check and waits for a clean Fleet checkout; the next run judges it again on the newest main: {summary}'
             if not ready:
                 detail += ' (the Fleet checkout was busy, so the app refresh waits for the next run)'
@@ -779,6 +785,8 @@ def evolve(candidate=None, why=None):
             outcome, detail = 'REJECTED', str(reason)
         except Exception as error:
             outcome, detail = 'FAILED', f'{type(error).__name__}: {error}'
+            if waiting:
+                state['pending'].insert(0, waiting)  # a crash is not a verdict: the saved change waits for the next run
         finally:
             if work.exists():
                 run(['git', '-C', str(work), 'add', '-A', '-N'], check=False)

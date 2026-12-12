@@ -229,11 +229,16 @@ def check_claude_desktop():
     problems = []
     try:
         servers = json.loads(config.read_text(encoding='utf-8')).get('mcpServers') or {}
-    except ValueError:
+    except (ValueError, AttributeError):
         servers = {}
-    args = [str(arg) for arg in (servers.get('fleet') or {}).get('args', [])]
-    if 'fleet' not in servers:
+    entry = servers.get('fleet') if isinstance(servers, dict) else None
+    entry = entry if isinstance(entry, dict) else {}
+    args = [str(arg) for arg in entry.get('args', [])] if isinstance(entry.get('args'), list) else []
+    command = str(entry.get('command') or '')
+    if not entry:
         problems.append('the fleet MCP server is not in claude_desktop_config.json')
+    elif not (shutil.which(command) or Path(command).is_file()):
+        problems.append(f'the fleet MCP entry runs a program that is not there ({command or "none"})')
     elif 'mcp' not in args or not any(Path(arg).name == 'harness.py' and Path(arg).resolve() == (PLUGIN / 'harness.py').resolve()
                                       for arg in args):
         problems.append('the fleet MCP entry does not run this Fleet checkout (`harness.py mcp`)')
@@ -307,7 +312,8 @@ def check_evolve(now=None):
         try:
             waited = (now.date() - datetime.strptime(str(item.get('since', ''))[:8], '%Y%m%d').date()).days
         except (ValueError, AttributeError):
-            continue
+            problems.append('a saved self-improvement change has no readable date')
+            break
         if waited > 4:
             problems.append(f'a self-improvement change that passed every check has waited {waited} days for a clean Fleet checkout')
             break
@@ -324,7 +330,9 @@ def run_intake():
     if code != 0 or not report:
         return {}, f'the daily intake did not finish (exit {code}): ' + ' '.join((err or out).split())[-160:]
     intake = report.get('intake') or {}
-    if intake.get('channels') and len(intake.get('errors') or []) >= intake['channels']:
+    if not intake.get('channels'):
+        return report, 'the daily intake watches no channel (vault methods/intake.md)'
+    if len(intake.get('errors') or []) >= intake['channels']:
         return report, 'the daily intake could not read any watched channel'
     return report, ''
 
@@ -343,32 +351,49 @@ def _write_inbox(problems, today):
     return True
 
 
+def _safe(app, check):
+    """A check that crashes is a failed check, and the run still records its result."""
+    try:
+        return check()
+    except Exception as error:
+        return {'app': app, 'ok': False, 'detail': f'the check crashed: {type(error).__name__}: {error}'[:300]}
+
+
 def run_guard(live=True, claude=False):
     stamp = datetime.now(timezone.utc)
     today = stamp.strftime('%Y-%m-%d')
     folder = state_dir() / 'guard'
     folder.mkdir(parents=True, exist_ok=True)
-    wiring = check_wiring()
+    def wiring_now():
+        try:
+            return check_wiring()
+        except Exception as error:
+            return [f'the wiring check crashed: {type(error).__name__}: {error}'[:300]]
+    wiring = wiring_now()
     repaired = None
     if wiring:
         code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'install.py')], timeout=900)
-        after = check_wiring()
+        after = wiring_now()
         repaired = {'before': wiring, 'setup_exit': code, 'after': after}
         wiring = after
-    apps = [check_claude_code(), check_claude_desktop()]
+    apps = [_safe('claude', check_claude_code), _safe('claude-desktop', check_claude_desktop)]
     if live:
-        apps += [probe_opencode(), probe_antigravity()]
+        apps += [_safe('opencode', probe_opencode), _safe('antigravity', probe_antigravity)]
     if claude:
-        apps.append(probe_claude())
+        apps.append(_safe('claude-live', probe_claude))
     problems = [f'wiring: {p}' for p in wiring] + [f"{a['app']}: {a['detail']}" for a in apps if a['ok'] is False]
     # An installed app that could not be checked is not a pass; a used-up Claude plan only means "not checked today".
     problems += [f"{a['app']}: could not be checked: {a['detail']}" for a in apps
                  if a['ok'] is None and 'not installed' not in a['detail'] and not a.get('used_up')]
-    problems += check_evolve()
+    evolve_check = _safe('evolve', lambda: {'app': 'evolve', 'ok': None, 'problems': check_evolve()})
+    problems += evolve_check['problems'] if 'problems' in evolve_check else [f"self-improvement: {evolve_check['detail']}"]
     code, out, err = sh(['systemctl', '--user', 'is-active', 'fleet-guard.timer'], timeout=10)
     if out.strip() in ('inactive', 'failed'):
         problems.append('the daily guard timer is off: `fleet guard install-timer`')
-    report, intake_problem = run_intake()
+    try:
+        report, intake_problem = run_intake()
+    except Exception as error:
+        report, intake_problem = {}, f'the daily intake crashed: {type(error).__name__}: {error}'[:300]
     if intake_problem:
         problems.append(intake_problem)
     code, out, err = sh(['git', '-C', str(PLUGIN), 'rev-parse', '--short', 'HEAD'], timeout=10)
@@ -397,7 +422,7 @@ def install_timer(dry_run=False):
             '[Unit]\nDescription=Fleet harness guard: every app still loads the same rules, memory and skills\n'
             'After=network-online.target\n\n'
             f'[Service]\nType=oneshot\nEnvironment=PATH={path}\n'
-            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=45min\n'),
+            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=90min\n'),
         'fleet-guard.timer': (
             '[Unit]\nDescription=Fleet harness guard, daily\n\n'
             '[Timer]\nOnCalendar=*-*-* 09:30\nPersistent=true\nRandomizedDelaySec=15m\n\n'

@@ -128,6 +128,20 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('does not run this Fleet checkout', result['detail'])
 
 
+class DesktopEdgeTests(unittest.TestCase):
+    def check(self, entry):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / '.config' / 'Claude'
+            config.mkdir(parents=True)
+            (config / 'claude_desktop_config.json').write_text(json.dumps({'mcpServers': {'fleet': entry}}), encoding='utf-8')
+            with mock.patch.dict(os.environ, {'HOME': tmp}), mock.patch.object(guard, 'sh', lambda *a, **k: (0, '', '')):
+                return guard.check_claude_desktop()
+
+    def test_a_malformed_or_missing_program_entry_fails_without_crashing(self):
+        self.assertIn('not in claude_desktop_config.json', self.check('not a dict')['detail'])
+        self.assertIn('not there', self.check({'command': '/no/such/python', 'args': [str(guard.PLUGIN / 'harness.py'), 'mcp']})['detail'])
+
+
 class EvolveHealthTests(unittest.TestCase):
     def health(self, log_text, state=None):
         now = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -149,6 +163,8 @@ class EvolveHealthTests(unittest.TestCase):
         self.assertIn('since 2026-12-04', self.health('- 2026-12-04T09:03Z NO CHANGE: 0 findings\n')[0])
         waiting = {'pending': [{'diff': 'x', 'since': '20261206-010101'}]}
         self.assertIn('waited 7 days', self.health('- 2026-12-12T09:03Z READY: waits\n', waiting)[0])
+        undated = {'pending': [{'diff': 'x'}]}
+        self.assertIn('no readable date', self.health('- 2026-12-12T09:03Z READY: waits\n', undated)[0])
 
     def test_a_healthy_loop_passes_even_when_it_rejects_a_change(self):
         self.assertEqual(self.health('- 2026-12-12T09:03Z REJECTED: reviewer m rejected: weak; unittest failed\n'), [])
@@ -209,6 +225,25 @@ class RunTests(unittest.TestCase):
             self.assertEqual(inbox.count('harness guard:'), 1)
             self.assertIn('antigravity: rule file not named', inbox)
 
+    def test_a_check_that_crashes_is_recorded_as_a_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def boom():
+                raise KeyError('x')
+            with mock.patch.object(guard, 'check_claude_desktop', boom):
+                state, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
+                vault.mkdir()
+                (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
+                with mock.patch.multiple(guard, state_dir=lambda: state, vault_root=lambda: vault,
+                                         sh=lambda *a, **k: (0, 'active\n', ''), check_wiring=lambda: [],
+                                         check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
+                                         probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
+                                         probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
+                                         check_evolve=lambda: [], run_intake=lambda: ({}, '')):
+                    result = guard.run_guard()
+            self.assertFalse(result['ok'])
+            self.assertTrue(any('the check crashed: KeyError' in p for p in result['problems']), result['problems'])
+            self.assertTrue((state / 'guard' / 'last.json').is_file())
+
     def test_a_dead_improvement_loop_fails_the_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             result, vault = self.run_guard(tmp, [], evolve=['the last self-improvement run failed (2026-12-10): x'])
@@ -223,6 +258,8 @@ class IntakeCheckTests(unittest.TestCase):
             self.assertIn('did not finish', guard.run_intake()[1])
         with mock.patch.object(guard, 'sh', lambda *a, **k: (0, json.dumps({'checked': 1, 'intake': {'channels': 2, 'errors': ['a']}}), '')):
             self.assertEqual(guard.run_intake()[1], '')
+        with mock.patch.object(guard, 'sh', lambda *a, **k: (0, json.dumps({'checked': 1, 'intake': {'channels': 0}}), '')):
+            self.assertIn('watches no channel', guard.run_intake()[1])
 
 
 if __name__ == '__main__':
