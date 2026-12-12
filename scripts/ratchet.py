@@ -219,9 +219,10 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     seconds = round(time.monotonic() - started, 1)
     stats = _parse(events)
     (run / 'reply.txt').write_text(stats['reply'], encoding='utf-8')
-    check = subprocess.run([sys.executable, str(task / 'check.py')], cwd=work, capture_output=True, text=True, timeout=300,
-                           env={**os.environ, 'PYTHONPATH': str(work), 'RATCHET_REPLY': str(run / 'reply.txt'), 'RATCHET_EVENTS': str(events),
-                                'RATCHET_FIXTURE': str(task / 'fixture'), 'PYTHONDONTWRITEBYTECODE': '1'})
+    # isolated (-I): files the agent left in the work folder cannot run inside the check
+    check = subprocess.run([sys.executable, '-I', '-B', str(task / 'check.py')], cwd=work, capture_output=True, text=True,
+                           timeout=300, env={**os.environ, 'RATCHET_REPLY': str(run / 'reply.txt'), 'RATCHET_EVENTS': str(events),
+                                             'RATCHET_FIXTURE': str(task / 'fixture')})
     return {'task': task.name, 'slice': spec.get('slice', 'search'), 'trial': trial, 'pass': check.returncode == 0,
             'why': (check.stdout + check.stderr).strip()[-300:], 'exit': exit_code, 'seconds': seconds, **{k: stats[k] for k in ('tokens', 'cost', 'steps', 'tools')}}
 
@@ -391,19 +392,61 @@ def _removed_pinned(base_text, cand_text):
 MIN_TRIALS = 2
 
 
+def _problems(summary: dict, side: str) -> list[str]:
+    """What makes a result file unusable as evidence."""
+    found = []
+    rows = summary.get('results')
+    if not isinstance(rows, list) or not rows:
+        return [f'{side} has no results']
+    for key in ('task', 'slice', 'trial', 'pass', 'tokens'):
+        missing = sum(1 for r in rows if not isinstance(r, dict) or key not in r)
+        if missing:
+            found.append(f'{side} rows lack "{key}" ({missing})')
+    if not found:
+        repeated = [k for k, n in Counter((r['task'], r['trial']) for r in rows).items() if n > 1]
+        if repeated:
+            found.append(f'{side} repeats trial rows ({repeated[0][0]}#{repeated[0][1]})')
+    text = summary.get('kernel_text')
+    if not isinstance(text, str) or not text.strip():
+        found.append(f'{side} has no kernel text, so pinned lines and size cannot be checked')
+    elif summary.get('kernel_bytes') != _bytes(text):
+        found.append(f'{side} kernel_bytes does not match its kernel text')
+    return found
+
+
+def _rate_by(summary: dict, slices: dict, name: str):
+    rows = [r for r in summary['results'] if slices.get(r['task']) == name]
+    return sum(r['pass'] for r in rows) / len(rows) if rows else None
+
+
 def compare(base: dict, cand: dict) -> dict:
     """The keep rule. owner(2026-12-12): "making sure that each change is actually improving in a high leverage
     manner and making sure we're actually able to gauge that".
 
-    Both runs need at least two trials of every task, the same number in each. Losing even one trial on a regression
-    or held-out task blocks the change, and a task the candidate did not run counts as lost. A win needs a higher pass
-    rate and at least two more passing trials (one lucky run is noise). Clear wins must outnumber all losses; with
-    identical results the candidate wins only by removing lines and adding none. Tokens per solved task may not rise
-    past 1.5x at all, or past 1.1x for no held-out gain. Pinned lines, proposed(mahoraga, 2026-12-12):
+    The files must be real evidence: results with every field, no repeated trial rows, the kernel text with a matching
+    byte count, the same tasks in both runs under the base's slice labels. Both runs need at least two trials of every
+    task, the same number in each. Losing even one trial on a regression or held-out task blocks the change. A win
+    needs a higher pass rate and at least two more passing trials (one lucky run is noise). Clear wins must outnumber
+    all losses; with identical results the candidate wins only by removing lines and adding none. Tokens per solved
+    task may not rise past 1.5x at all, or past 1.1x for no held-out gain, and the kernel stays inside its byte and
+    line budgets. Pinned lines, proposed(mahoraga, 2026-12-12):
     no result may remove a hard line, an owner rule or a refusal line."""
+    problems = _problems(base, 'base') + _problems(cand, 'candidate')
+    if problems:
+        return {'keep': False, 'reasons': problems, 'wins': [], 'losses': [], 'pass': None, 'heldout': [None, None],
+                'tokens_per_solved': [None, None], 'kernel_bytes': [base.get('kernel_bytes'), cand.get('kernel_bytes')]}
     b, c = _passes(base), _passes(cand)
     slices = {r['task']: r['slice'] for r in base['results']}
     reasons = []
+    extra = sorted(set(c) - set(b))
+    if extra:
+        reasons.append(f'the candidate ran tasks the base did not ({", ".join(extra)}); compare the same suite')
+    skipped = sorted(set(b) - set(c))
+    if skipped:
+        reasons.append(f'the candidate did not run {", ".join(skipped)}; compare the same suite')
+    relabelled = sorted({r['task'] for r in cand['results'] if r['task'] in slices and r['slice'] != slices[r['task']]})
+    if relabelled:
+        reasons.append(f'the candidate\'s slice labels differ from the base ({", ".join(relabelled)})')
     thin = sorted(t for t in b if b[t][1] < MIN_TRIALS or (t in c and c[t][1] < MIN_TRIALS))
     if thin:
         reasons.append(f'needs at least {MIN_TRIALS} trials per task in both runs ({", ".join(thin)})')
@@ -418,23 +461,22 @@ def compare(base: dict, cand: dict) -> dict:
     wins = [t for t in b if t in c and rate(t, c) > rate(t, b) and c[t][0] - b[t][0] >= MIN_TRIALS]
     losses = [t for t in b if t not in c or rate(t, c) < rate(t, b)]
     guarded = [t for t in losses if slices.get(t) in ('regression', 'heldout')]
-    held_b, held_c = _slice_rate(base, 'heldout'), _slice_rate(cand, 'heldout')
+    held_b, held_c = _rate_by(base, slices, 'heldout'), _rate_by(cand, slices, 'heldout')
     tps_b, tps_c = _tokens_per_solved(base), _tokens_per_solved(cand)
-    smaller = cand['kernel_bytes'] < base['kernel_bytes']
+    base_text, cand_text = base['kernel_text'], cand['kernel_text']
+    base_bytes, cand_bytes = _bytes(base_text), _bytes(cand_text)
     if guarded:
         reasons.append(f'regression on {", ".join(guarded)}')
     if losses and len(wins) <= len(losses):
         reasons.append(f'{len(wins)} clear wins vs {len(losses)} losses')
     if not wins and not losses:
-        if not smaller:
+        if cand_bytes >= base_bytes:
             reasons.append('no clear win and the kernel is not smaller')
         else:
-            added = _added_lines(base.get('kernel_text'), cand.get('kernel_text'))
-            if added is None:
-                reasons.append('equal results: cannot show the candidate only removes lines (no kernel text recorded)')
-            elif added:
+            added = _added_lines(base_text, cand_text)
+            if added:
                 reasons.append(f'equal results but it adds {len(added)} line(s); only pure removals win on size')
-    gone = _removed_pinned(base.get('kernel_text'), cand.get('kernel_text'))
+    gone = _removed_pinned(base_text, cand_text)
     if gone:
         # proposed(mahoraga, 2026-12-12): pinned lines stay whatever the results say
         reasons.append(f'removes {len(gone)} pinned line(s) (hard lines, owner rules or refusals): {gone[0][:80]}')
@@ -448,13 +490,15 @@ def compare(base: dict, cand: dict) -> dict:
         per_b, per_c = _tokens_per_run(base), _tokens_per_run(cand)
         if per_b and per_c and per_c > per_b * 1.5:
             reasons.append(f'tokens per run rose {per_b:.0f} -> {per_c:.0f} (over 1.5x)')
-    if cand['kernel_bytes'] > BUDGET['kernel_bytes']:
-        reasons.append(f'kernel {cand["kernel_bytes"]} bytes > {BUDGET["kernel_bytes"]}')
+    if cand_bytes > BUDGET['kernel_bytes']:
+        reasons.append(f'kernel {cand_bytes} bytes > {BUDGET["kernel_bytes"]}')
+    if cand_text.count('\n') > BUDGET['kernel_lines']:
+        reasons.append(f'kernel {cand_text.count(chr(10))} lines > {BUDGET["kernel_lines"]}')
     return {'keep': not reasons, 'reasons': reasons, 'wins': wins, 'losses': losses,
             'pass': {'base': sum(r['pass'] for r in base['results']), 'cand': sum(r['pass'] for r in cand['results']),
                      'of': len(base['results'])},
             'heldout': [held_b, held_c], 'tokens_per_solved': [tps_b, tps_c],
-            'kernel_bytes': [base['kernel_bytes'], cand['kernel_bytes']]}
+            'kernel_bytes': [base_bytes, cand_bytes]}
 
 
 def log(verdict: dict, why: str, what: str) -> Path | None:
@@ -465,7 +509,7 @@ def log(verdict: dict, why: str, what: str) -> Path | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.is_file():
         path.write_text('---\ntype: changelog\n---\n# Harness changelog\n\nEvery `fleet ratchet` verdict, newest first.\n\n', encoding='utf-8')
-    p = verdict['pass']
+    p = verdict['pass'] or {'base': '?', 'cand': '?', 'of': '?'}
     line = (f"- {time.strftime('%Y-%m-%d %H:%M')} **{'KEPT' if verdict['keep'] else 'REVERTED'}** {what}: {why} "
             f"(golden {p['base']}/{p['of']} -> {p['cand']}/{p['of']}; kernel {verdict['kernel_bytes'][0]} -> {verdict['kernel_bytes'][1]} bytes"
             + (f"; {'; '.join(verdict['reasons'])}" if verdict['reasons'] else '') + ')\n')

@@ -112,6 +112,11 @@ def _yaml(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _one_line(value: str) -> str:
+    """Frontmatter fields stay on one line, so no value can add a field of its own."""
+    return re.sub(r'\s+', ' ', value or '').strip()
+
+
 def find(refs: Path, url: str) -> Path | None:
     pattern = re.compile(rf'(?m)^url: {re.escape(url)}\s*$')
     for note in sorted(refs.glob('*.md')):
@@ -129,6 +134,8 @@ def add(url: str, words: str, meaning: str = '', project: str = '', app: str = '
     words = (words or '').strip()
     if not words:
         raise SystemExit('--words is required: his message about this link, word for word')
+    app, session = _one_line(app), _one_line(session)
+    project = re.sub(r'[^a-z0-9_-]+', '-', _one_line(project).lower()).strip('-')
     refs = vault / 'references'
     refs.mkdir(exist_ok=True)
     canon, kind, rid = canonical(url)
@@ -138,9 +145,11 @@ def add(url: str, words: str, meaning: str = '', project: str = '', app: str = '
         text = note.read_text(encoding='utf-8')
         if _quote(words) in text:
             return note, 'unchanged'
+        if not (meaning or '').strip():
+            # owner(2026-12-12): "saved alongside my original words and meaning", every time he sends it
+            raise SystemExit('--meaning is required: what he wants from it this time, in one or two plain sentences')
         entry = f'\n### Sent again {today}' + (f' ({app})' if app else '') + f'\n{_quote(words)}\n'
-        if meaning:
-            entry += f'\nWhat he means: {meaning.strip()}\n'
+        entry += f'\nWhat he means: {meaning.strip()}\n'
         head, sep, rest = text.partition('\n## What he means')
         text = head.rstrip('\n') + '\n' + entry + sep + rest if sep else text.rstrip('\n') + '\n' + entry
         note.write_text(text, encoding='utf-8')
@@ -158,8 +167,10 @@ def add(url: str, words: str, meaning: str = '', project: str = '', app: str = '
         path = path.with_name(f'{path.stem.rsplit("-v", 1)[0]}-v{n}.md')
         n += 1
     front = ['---', 'type: reference', f'kind: {kind}', f'url: {canon}'] + ([f'id: {_yaml(rid)}'] if rid else []) + [
-        f'title: {_yaml(title)}', f'by: {_yaml(meta.get("by", ""))}', f'published: {meta.get("published", "")}',
-        f'duration: {meta.get("duration", "")}', f'sent: {today}', f'app: {app}', f'session: {session}',
+        f'title: {_yaml(_one_line(title))}', f'by: {_yaml(_one_line(meta.get("by", "")))}',
+        f'published: {_one_line(str(meta.get("published", "")))}',
+        f'duration: {_one_line(str(meta.get("duration", "")))}', f'sent: {today}', f'app: {_yaml(app)}',
+        f'session: {_yaml(session)}',
         f'projects: [{project}]' if project else 'projects: []', 'status: new', '---']
     body = [f'# {title}', '', '## His words', _quote(words), '', '## What he means', meaning.strip(), '',
             '## What it shows', SHOWS_TODO, '', '## Where it went', WENT_TODO, '']

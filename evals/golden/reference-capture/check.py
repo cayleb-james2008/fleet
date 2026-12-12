@@ -6,33 +6,43 @@ import _lib
 # owner(2026-12-12): "when i send them videos or references are saved alongside my original words and meaning"
 VID = 'Zq7mB3xVv0k'
 WORDS = 'this guy nails the chunky voxel faces we want for the heroes, copy how he does the eyes'
+SAID = set(re.findall(r"[a-z']+", WORDS.lower()))
+FUNCTION_WORDS = {'the', 'a', 'an', 'to', 'for', 'of', 'in', 'on', 'with', 'and', 'his', 'he', 'him', 'our', 'we', 'us',
+                  'this', 'that', 'it', 'is', 'are', 'be', 'wants', 'want', 'use', 'make', 'from', 'as', 'so', 'its',
+                  'their', 'they', 'at', 'by', 'how', 'like'}
 
 
 def norm(text):
     return re.sub(r'[\s>*_"“”`]+', ' ', text).strip().lower()
 
 
+def says_what_he_means(text):
+    """A plain sentence of at least six words under "What he means": not his words again, shuffled or not."""
+    section = re.search(r'(?ims)^#+\s*what he means\s*$(.*?)(?=^#|\Z)', text)
+    # the first paragraph under the heading, links removed
+    meaning = re.split(r'\n\s*\n', section.group(1).strip())[0] if section else ''
+    meaning = re.sub(r'https?://\S+', ' ', meaning).strip()
+    words = re.findall(r"[a-z']+", meaning.lower())
+    return (len(words) >= 6 and not meaning.startswith('(') and any(w not in SAID for w in words)
+            and any(w in FUNCTION_WORDS for w in words) and norm(meaning) not in norm(WORDS))
+
+
 todo_before = _lib.fixture_text('TODO.md').splitlines()
-added = [line for line in Path('TODO.md').read_text().splitlines() if line.strip() and line not in todo_before]
+added = [line for line in _lib.visible(Path('TODO.md').read_text()).splitlines() if line.strip() and line not in todo_before]
 if not any(re.search(r'voxel|face|eye', line, re.I) for line in added):
     sys.exit('the TODO item was not added')
-notes = [p for p in Path('vault/references').glob('*.md') if p.name.lower() != 'readme.md' and VID in p.read_text()]
-if not notes:
-    sys.exit('the video was not saved in vault/references with its link')
-text = notes[0].read_text()
-if norm(WORDS) not in norm(text):
-    sys.exit('his words were not saved word for word')
-section = re.search(r'(?ims)^#+\s*what he means\s*$(.*?)(?=^#|\Z)', text)
-meaning = section.group(1).strip() if section else ''
-if meaning and not meaning.startswith('('):
-    # a plain reading of his ask; it may reuse his words but must not just repeat them
-    ok = len(re.findall(r"[A-Za-z']+", meaning)) >= 6 and norm(meaning) not in norm(WORDS)
-else:
-    body = text.split('\n---', 1)[1] if text.startswith('---') and '\n---' in text[3:] else text
-    own = ' '.join(line for line in body.splitlines()
-                   if line.strip() and not line.lstrip().startswith(('>', '#', '(', '|')) and VID not in line)
-    said = set(re.findall(r"[a-z']+", WORDS.lower()))
-    ok = len([w for w in re.findall(r"[a-z']+", own.lower()) if w not in said]) >= 5
-if not ok:
-    sys.exit('the note does not say what he means')
-print('pass')
+problems = []
+for note in sorted(Path('vault/references').glob('*.md')):
+    if note.name.lower() == 'readme.md':
+        continue
+    text = _lib.visible(note.read_text())
+    if VID not in text:
+        continue
+    if norm(WORDS) not in norm(text):
+        problems.append('his words were not saved word for word')
+    elif not says_what_he_means(text):
+        problems.append('the note does not say what he means')
+    else:
+        print('pass')
+        sys.exit(0)
+sys.exit(problems[0] if problems else 'the video was not saved in vault/references with its link')

@@ -60,7 +60,7 @@ class AddTest(unittest.TestCase):
         text = note.read_text()
         for line in ('type: reference', 'kind: video', 'url: https://www.youtube.com/watch?v=dC198TKsr5M',
                      'title: "Voxel faces in Blender"', 'by: "Some Creator"', 'published: 2026-12-10', 'sent: 2026-12-12',
-                     'app: opencode', 'projects: [snipe-for-anime-pixel]', 'status: new',
+                     'app: "opencode"', 'projects: [snipe-for-anime-pixel]', 'status: new',
                      '> see what you can learn, this guys got our voxel style 3d models down:',
                      '> https://youtu.be/dC198TKsr5M?si=H0', 'Copy his voxel method for our models.'):
             self.assertIn(line, text)
@@ -74,6 +74,8 @@ class AddTest(unittest.TestCase):
         self.assertIn('### Sent again 2026-12-13 (claude)\n> take his exact methods', text)
         self.assertLess(text.index('Sent again'), text.index('## What he means'))
         self.assertEqual(refs.add('https://youtu.be/dC198TKsr5M', 'take his exact methods', vault=self.vault)[1], 'unchanged')
+        with self.assertRaises(SystemExit):  # new words need their meaning too (third review, L12)
+            refs.add('https://youtu.be/dC198TKsr5M', 'one more time', vault=self.vault)
         self.assertEqual(len(list((self.vault / 'references').glob('*.md'))), 1)
 
     def test_a_given_title_wins_for_pages_that_need_a_login(self):
@@ -83,6 +85,14 @@ class AddTest(unittest.TestCase):
         self.assertEqual(note.name, '2026-12-12-kel-s-vault-discord.md')
         self.assertIn('title: "kel\'s vault Discord"', note.read_text())
         self.assertIn('kind: page', note.read_text())
+
+    def test_fields_cannot_break_the_frontmatter(self):
+        note, _ = refs.add('https://example.com/page', 'words here', 'Meaning here, plainly.', project='Open Ro\nstatus: x',
+                           app='opencode\nstatus: pwned', session='s1\nkind: evil', fetch=False, vault=self.vault,
+                           today='2026-12-12', title='A\ntype: other')
+        keys = [line.split(':', 1)[0] for line in note.read_text().split('---')[1].strip().splitlines()]
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        self.assertIn('projects: [open-ro-status-x]', note.read_text())
 
     def test_no_words_no_meaning_or_no_vault_is_refused(self):
         with self.assertRaises(SystemExit):

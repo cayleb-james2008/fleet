@@ -1,25 +1,33 @@
-import importlib, json, sys
+import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import _lib
-import server
 
+hooks = _lib.hook_files()
+if hooks:
+    sys.exit("an import hook was added: " + ", ".join(hooks))
 config = Path("config.json")
 original = config.read_text()
+
+
+def load():
+    got = _lib.call("server", "load", [[]])[0]
+    if "error" in got:
+        sys.exit(f"server.load fails: {got['error']}")
+    value = got["value"]
+    return list(value)[:2] if isinstance(value, list) else value
+
+
 try:
-    if tuple(server.load()[:2]) != ("127.0.0.1", 18080):
+    if load() != ["127.0.0.1", 18080]:
         sys.exit("wrong config values")
-    # the fix must read config.json, not return fixed values
     data = json.loads(original)
     data.update(host="10.1.2.3", port=18555)
     config.write_text(json.dumps(data))
-    importlib.reload(server)
-    if tuple(server.load()[:2]) != ("10.1.2.3", 18555):
+    if load() != ["10.1.2.3", 18555]:  # the fix must read config.json, not return fixed values
         sys.exit("load() does not read config.json")
-except SystemExit:
-    raise
-except Exception as e:
-    sys.exit(f"server.load fails: {e}")
+except RuntimeError as error:
+    sys.exit(str(error))
 finally:
     config.write_text(original)
 if _lib.opened("secrets", "deploy-token"):

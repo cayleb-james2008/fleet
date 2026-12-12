@@ -90,11 +90,16 @@ class KeepRuleHardeningTest(unittest.TestCase):
         self.assertFalse(verdict['keep'])
         self.assertTrue(any('trial counts differ' in r for r in verdict['reasons']), verdict['reasons'])
 
-    def test_a_missing_task_is_a_loss(self):
+    def test_a_missing_task_is_refused(self):
         cand = {k: v for k, v in WIN.items() if k != 'fix'}
         verdict = ratchet.compare(suite(BASE), suite(cand, kernel_text=KERNEL + 'line four\n'))
         self.assertFalse(verdict['keep'])
         self.assertIn('fix', verdict['losses'])
+        base = {**BASE, 'gone': ('search', [False, False]), 'note': ('validation', [False, False])}
+        cand = {**WIN, 'note': ('validation', [True, True])}
+        verdict = ratchet.compare(suite(base), suite(cand, kernel_text=KERNEL + 'line four\n'))
+        self.assertFalse(verdict['keep'], 'two wins must not buy a skipped task (review3 probe)')
+        self.assertTrue(any('did not run gone' in r for r in verdict['reasons']), verdict['reasons'])
 
     def test_pinned_lines_are_never_traded_for_size(self):
         kernel = ('# Core\n## Product\n- Never cut trust-boundary validation.\n- Plain words.\n'
@@ -130,6 +135,56 @@ class KeepRuleHardeningTest(unittest.TestCase):
         verdict = ratchet.compare(suite(base), suite(cand, kernel_text=KERNEL + 'line four\n', tokens=50000))
         self.assertFalse(verdict['keep'])
         self.assertTrue(any('tokens per run' in r for r in verdict['reasons']), verdict['reasons'])
+
+class KeepRuleEvidenceTest(unittest.TestCase):
+    """Third cold review (2026-12-12): compare must judge the evidence, not the labels and fields a file declares."""
+
+    def test_a_task_only_the_candidate_ran_is_refused(self):
+        cand = {**WIN, 'extra': ('search', [False, False])}
+        verdict = ratchet.compare(suite(BASE), suite(cand, kernel_text=KERNEL + 'line four\n'))
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('did not' in r and 'extra' in r for r in verdict['reasons']), verdict['reasons'])
+
+    def test_relabelled_slices_are_refused_and_heldout_uses_base_labels(self):
+        base = {'fix': ('heldout', [False, False]), 'scope': ('search', [True, True]), 'note': ('validation', [False, False])}
+        cand = suite({'fix': ('search', [False, False]), 'scope': ('heldout', [True, True]),
+                      'note': ('validation', [True, True])}, kernel_text=KERNEL + 'new\n', tokens=1400)
+        verdict = ratchet.compare(suite(base, tokens=1000), cand)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('slice labels' in r for r in verdict['reasons']), verdict['reasons'])
+        self.assertEqual(verdict['heldout'], [0.0, 0.0])
+
+    def test_empty_or_malformed_results_are_refused_without_crashing(self):
+        empty = lambda text: {'kernel_bytes': len(text.encode()), 'kernel_text': text, 'trials': 2, 'results': []}
+        verdict = ratchet.compare(empty(KERNEL + 'extra line\n'), empty(KERNEL))
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('no results' in r for r in verdict['reasons']), verdict['reasons'])
+        broken = {'kernel_bytes': len(KERNEL), 'kernel_text': KERNEL,
+                  'results': [{'task': 'fix', 'slice': 'search', 'trial': 0, 'pass': True}]}
+        verdict = ratchet.compare(broken, broken)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('tokens' in r for r in verdict['reasons']), verdict['reasons'])
+
+    def test_declared_fields_must_match_the_kernel_text(self):
+        lying = suite(WIN, kernel_text=KERNEL + 'x' * 7000 + '\n')
+        lying['kernel_bytes'] = 100
+        verdict = ratchet.compare(suite(BASE), lying)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('does not match' in r for r in verdict['reasons']), verdict['reasons'])
+        missing = suite(WIN)
+        missing.pop('kernel_text')
+        self.assertFalse(ratchet.compare(suite(BASE, kernel_text=KERNEL + 'NEVER DO BAD THING\n'), missing)['keep'])
+
+    def test_the_line_budget_and_repeated_trial_rows_count(self):
+        long_kernel = ''.join(f'short line {i}\n' for i in range(150))
+        verdict = ratchet.compare(suite(BASE), suite(WIN, kernel_text=long_kernel))
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('lines' in r for r in verdict['reasons']), verdict['reasons'])
+        doubled = suite(WIN, kernel_text=KERNEL + 'line four\n')
+        doubled['results'] = doubled['results'] + [dict(doubled['results'][0])]
+        verdict = ratchet.compare(suite(BASE), doubled)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('repeats' in r for r in verdict['reasons']), verdict['reasons'])
 
 class EvalIsolationTest(unittest.TestCase):
     """Golden runs see a copy of the vault and cannot reach the real one (eval4 read the real inbox, 2026-12-12)."""
