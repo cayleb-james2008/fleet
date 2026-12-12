@@ -207,7 +207,10 @@ class EvalIsolationTest(unittest.TestCase):
             self.assertTrue((snap / 'projects' / 'demo.md').is_file())
             self.assertNotIn('planted', (snap / 'inbox.md').read_text())
             self.assertFalse((snap / 'harness').exists())
-            rules = ratchet._run_config(run, snap, real)['permissions']
+            config = ratchet._run_config(run, snap, real)
+            for tool in ('execute', 'automation_*', 'machine_*', 'opencode_*', 'generate_*'):
+                self.assertIs(config['tools'][tool], False)
+            rules = config['permissions']
             self.assertEqual(rules[0], {'action': 'external_directory', 'resource': '*', 'effect': 'deny'})
             self.assertIn({'action': 'external_directory', 'resource': str(snap) + '/*', 'effect': 'allow'}, rules)
             denied = [r['resource'] for r in rules if r['action'] == 'shell' and r['effect'] == 'deny']

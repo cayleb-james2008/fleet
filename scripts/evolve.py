@@ -5,8 +5,10 @@ One run: collect public signals and agents' lessons, let a web scout report find
 offline editor change a candidate copy in its own worktree, then keep the change only if a code
 gate, the tests, the golden tasks (for kernel and agent edits) and a cold reviewer all pass.
 Anything else is discarded. The workers run headless in OpenCode on the owner's subagent models;
-Claude is not used. A busy Fleet checkout does not stop a run: a passing change waits on its
-branch and lands on the next run that finds the checkout clean.
+Claude is not used. Workers start with no tools beyond their role's and a plain copy of the folder with no
+git, so OpenCode's host tools cannot reach anything. Two reviewer models must approve. A busy Fleet checkout
+does not stop a run: a passing change is saved, and the next run with a clean checkout judges it
+again, in full, on the newest main before it lands.
 
 This file, the prompts, the evals, the tests and the installer are outside what a run may edit.
 """
@@ -203,13 +205,66 @@ class OutOfAllowance(RuntimeError):
 ALLOWANCE = re.compile(r'allowance|quota|rate.?limit|usage limit|insufficient|out of credits|model unavailable|\b429\b', re.I)
 # proposed(mahoraga, 2026-12-12): how OpenCode reports a tool call that the worker's permissions stopped
 REFUSAL = re.compile(r'permission|denied|rejected', re.I)
-# proposed(mahoraga, 2026-12-12): every evolve worker runs without a shell, outside folders, skills, subagents or questions
-LOCKED = [{'action': action, 'resource': '*', 'effect': 'deny'} for action in ('shell', 'external_directory', 'skill', 'task', 'subagent', 'question')]
-# proposed(mahoraga, 2026-12-12): the scout reads (the web too), the editor edits only its own worktree, the reviewer only reads files
-ROLE_LIMITS = {'scout': ('edit',), 'editor': ('webfetch', 'websearch'), 'reviewer': ('edit', 'webfetch', 'websearch')}
+# proposed(mahoraga, 2026-12-12): workers start with nothing and each role gets only the tools it needs (in OpenCode the
+# last matching rule wins, so the catch-all comes first); the shell, outside folders and subagents stay off for all
+ROLE_TOOLS = {'scout': ('read', 'glob', 'grep', 'list', 'webfetch', 'websearch'),
+              'editor': ('read', 'glob', 'grep', 'list', 'edit', 'write', 'patch'),
+              'reviewer': ('read', 'glob', 'grep', 'list')}
+# proposed(mahoraga, 2026-12-12): OpenCode's host tools (Code Mode, scheduled jobs, machines, sessions, worktrees, image and
+# video generation) are switched off; one worktree tool cannot be, so workers only ever see a plain copy with no git
+HOST_TOOLS_OFF = {name: False for name in ('execute', 'automation_*', 'machine_*', 'opencode_*', 'generate_*', 'browser_*',
+                                           'cd', 'classify', 'cancel', 'question', 'skill', 'subagent', 'task')}
+MIRROR_SKIP = ('.git', 'node_modules', '__pycache__', '.venv')
 SCHEMA_ASK = ('\n\nEnd your reply with one JSON object that matches this JSON Schema, inside a ```json fence, '
               'with nothing after it:\n{schema}\n')
 WRITE_TOOLS = {'edit': 'Edit', 'write': 'Write', 'patch': 'Edit', 'apply_patch': 'Edit', 'multiedit': 'Edit'}
+
+
+def worker_config(role):
+    """The throwaway OpenCode config a worker runs under."""
+    # proposed(mahoraga, 2026-12-12): default deny for every evolve worker, then the role's own tools
+    rules = [{'action': '*', 'resource': '*', 'effect': 'deny'}]
+    rules += [{'action': action, 'resource': '*', 'effect': 'allow'} for action in ROLE_TOOLS[role]]
+    return {'$schema': 'https://opencode.ai/config.json', 'permissions': rules, 'tools': HOST_TOOLS_OFF}
+
+
+def _files(root, skip=None):
+    out = {}
+    skip = Path(skip).resolve() if skip else None
+    for path in Path(root).rglob('*'):
+        rel = path.relative_to(root)
+        if any(part in MIRROR_SKIP for part in rel.parts) or (path.is_dir() and not path.is_symlink()):
+            continue
+        if skip and path.resolve().is_relative_to(skip):
+            continue
+        out[rel] = path
+    return out
+
+
+def mirror(source, into):
+    """A plain copy of the folder with no git metadata, so OpenCode's worktree tools find no project worktrees."""
+    target = Path(into) / 'work'
+    if Path(into).resolve().is_relative_to(Path(source).resolve()):
+        raise RuntimeError(f'the copy for {source} would sit inside it')
+    shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*MIRROR_SKIP))
+    return target
+
+
+def sync_back(copy, source):
+    """Carry the editor's work from its copy into the run's worktree: changed, new and deleted files."""
+    theirs, ours = _files(copy), _files(source, skip=copy)
+    for rel, path in theirs.items():
+        dest = Path(source) / rel
+        if path.is_symlink():
+            continue
+        if dest.is_symlink() or not dest.is_file() or dest.read_bytes() != path.read_bytes():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.is_symlink():
+                dest.unlink()
+            shutil.copyfile(path, dest)
+    for rel in ours:
+        if rel not in theirs:
+            (Path(source) / rel).unlink()
 
 
 def schema_errors(value, schema, where='$'):
@@ -271,7 +326,9 @@ def opencode_events(stdout):
             text.append(part['text'])
         elif event.get('type') == 'tool_use':
             state = part.get('state') or {}
-            if state.get('status') == 'error' and REFUSAL.search(str(state.get('error', ''))):
+            stopped = state.get('status') == 'error' and REFUSAL.search(str(state.get('error', '')))
+            # proposed(mahoraga, 2026-12-12): a permission stop reported inside a tool's output counts too
+            if stopped or 'permission denied' in str(state.get('output', '')).lower():
                 tool = str(part.get('tool', ''))
                 refusals.append(WRITE_TOOLS.get(tool, tool))
         elif event.get('type') == 'error':
@@ -292,20 +349,22 @@ def _opencode(command, message, cwd, env, role):
 
 def _agent_once(prompt, cwd, *, role, model, schema, refusals):
     base = scratch()
+    if base.resolve().is_relative_to(Path(cwd).resolve()):
+        base = Path(tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f'evolve-{role}-', dir=base) as tmp:
         config = Path(tmp) / 'opencode'
         config.mkdir()
-        # proposed(mahoraga, 2026-12-12): the role's own limits on top of the locked base
-        rules = LOCKED + [{'action': action, 'resource': '*', 'effect': 'deny'} for action in ROLE_LIMITS[role]]
-        (config / 'opencode.jsonc').write_text(json.dumps({'$schema': 'https://opencode.ai/config.json', 'permissions': rules}),
-                                               encoding='utf-8')
+        (config / 'opencode.jsonc').write_text(json.dumps(worker_config(role)), encoding='utf-8')
+        where = mirror(cwd, tmp)
         env = {'XDG_CONFIG_HOME': tmp, 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
         command = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', model,
                    '--title', f'evolve {role}']
-        reply = _opencode(command, prompt + (SCHEMA_ASK.format(schema=json.dumps(schema)) if schema else ''), cwd, env, role)
+        reply = _opencode(command, prompt + (SCHEMA_ASK.format(schema=json.dumps(schema)) if schema else ''), where, env, role)
         if refusals is not None:
             refusals.extend(reply['refusals'])
+        if role == 'editor':
+            sync_back(where, cwd)
         if not schema:
             return reply['text']
         problems = []
@@ -321,7 +380,7 @@ def _agent_once(prompt, cwd, *, role, model, schema, refusals):
                 break
             reply = _opencode(command + ['--session', reply['session']],
                               'That reply did not match the schema (' + '; '.join(problems)[:500] +
-                              '). Reply again with only the JSON object in a ```json fence.', cwd, env, role)
+                              '). Reply again with only the JSON object in a ```json fence.', where, env, role)
         raise RuntimeError(f'the {role} reply did not match its schema: ' + '; '.join(problems)[:400])
 
 
@@ -429,17 +488,28 @@ def run_tests(repo):
 
 
 def review(repo, findings):
+    """Every reviewer model in evolve/config.json must approve in turn, so two model families judge each change."""
     git(repo, 'add', '-A', '-N')
     diff = git(repo, 'diff', 'HEAD')
-    verdict = agent(prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
-                    '\n</findings>\n\n<diff>\n' + diff[:120000] + '\n</diff>\n', plugin_root(repo),
-                    role='reviewer', schema=VERDICT_SCHEMA)
     if len(diff) > 120000:
         raise Rejected('change is too large to review in one pass')
-    if verdict.get('verdict') != 'approve':
-        raise Rejected('reviewer rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
-    return verdict
-
+    message = (prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
+               '\n</findings>\n\n<diff>\n' + diff + '\n</diff>\n')
+    models = CONFIG['models']['reviewer']
+    models = [models] if isinstance(models, str) else list(models)
+    approvals, missing = [], []
+    for model in models:
+        try:
+            verdict = _agent_once(message, plugin_root(repo), role='reviewer', model=model, schema=VERDICT_SCHEMA, refusals=None)
+        except OutOfAllowance:
+            missing.append(model)
+            continue
+        if verdict.get('verdict') != 'approve':
+            raise Rejected(f'reviewer {model} rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
+        approvals.append(model)
+    if len(approvals) < min(2, len(models)):
+        raise Rejected('a change needs approval from two reviewer models; out of allowance: ' + ', '.join(missing))
+    return approvals
 
 def ratchet_gate(work, folder, why):
     """Kernel edits must earn their place on the golden tasks and stay inside the always-on budget."""
@@ -531,42 +601,20 @@ def land(branch, version, folder):
     return commit
 
 
-def ship(work, branch, message, folder):
-    """Commit the change on its branch. It lands now if the checkout is free, else it waits for the next run."""
+def ship(work, branch, message, folder, base):
+    """Commit and land a change that passed every gate. When the Fleet checkout is busy or main moved during the run,
+    nothing is committed: the caller saves the change, and the next run judges it again, in full, on the newest main."""
+    def free():
+        return checkout_ready() and git(REPO, 'rev-parse', 'main').strip() == base
+    if not free():
+        return None, None
     version = bump(work)
     run_tests(work)
     git(work, 'add', '-A')
     git(work, 'commit', '-q', '-m', f'evolve: {message} (v{version})')
-    if run(['git', '-C', str(work), 'merge-base', '--is-ancestor', 'main', 'HEAD'], check=False).returncode:
-        git(work, 'rebase', '-q', 'main')  # main moved during the run: replay the change on top and test again
-        run_tests(work)
-    if not checkout_ready():
-        return version, None
+    if not free():
+        return None, None
     return version, land(branch, version, folder)
-
-
-def land_pending(home, state, folder):
-    """Changes that passed every gate while the checkout was busy land now. If main moved meanwhile, the change is
-    replayed on top and tested again first; one that no longer applies or passes is dropped, with the reason logged."""
-    for item in state.get('pending', []):
-        branch = item['branch']
-        try:
-            if run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', 'main', branch], check=False).returncode:
-                replay = scratch() / ('land-' + branch.replace('/', '-'))
-                git(REPO, 'worktree', 'add', '-q', str(replay), branch)
-                try:
-                    git(replay, 'rebase', '-q', 'main')
-                    run_tests(replay)
-                finally:
-                    run(['git', '-C', str(replay), 'rebase', '--abort'], check=False)
-                    run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(replay)], check=False)
-            commit = land(branch, item['version'], folder)
-            state['shipped'] = (state['shipped'] + [commit])[-20:]
-            note(home, 'SHIPPED', f"v{item['version']} {commit[:8]} (waited on {branch}): {item['summary']}")
-        except (RuntimeError, Rejected) as error:
-            note(home, 'DROPPED', f'{branch}: {error}')
-        run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
-    state['pending'] = []
 
 def rollback(commit, folder):
     """Undo one shipped change with a new commit and a higher version, then refresh the apps."""
@@ -668,21 +716,29 @@ def evolve(candidate=None, why=None):
         folder = home / 'runs' / stamp
         folder.mkdir(parents=True)
         work, branch = scratch() / stamp, f'evolve/{stamp}'
-        outcome, detail, keep = 'FAILED', 'stopped before finishing', False
+        outcome, detail, waiting = 'FAILED', 'stopped before finishing', None
         try:
-            # A busy checkout (another session's work in progress) no longer stops the run; the run works in its own
-            # worktree from main, and the app refresh and landing wait for a clean checkout.
+            # A busy checkout (another session's work in progress) does not stop a run: it works in its own worktree.
+            # A change that passes while the checkout is busy is saved, and the next run with a clean checkout judges
+            # it again, in full, on the newest main before it lands.
             ready = checkout_ready()
             if ready:
-                land_pending(home, state, folder)
                 refresh_apps(current_version(), folder)
+                if candidate is None and state['pending']:
+                    waiting = state['pending'].pop(0)
+                    candidate, why = waiting['diff'], waiting['summary']
+            base = git(REPO, 'rev-parse', 'main').strip()
             work.parent.mkdir(parents=True, exist_ok=True)
-            git(REPO, 'worktree', 'add', '-q', '-b', branch, str(work), 'main')
+            git(REPO, 'worktree', 'add', '-q', '-b', branch, str(work), base or 'main')
             findings, signals, files = [], {}, []
             if candidate:
-                git(work, 'apply', str(Path(candidate).resolve()))
+                applied = run(['git', '-C', str(work), 'apply', str(Path(candidate).resolve())], check=False)
+                if applied.returncode:
+                    raise Rejected('the change no longer applies to main: ' + applied.stderr.strip()[-200:])
                 summary = why or f'candidate patch {Path(candidate).name}'
-                if why:
+                if waiting:
+                    findings = waiting.get('findings') or []
+                elif why:
                     findings = [{'area': 'candidate', 'claim': why, 'url': '', 'suggestion': 'see diff'}]
             else:
                 findings, summary, signals, files = propose(work, state, folder)
@@ -700,15 +756,18 @@ def evolve(candidate=None, why=None):
                 if problems:
                     raise Rejected('gate after review: ' + '; '.join(problems))
                 git(work, 'reset', '-q')
+                run(['git', '-C', str(work), 'add', '-A', '-N'], check=False)
+                saved = folder / 'ready.diff'
+                saved.write_text(git(work, 'diff', 'HEAD'), encoding='utf-8')
+                git(work, 'reset', '-q')
                 text = ' '.join(summary.split())
-                version, commit = ship(work, branch, text[:70] or 'update', folder)
+                version, commit = ship(work, branch, text[:70] or 'update', folder, base)
                 if commit:
                     state['shipped'] = (state['shipped'] + [commit])[-20:]
-                    outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}'
+                    outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}' + (' (it had waited for a clean checkout)' if waiting else '')
                 else:
-                    keep = True
-                    state['pending'] = (state['pending'] + [{'branch': branch, 'version': version, 'summary': text[:300]}])[-5:]
-                    outcome, detail = 'READY', f'v{version} waits on {branch} and lands on the next run with a clean Fleet checkout: {summary}'
+                    state['pending'] = (state['pending'] + [{'diff': str(saved), 'summary': text[:600], 'findings': findings, 'since': stamp}])[-5:]
+                    outcome, detail = 'READY', f'passed every check and waits for a clean Fleet checkout; the next run judges it again on the newest main: {summary}'
             if not ready:
                 detail += ' (the Fleet checkout was busy, so the app refresh waits for the next run)'
             acknowledge(signals)
@@ -727,8 +786,7 @@ def evolve(candidate=None, why=None):
                 if diff:
                     (folder / 'candidate.diff').write_text(diff, encoding='utf-8')
                 run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(work)], check=False)
-            if not keep:
-                run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
+            run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
             record(home, state, outcome, detail)
         return 1 if outcome == 'FAILED' else 0
 

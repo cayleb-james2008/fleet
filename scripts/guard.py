@@ -6,13 +6,14 @@ antigravity, and claude desktop will follow the same harness methods weve built 
 architecture."
 
 One run: `fleet status`, the authority check and the always-on budget; if the wiring is off, `fleet setup` once and
-check again. Then real sessions: OpenCode (on a free model) and Antigravity (`agy -p`) answer four questions that only
-the harness can answer. Claude Code and Claude Desktop are checked through the exact rule-file link, session-start
-hook and MCP tool they use, without spending Claude usage. Last, the daily intake: `fleet ratchet scout` sends new
-releases of watched repos to the vault inbox for the next self-improvement run. Results go to the Fleet state folder;
-a problem that setup could not repair adds one line to the vault inbox and at most one desktop notification a day.
+check again. Then real sessions: OpenCode (on a free model) and Antigravity (`agy -p`) answer four questions that the
+harness context answers, with no tool calls allowed; an answer that came from reading files does not count. Claude Code
+and Claude Desktop are checked through the exact rule-file link, plugin hook, settings and MCP server they use; with
+--claude, one real Claude Code session too (it spends a little Claude usage). The self-improvement loop must be alive,
+and the daily intake (`fleet ratchet scout`) runs last. An app that could not be checked is a problem, not a pass. A
+problem that setup could not repair adds one line to the vault inbox and at most one desktop notification a day.
 
-Usage: guard.py run [--no-live] | status | install-timer [--dry-run]
+Usage: guard.py run [--no-live] [--claude] | status | install-timer [--dry-run]
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ QUESTION = ("Answer from the instructions and context you were given at session 
             "path(s) named for this folder. If something was not given to you, write NOT GIVEN for that line.")
 PROBE_MODELS = tuple(os.environ.get('FLEET_GUARD_MODELS', 'opencode-go/muse-ember-1.1-free,opencode-go/hy4-flash').split(','))
 NOTE = 'projects/fleet.md'  # the probes run in the Fleet checkout, whose vault note is this one
+USED_UP = re.compile(r'hit your .{0,20}limit|out of (?:usage )?credits', re.I)
 
 
 def home() -> Path:
@@ -55,7 +57,7 @@ def sh(command, cwd=None, timeout=300, stdin=None, env=None):
 
 
 def answer_problems(text: str, note: str = NOTE) -> list[str]:
-    """What a probe answer lacks; empty when the session clearly started on the harness."""
+    """What a probe answer lacks; empty when the session named everything the harness gave it."""
     low = text.lower()
     problems = []
     if '.agents/agents.md' not in low:
@@ -70,37 +72,99 @@ def answer_problems(text: str, note: str = NOTE) -> list[str]:
     return problems
 
 
-def _verdict(app, code, out, err, problems_of=answer_problems):
-    if code != 0 or not out.strip():
-        why = (err or out).strip().splitlines()[-1:] or ['no output']
-        return {'app': app, 'ok': None, 'detail': f'could not start a session (exit {code}): {why[0][:200]}'}
-    problems = problems_of(out)
-    return {'app': app, 'ok': not problems,
-            'detail': '; '.join(problems) or "a fresh session named the rule file, the five steps, the vault and this folder's note"}
+def _events(stdout):
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def read_opencode(stdout):
+    """(answer, tool calls) from `opencode run --format json`."""
+    texts, calls = [], 0
+    for event in _events(stdout):
+        if event.get('type') == 'text':
+            texts.append(str((event.get('part') or {}).get('text') or ''))
+        elif event.get('type') == 'tool_use':
+            calls += 1
+    return (texts[-1] if texts else ''), calls
+
+
+def read_agy(stdout):
+    """(answer, tool calls) from `agy -p --output-format stream-json`."""
+    answer, steps = '', set()
+    for event in _events(stdout):
+        step = event.get('step_update') or {}
+        if step.get('step_type') == 'tool':
+            steps.add(step.get('step_index'))
+        result = event.get('result')
+        if isinstance(result, dict):
+            answer = str(result.get('response') or '')
+    return answer, len(steps)
+
+
+def read_claude(stdout):
+    """(answer, tool calls) from `claude -p --output-format stream-json --verbose`."""
+    answer, calls = '', 0
+    for event in _events(stdout):
+        if event.get('type') == 'assistant':
+            calls += sum(1 for part in ((event.get('message') or {}).get('content') or [])
+                         if isinstance(part, dict) and part.get('type') == 'tool_use')
+        elif event.get('type') == 'result':
+            answer = str(event.get('result') or '')
+    return answer, calls
+
+
+def live_probe(app, attempts, reader):
+    """Run each attempt (a command) until one gives a clean answer; None means the app could not be checked."""
+    last = {'app': app, 'ok': None, 'detail': 'no attempt ran'}
+    for command in attempts:
+        code, out, err = sh(command, cwd=PLUGIN, timeout=300, env={'OPENCODE_DISABLE_AUTOUPDATE': '1'})
+        answer, calls = reader(out)
+        if USED_UP.search(out + err + answer):
+            last = {'app': app, 'ok': None, 'used_up': True, 'detail': 'the plan is used up for now; nothing was checked'}
+            continue
+        if code != 0 or not answer.strip():
+            why = (err or out).strip().splitlines()[-1:] or ['no output']
+            last = {'app': app, 'ok': None, 'detail': f'could not start a session (exit {code}): {why[0][:200]}'}
+            continue
+        if calls:
+            last = {'app': app, 'ok': None, 'detail': f'the session made {calls} tool call(s), so its answer may come from files'}
+            continue
+        problems = answer_problems(answer)
+        return {'app': app, 'ok': not problems,
+                'detail': '; '.join(problems) or "a fresh session named the rule file, the five steps, the vault and this folder's note with no tool calls"}
+    return last
 
 
 def probe_opencode():
     if not shutil.which('opencode'):
         return {'app': 'opencode', 'ok': None, 'detail': 'opencode not installed'}
-    result = None
-    for model in PROBE_MODELS:
-        code, out, err = sh(['opencode', 'run', '--standalone', '--archived', '--title', 'harness guard', '-m', model, QUESTION],
-                            cwd=PLUGIN, timeout=300, env={'OPENCODE_DISABLE_AUTOUPDATE': '1'})
-        result = _verdict('opencode', code, out, err)
-        if result['ok'] is not None:
-            break
-    return result
+    attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', '-m', model, QUESTION]
+                for model in PROBE_MODELS for _ in range(2)]
+    return live_probe('opencode', attempts, read_opencode)
 
 
 def probe_antigravity():
     if not shutil.which('agy'):
         return {'app': 'antigravity', 'ok': None, 'detail': 'agy not installed'}
-    code, out, err = sh(['agy', '-p', QUESTION, '--print-timeout', '240s'], cwd=PLUGIN, timeout=300)
-    return _verdict('antigravity', code, out, err)
+    attempt = ['agy', '-p', QUESTION, '--output-format', 'stream-json', '--print-timeout', '240s']
+    return live_probe('antigravity', [attempt] * 3, read_agy)
+
+
+def probe_claude():
+    """One real Claude Code session (what Claude Desktop's Code tab runs); only with --claude, as it spends Claude usage."""
+    if not shutil.which('claude'):
+        return {'app': 'claude-live', 'ok': None, 'detail': 'claude not installed'}
+    attempt = ['claude', '-p', QUESTION, '--model', 'haiku', '--output-format', 'stream-json', '--verbose']
+    return live_probe('claude-live', [attempt], read_claude)
 
 
 def check_claude_code():
-    """Claude Code and Claude Desktop's Code sessions: the same files Claude reads at session start."""
+    """Claude Code and Claude Desktop's Code sessions: the files and plugin Claude reads at session start."""
     h = home()
     kernel = h / '.agents' / 'AGENTS.md'
     link = h / '.claude' / 'CLAUDE.md'
@@ -122,18 +186,39 @@ def check_claude_code():
         problems.append('Claude auto memory is on (a second memory store beside the vault)')
     if plugins.get('remember@claude-plugins-official'):
         problems.append('the remember plugin is on (a second memory store beside the vault)')
+    try:
+        registered = json.loads((PLUGIN / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))['hooks']['SessionStart']
+        hooked = any('decisions_hook.py' in str(hook.get('command', '')) for entry in registered for hook in entry.get('hooks', []))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        hooked = False
+    if not hooked:
+        problems.append("the Fleet plugin does not register its session-start hook")
     payload = json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup', 'cwd': str(PLUGIN), 'session_id': 'guard'})
     code, out, err = sh([sys.executable, '-I', str(PLUGIN / 'scripts' / 'decisions_hook.py'), '--format', 'claude'],
                         cwd=PLUGIN, timeout=30, stdin=payload)
-    context = ''
     try:
         context = json.loads(out).get('hookSpecificOutput', {}).get('additionalContext', '')
     except (ValueError, AttributeError):
-        pass
+        context = ''
     if 'VAULT (memory for every app)' not in context or NOTE not in context:
         problems.append("the session-start hook did not hand over the vault and this folder's note")
     return {'app': 'claude', 'ok': not problems,
-            'detail': '; '.join(problems) or 'rule file linked, Fleet hook hands over the vault, one memory store'}
+            'detail': '; '.join(problems) or 'rule file linked, Fleet hook registered and handing over the vault, one memory store'}
+
+
+def _desktop_last_start():
+    """The last time Claude Desktop started the fleet MCP server, from its own logs ('' when unknown)."""
+    last = ''
+    for log in (home() / '.config' / 'Claude' / 'logs').glob('mcp*.log'):
+        try:
+            for line in log.read_text(encoding='utf-8', errors='replace').splitlines()[-4000:]:
+                if '[fleet]' in line:
+                    match = re.match(r'(\d{4}-\d\d-\d\d)', line)
+                    if match and match.group(1) > last:
+                        last = match.group(1)
+        except OSError:
+            continue
+    return last
 
 
 def check_claude_desktop():
@@ -146,8 +231,12 @@ def check_claude_desktop():
         servers = json.loads(config.read_text(encoding='utf-8')).get('mcpServers') or {}
     except ValueError:
         servers = {}
+    args = [str(arg) for arg in (servers.get('fleet') or {}).get('args', [])]
     if 'fleet' not in servers:
         problems.append('the fleet MCP server is not in claude_desktop_config.json')
+    elif 'mcp' not in args or not any(Path(arg).name == 'harness.py' and Path(arg).resolve() == (PLUGIN / 'harness.py').resolve()
+                                      for arg in args):
+        problems.append('the fleet MCP entry does not run this Fleet checkout (`harness.py mcp`)')
     requests = [
         {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
          'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'guard', 'version': '1'}}},
@@ -157,13 +246,7 @@ def check_claude_desktop():
     ]
     code, out, err = sh([sys.executable, str(PLUGIN / 'harness.py'), 'mcp'], timeout=60,
                         stdin=''.join(json.dumps(r) + '\n' for r in requests), env={'HARNESS_NO_HINDSIGHT': '1'})
-    replies = {}
-    for line in out.splitlines():
-        try:
-            reply = json.loads(line)
-            replies[reply.get('id')] = reply
-        except ValueError:
-            continue
+    replies = {reply.get('id'): reply for reply in _events(out)}
     tools = ((replies.get(2) or {}).get('result') or {}).get('tools') or []
     described = next((t.get('description', '') for t in tools if t.get('name') == 'harness_context'), '')
     if 'Start every conversation here' not in described:
@@ -176,8 +259,10 @@ def check_claude_desktop():
         problems.append('harness_context does not return the rule file')
     if 'fleet' not in context.get('project_note', '').lower():
         problems.append('harness_context does not return the project note')
+    started = _desktop_last_start()
+    seen = f' (Desktop last started it on {started})' if started else ''
     return {'app': 'claude-desktop', 'ok': not problems,
-            'detail': '; '.join(problems) or 'the fleet tool tells every chat to start at harness_context, which returns the rules and the vault'}
+            'detail': '; '.join(problems) or 'the fleet tool tells every chat to start at harness_context, which returns the rules and the vault' + seen}
 
 
 def check_wiring():
@@ -197,22 +282,51 @@ def check_wiring():
 
 
 def check_evolve(now=None):
-    """The self-improvement loop is alive: its last run did not crash and it ran within the last four days."""
-    log = state_dir() / 'evolve' / 'log.md'
+    """The self-improvement loop is alive: its last run did not crash, it ran within four days, nothing waits too long."""
+    now = now or datetime.now(timezone.utc)
+    folder = state_dir() / 'evolve'
+    log = folder / 'log.md'
     entries = [line for line in (log.read_text(encoding='utf-8', errors='replace').splitlines() if log.is_file() else [])
                if re.match(r'^- \d{4}-\d\d-\d\dT', line)]
     if not entries:
         return ['the self-improvement loop has never run: `fleet evolve run`']
-    match = re.match(r'^- (\d{4}-\d\d-\d\d)T\S+ ([A-Z][A-Z ]*?): (.*)$', entries[-1])
+    match = re.match(r'^- (\d{4}-\d\d-\d\d)T\S*\s+([A-Za-z][A-Za-z ]*?):', entries[-1])
     if not match:
-        return []
-    day, outcome, detail = match.groups()
-    age = ((now or datetime.now(timezone.utc)).date() - datetime.strptime(day, '%Y-%m-%d').date()).days
+        return [f'the last self-improvement log entry could not be read: {entries[-1][:120]}']
+    day, outcome = match.group(1), match.group(2).upper()
+    problems = []
     if outcome == 'FAILED':
-        return [f'the last self-improvement run failed ({day}): {detail[:160]}']
-    if age > 4:
-        return [f'no self-improvement run since {day}']
-    return []
+        problems.append(f'the last self-improvement run failed ({day}): {entries[-1][len(match.group(0)):].strip()[:160]}')
+    if (now.date() - datetime.strptime(day, '%Y-%m-%d').date()).days > 4:
+        problems.append(f'no self-improvement run since {day}')
+    try:
+        pending = json.loads((folder / 'state.json').read_text(encoding='utf-8')).get('pending') or []
+    except (OSError, ValueError, AttributeError):
+        pending = []
+    for item in pending:
+        try:
+            waited = (now.date() - datetime.strptime(str(item.get('since', ''))[:8], '%Y%m%d').date()).days
+        except (ValueError, AttributeError):
+            continue
+        if waited > 4:
+            problems.append(f'a self-improvement change that passed every check has waited {waited} days for a clean Fleet checkout')
+            break
+    return problems
+
+
+def run_intake():
+    """The daily intake; returns (summary, problem or '')."""
+    code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'ratchet.py'), 'scout'], timeout=900)
+    try:
+        report = json.loads(out)
+    except ValueError:
+        report = {}
+    if code != 0 or not report:
+        return {}, f'the daily intake did not finish (exit {code}): ' + ' '.join((err or out).split())[-160:]
+    intake = report.get('intake') or {}
+    if intake.get('channels') and len(intake.get('errors') or []) >= intake['channels']:
+        return report, 'the daily intake could not read any watched channel'
+    return report, ''
 
 
 def _write_inbox(problems, today):
@@ -229,7 +343,7 @@ def _write_inbox(problems, today):
     return True
 
 
-def run_guard(live=True):
+def run_guard(live=True, claude=False):
     stamp = datetime.now(timezone.utc)
     today = stamp.strftime('%Y-%m-%d')
     folder = state_dir() / 'guard'
@@ -244,24 +358,29 @@ def run_guard(live=True):
     apps = [check_claude_code(), check_claude_desktop()]
     if live:
         apps += [probe_opencode(), probe_antigravity()]
+    if claude:
+        apps.append(probe_claude())
     problems = [f'wiring: {p}' for p in wiring] + [f"{a['app']}: {a['detail']}" for a in apps if a['ok'] is False]
+    # An installed app that could not be checked is not a pass; a used-up Claude plan only means "not checked today".
+    problems += [f"{a['app']}: could not be checked: {a['detail']}" for a in apps
+                 if a['ok'] is None and 'not installed' not in a['detail'] and not a.get('used_up')]
     problems += check_evolve()
     code, out, err = sh(['systemctl', '--user', 'is-active', 'fleet-guard.timer'], timeout=10)
     if out.strip() in ('inactive', 'failed'):
         problems.append('the daily guard timer is off: `fleet guard install-timer`')
-    # Daily intake: new releases of the repos the vault's method notes watch land in the inbox for the next
-    # self-improvement run. Intake trouble is recorded; it does not fail the guard.
-    code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'ratchet.py'), 'scout'], timeout=300)
-    intake = ' '.join(out.split())[-200:] if code == 0 else f'scout exit {code}: ' + ' '.join((err or out).split())[-160:]
-    unknown = [f"{a['app']}: {a['detail']}" for a in apps if a['ok'] is None and 'not installed' not in a['detail']]
-    result = {'time': stamp.isoformat(timespec='seconds'), 'ok': not problems, 'apps': apps, 'wiring': wiring,
-              'repaired': repaired, 'problems': problems, 'unchecked': unknown, 'intake': intake}
+    report, intake_problem = run_intake()
+    if intake_problem:
+        problems.append(intake_problem)
+    code, out, err = sh(['git', '-C', str(PLUGIN), 'rev-parse', '--short', 'HEAD'], timeout=10)
+    result = {'time': stamp.isoformat(timespec='seconds'), 'fleet_commit': out.strip(), 'ok': not problems, 'apps': apps,
+              'wiring': wiring, 'repaired': repaired, 'problems': problems,
+              'unchecked': [f"{a['app']}: {a['detail']}" for a in apps if a['ok'] is None],
+              'intake': report.get('intake', {})}
     (folder / 'last.json').write_text(json.dumps(result, indent=1) + '\n', encoding='utf-8')
     with (folder / 'log.md').open('a', encoding='utf-8') as log:
-        log.write(f"- {result['time']} {'PASS' if result['ok'] else 'FAIL'}"
+        log.write(f"- {result['time']} {'PASS' if result['ok'] else 'FAIL'} (Fleet {result['fleet_commit']})"
                   + (f": {'; '.join(problems)[:500]}" if problems else '')
-                  + (' (repaired by setup)' if repaired and not wiring else '')
-                  + (f" [unchecked: {'; '.join(unknown)[:200]}]" if unknown else '') + '\n')
+                  + (' (repaired by setup)' if repaired and not wiring else '') + '\n')
     if problems and _write_inbox(problems, today):
         notified = folder / 'notified'
         if (notified.read_text(encoding='utf-8').strip() if notified.is_file() else '') != today and shutil.which('notify-send'):
@@ -278,7 +397,7 @@ def install_timer(dry_run=False):
             '[Unit]\nDescription=Fleet harness guard: every app still loads the same rules, memory and skills\n'
             'After=network-online.target\n\n'
             f'[Service]\nType=oneshot\nEnvironment=PATH={path}\n'
-            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=30min\n'),
+            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=45min\n'),
         'fleet-guard.timer': (
             '[Unit]\nDescription=Fleet harness guard, daily\n\n'
             '[Timer]\nOnCalendar=*-*-* 09:30\nPersistent=true\nRandomizedDelaySec=15m\n\n'
@@ -303,6 +422,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest='command', required=True)
     runner = sub.add_parser('run', help='Check every app now, repair drift, and record the result')
     runner.add_argument('--no-live', action='store_true', help='Skip the real OpenCode and Antigravity sessions')
+    runner.add_argument('--claude', action='store_true', help='Also run one real Claude Code session (spends a little Claude usage)')
     sub.add_parser('status', help='Show the last result')
     timer = sub.add_parser('install-timer', help='Run the guard daily from systemd')
     timer.add_argument('--dry-run', action='store_true')
@@ -316,8 +436,8 @@ def main(argv=None) -> int:
             return 0
         data = json.loads(last.read_text(encoding='utf-8'))
     else:
-        data = run_guard(live=not args.no_live)
-    print(f"harness guard {data['time']}: {'PASS' if data['ok'] else 'FAIL'}")
+        data = run_guard(live=not args.no_live, claude=args.claude)
+    print(f"harness guard {data['time']} (Fleet {data.get('fleet_commit', '?')}): {'PASS' if data['ok'] else 'FAIL'}")
     for app in data['apps']:
         mark = {True: 'ok  ', False: 'FAIL', None: 'n/a '}[app['ok']]
         print(f"  {app['app']:<15}{mark}  {app['detail']}")
@@ -325,11 +445,14 @@ def main(argv=None) -> int:
         print(f'  wiring         FAIL  {problem}')
     if data.get('repaired'):
         print('  repair         `fleet setup` ran: ' + ('fixed it' if not data['wiring'] else 'did not fix everything'))
+    shown = {f"{a['app']}: {a['detail']}" for a in data['apps']}
     for problem in data['problems']:
-        if not problem.startswith(('wiring:', 'claude', 'opencode', 'antigravity')):
-            print(f'  other          FAIL  {problem}')
-    if data.get('intake'):
-        print(f"  intake         {data['intake']}")
+        if not problem.startswith('wiring:') and problem not in shown:
+            print(f'  problem        {problem}')
+    intake = data.get('intake') or {}
+    if intake:
+        print(f"  intake         {intake.get('channels', 0)} channels, {intake.get('new', 0)} new uploads"
+              + (f", unreadable: {', '.join(intake.get('errors'))}" if intake.get('errors') else ''))
     return 0 if data['ok'] else 1
 
 

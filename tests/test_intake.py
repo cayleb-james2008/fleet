@@ -97,5 +97,29 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(ratchet._run_intake(self.vault, lambda url: '{}', None, None), {'skipped': 'offline test'})
 
 
+    def test_a_feed_with_a_document_type_definition_is_skipped(self):
+        evil = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><feed xmlns="http://www.w3.org/2005/Atom">&a;</feed>'
+        def fetch(url):
+            return evil if TAP in url else feed(self.feeds[AI])
+        with mock.patch.object(ratchet, 'state_dir', lambda: self.state):
+            result = ratchet.intake(self.vault, fetch, datetime(2026, 12, 12, tzinfo=timezone.utc), transcripts=False)
+        self.assertEqual(result['errors'], ['Tap: ValueError'])
+
+    def test_captions_become_plain_text_without_timestamps_tags_or_repeats(self):
+        vtt = ('WEBVTT\nKind: captions\nLanguage: en\n\n00:00:00.000 --> 00:00:02.000\nhello <c>there</c>\n\n'
+               '00:00:02.000 --> 00:00:04.000\nhello there\nnew words\n\n00:00:04.000 --> 00:00:06.000\nnew words\nend\n')
+        folder = self.state / 'transcripts'
+
+        def fake_run(command, **kwargs):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / 'abcdefghijk.en.vtt').write_text(vtt, encoding='utf-8')
+            return mock.Mock(returncode=0)
+        with mock.patch.object(ratchet.shutil, 'which', lambda name: '/usr/bin/yt-dlp'), \
+                mock.patch.object(ratchet.subprocess, 'run', fake_run):
+            text = ratchet._transcript('abcdefghijk', folder)
+        self.assertEqual(text, 'hello there new words end')
+        self.assertEqual((folder / 'abcdefghijk.txt').read_text(encoding='utf-8'), text)
+        self.assertEqual(list(folder.glob('*.vtt')), [])
+
 if __name__ == '__main__':
     unittest.main()

@@ -192,7 +192,7 @@ class RefreshTests(unittest.TestCase):
 
 
 class RunHelperTests(unittest.TestCase):
-    def _flow(self, home, ready, ship_result=('3.3.1', 'abcdef123456')):
+    def _flow(self, home, ready, ship_result=('3.3.1', 'abcdef123456'), state=None, propose=None, applies=True):
         def fake_git(repo, *args, **kwargs):
             if args[:2] == ('branch', '--show-current'):
                 return 'main\n'
@@ -201,16 +201,23 @@ class RunHelperTests(unittest.TestCase):
             if args[:2] == ('worktree', 'add'):
                 Path(args[5]).mkdir(parents=True, exist_ok=True)
             return ''
-        calls = {'refresh': [], 'git': []}
+        if state is not None:
+            (home / 'evolve').mkdir(parents=True, exist_ok=True)
+            (home / 'evolve' / 'state.json').write_text(json.dumps(state), encoding='utf-8')
+        calls = {'refresh': [], 'run': [], 'gate': []}
+
+        def fake_run(command, **kwargs):
+            calls['run'].append(command)
+            code = 1 if ('apply' in command and not applies) else 0
+            return subprocess.CompletedProcess(command, code, '', 'patch does not apply' if code else '')
         patches = dict(
             git=fake_git, state_dir=lambda: home, scratch=lambda: home / 'scratch',
             refresh_apps=lambda version, folder: calls['refresh'].append(version),
-            propose=lambda *a: ([], 'tighten skill', {}, []),
+            propose=propose or (lambda *a: ([], 'tighten skill', {}, [])),
             changes=lambda repo: [('M', 'skills/media-production/SKILL.md')],
-            gate=lambda *a: [], run_tests=lambda repo: None, ratchet_gate=lambda *a: None,
-            review=lambda *a: {'verdict': 'approve', 'reasons': []}, tidy=lambda repo: None,
-            ship=lambda *a: ship_result, acknowledge=lambda s: None,
-            run=lambda command, **kw: calls['git'].append(command) or subprocess.CompletedProcess(command, 0, '', ''),
+            gate=lambda repo, findings, cap: calls['gate'].append(findings) or [], run_tests=lambda repo: None,
+            ratchet_gate=lambda *a: None, review=lambda *a: ['m1', 'm2'], tidy=lambda repo: None,
+            ship=lambda *a: ship_result, acknowledge=lambda s: None, run=fake_run,
         )
         with mock.patch.multiple(evolve, **patches):
             code = evolve.evolve()
@@ -223,33 +230,46 @@ class RunHelperTests(unittest.TestCase):
             self.assertIn('SHIPPED: v3.3.1 abcdef12: tighten skill', log)
             self.assertEqual(len(calls['refresh']), 1)
 
-    def test_a_busy_checkout_does_not_stop_the_run_and_the_change_waits(self):
+    def test_a_busy_checkout_does_not_stop_the_run_and_the_change_is_saved(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            code, calls, log = self._flow(home, ready=False, ship_result=('3.3.1', None))
+            code, calls, log = self._flow(home, ready=False, ship_result=(None, None))
             self.assertEqual(code, 0)
-            self.assertIn('READY: v3.3.1 waits on evolve/', log)
+            self.assertIn('READY: passed every check and waits for a clean Fleet checkout', log)
             self.assertIn('busy', log)
             self.assertEqual(calls['refresh'], [])
-            state = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))
-            self.assertEqual(len(state['pending']), 1)
-            self.assertFalse(any('branch' in c and '-D' in c for c in calls['git']), calls['git'])
+            pending = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending']
+            self.assertEqual(len(pending), 1)
+            self.assertTrue(pending[0]['diff'].endswith('ready.diff'))
+            self.assertTrue(Path(pending[0]['diff']).is_file())
+            self.assertTrue(any('branch' in c and '-D' in c for c in calls['run']), 'no branch is kept around')
 
-    def test_a_waiting_change_lands_on_the_next_clean_run(self):
+    def test_a_saved_change_is_judged_again_in_full_on_the_next_clean_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            (home / 'evolve').mkdir()
-            (home / 'evolve' / 'state.json').write_text(json.dumps({'failures': 0, 'areas': {}, 'shipped': [], 'pending': [
-                {'branch': 'evolve/old', 'version': '3.3.1', 'summary': 'earlier change'}]}), encoding='utf-8')
-            landed = []
-            with mock.patch.object(evolve, 'land', lambda branch, version, folder: landed.append(branch) or 'f' * 40):
-                code, calls, log = self._flow(home, ready=True, ship_result=('3.3.2', 'bbbbbbbb1234'))
-            self.assertEqual(code, 0)
-            self.assertEqual(landed, ['evolve/old'])
-            self.assertIn('SHIPPED: v3.3.1 ffffffff (waited on evolve/old): earlier change', log)
-            state = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))
-            self.assertEqual(state['pending'], [])
+            (home / 'change.diff').write_text('diff', encoding='utf-8')
+            finding = {'area': 'a', 'claim': 'c', 'url': 'https://example.com', 'suggestion': 's'}
+            state = {'failures': 0, 'areas': {}, 'shipped': [],
+                     'pending': [{'diff': str(home / 'change.diff'), 'summary': 'earlier change', 'findings': [finding], 'since': '20261212-000000'}]}
 
+            def no_propose(*a):
+                raise AssertionError('a saved change goes first')
+            code, calls, log = self._flow(home, ready=True, ship_result=('3.3.2', 'bbbbbbbb1234'), state=state, propose=no_propose)
+            self.assertEqual(code, 0)
+            self.assertIn('SHIPPED: v3.3.2 bbbbbbbb: earlier change (it had waited for a clean checkout)', log)
+            self.assertEqual(calls['gate'][0], [finding])
+            self.assertTrue(any('apply' in c for c in calls['run']))
+            self.assertEqual(json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [])
+
+    def test_a_saved_change_that_no_longer_applies_is_rejected_and_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state = {'failures': 0, 'areas': {}, 'shipped': [],
+                     'pending': [{'diff': str(home / 'gone.diff'), 'summary': 'stale', 'findings': [], 'since': '20261212-000000'}]}
+            code, calls, log = self._flow(home, ready=True, state=state, applies=False)
+            self.assertEqual(code, 0)
+            self.assertIn('REJECTED: the change no longer applies to main', log)
+            self.assertEqual(json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [])
     def test_areas_rotate_to_the_least_recent(self):
         first = evolve.pick_areas({})
         later = evolve.pick_areas({area: '2026-01-01' for area in first})
@@ -287,34 +307,65 @@ class RunHelperTests(unittest.TestCase):
     def _events(self, text, tool_error=None):
         lines = [{'type': 'step_start', 'sessionID': 'ses_x'}]
         if tool_error:
-            lines.append({'type': 'tool_use', 'sessionID': 'ses_x', 'part': {'tool': 'edit', 'state': {'status': 'error', 'error': tool_error}}})
+            lines.append({'type': 'tool_use', 'sessionID': 'ses_x', 'part': {'tool': 'write', 'state': {'status': 'error', 'error': tool_error}}})
         lines.append({'type': 'text', 'sessionID': 'ses_x', 'part': {'text': text}})
         return '\n'.join(json.dumps(line) for line in lines)
 
-    def test_loop_calls_run_in_opencode_on_the_owner_models_without_shell_or_user_settings(self):
+    def test_workers_run_in_opencode_default_deny_in_a_plain_copy_and_edits_come_back(self):
         seen = []
 
         def fake(command, cwd=None, timeout=None, stdin=None, check=True, env=None):
             config = json.loads((Path(env['XDG_CONFIG_HOME']) / 'opencode' / 'opencode.jsonc').read_text(encoding='utf-8'))
-            seen.append((command, config, stdin))
-            return subprocess.CompletedProcess(command, 0, self._events('done', tool_error='permission denied by rule'), '')
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
-                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
-            refusals = []
-            self.assertEqual(evolve.agent('p', '.', role='editor', refusals=refusals), 'done')
-        command, config, stdin = seen[0]
+            seen.append((command, config, stdin, Path(cwd)))
+            self.assertFalse((Path(cwd) / '.git').exists(), 'workers never see git metadata')
+            (Path(cwd) / 'notes.md').write_text('changed by the editor\n', encoding='utf-8')
+            (Path(cwd) / 'new.md').write_text('new\n', encoding='utf-8')
+            (Path(cwd) / 'gone.md').unlink()
+            return subprocess.CompletedProcess(command, 0, self._events('done', tool_error='Permission denied: external_directory'), '')
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work'
+            (work / '.git').mkdir(parents=True)
+            (work / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
+            (work / 'notes.md').write_text('original\n', encoding='utf-8')
+            (work / 'gone.md').write_text('old\n', encoding='utf-8')
+            with mock.patch.object(evolve, 'run', fake), mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'):
+                refusals = []
+                self.assertEqual(evolve.agent('p', str(work), role='editor', refusals=refusals), 'done')
+            self.assertEqual((work / 'notes.md').read_text(encoding='utf-8'), 'changed by the editor\n')
+            self.assertEqual((work / 'new.md').read_text(encoding='utf-8'), 'new\n')
+            self.assertFalse((work / 'gone.md').exists())
+            self.assertTrue((work / '.git' / 'HEAD').is_file(), 'the real checkout keeps its git metadata')
+        command, config, stdin, cwd = seen[0]
+        self.assertNotEqual(cwd, work)
         self.assertEqual(command[:3], ['opencode', 'run', '--standalone'])
         self.assertIn('--archived', command)
         self.assertEqual(command[command.index('-m') + 1], evolve.CONFIG['models']['editor'][0])
         self.assertNotIn('claude', ' '.join(command))
-        effects = {(r['action'], r['effect']) for r in config['permissions']}
-        for action in ('shell', 'external_directory', 'webfetch'):
-            self.assertIn((action, 'deny'), effects)
-        self.assertNotIn(('edit', 'deny'), effects)
+        rules = config['permissions']
+        self.assertEqual(rules[0], {'action': '*', 'resource': '*', 'effect': 'deny'})
+        allowed = {r['action'] for r in rules if r['effect'] == 'allow'}
+        self.assertIn('edit', allowed)
+        self.assertFalse(allowed & {'shell', 'external_directory', 'webfetch', 'websearch', 'execute', 'task', 'subagent'})
+        for tool in ('execute', 'automation_*', 'machine_*', 'opencode_*', 'generate_*'):
+            self.assertIs(config['tools'][tool], False)
         self.assertEqual(stdin, 'p')
-        self.assertEqual(refusals, ['Edit'])
+        self.assertEqual(refusals, ['Write'])
         for model_list in evolve.CONFIG['models'].values():
             self.assertFalse(any('claude' in model or 'anthropic' in model for model in model_list), model_list)
+
+    def test_a_copy_never_sits_inside_what_it_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'a.md').write_text('a\n', encoding='utf-8')
+            with self.assertRaisesRegex(RuntimeError, 'would sit inside it'):
+                evolve.mirror(tmp, Path(tmp) / 'inner')
+
+    def test_each_role_gets_only_its_own_tools(self):
+        allowed = {role: {r['action'] for r in evolve.worker_config(role)['permissions'] if r['effect'] == 'allow'}
+                   for role in ('scout', 'editor', 'reviewer')}
+        self.assertTrue({'webfetch', 'websearch'} <= allowed['scout'])
+        self.assertFalse({'edit', 'write', 'patch'} & allowed['scout'])
+        self.assertFalse({'edit', 'write', 'patch', 'webfetch', 'websearch'} & allowed['reviewer'])
+        self.assertFalse({'webfetch', 'websearch'} & allowed['editor'])
 
     def test_a_used_up_model_hands_the_call_to_the_next(self):
         models = []
@@ -325,9 +376,9 @@ class RunHelperTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 1, '', 'Error: key is out of allowance for this window')
             return subprocess.CompletedProcess(command, 0, self._events('ok'), '')
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
-                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
-            self.assertEqual(evolve.agent('p', '.', role='reviewer'), 'ok')
-        self.assertEqual(models, evolve.CONFIG['models']['reviewer'][:2])
+                mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'):
+            self.assertEqual(evolve.agent('p', tmp, role='scout'), 'ok')
+        self.assertEqual(models, evolve.CONFIG['models']['scout'][:2])
 
     def test_structured_replies_are_parsed_checked_and_retried_once(self):
         replies = iter(['no json here', 'Here: ```json\n{"verdict": "approve", "reasons": ["fine"]}\n```'])
@@ -337,49 +388,78 @@ class RunHelperTests(unittest.TestCase):
             sessions.append(command[command.index('--session') + 1] if '--session' in command else None)
             return subprocess.CompletedProcess(command, 0, self._events(next(replies)), '')
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
-                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
-            verdict = evolve.agent('p', '.', role='reviewer', schema=evolve.VERDICT_SCHEMA)
+                mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'):
+            verdict = evolve.agent('p', tmp, role='reviewer', schema=evolve.VERDICT_SCHEMA)
         self.assertEqual(verdict, {'verdict': 'approve', 'reasons': ['fine']})
         self.assertEqual(sessions, [None, 'ses_x'])
         self.assertTrue(evolve.schema_errors({'verdict': 'maybe', 'reasons': []}, evolve.VERDICT_SCHEMA))
         self.assertTrue(evolve.schema_errors({'findings': [{'area': 'x'}]}, evolve.FINDINGS_SCHEMA))
         self.assertEqual(evolve.schema_errors({'findings': []}, evolve.FINDINGS_SCHEMA), [])
 
-class LandPendingTests(unittest.TestCase):
-    def test_a_waiting_change_is_replayed_on_a_moved_main_and_lands(self):
+    def _review(self, verdicts):
+        asked = []
+
+        def once(message, cwd, *, role, model, schema, refusals):
+            asked.append(model)
+            outcome = verdicts[model]
+            if outcome == 'used up':
+                raise evolve.OutOfAllowance('used up')
+            return {'verdict': outcome, 'reasons': [f'{model} says {outcome}']}
+        with mock.patch.multiple(evolve, _agent_once=once, git=lambda repo, *a, **k: 'diff --git a/x b/x\n'):
+            return evolve.review('.', []), asked
+
+    def test_two_reviewer_models_must_both_approve(self):
+        first, second = evolve.CONFIG['models']['reviewer'][:2]
+        self.assertEqual(self._review({first: 'approve', second: 'approve'})[0], [first, second])
+        with self.assertRaisesRegex(evolve.Rejected, f'reviewer {second} rejected'):
+            self._review({first: 'approve', second: 'reject'})
+        with self.assertRaisesRegex(evolve.Rejected, 'two reviewer models'):
+            self._review({first: 'approve', second: 'used up'})
+
+
+class SavedChangeIntegrationTests(unittest.TestCase):
+    """Real git: a change saved while main moved is applied to the new main, judged again, committed and landed."""
+
+    def test_a_saved_change_lands_on_a_main_that_moved(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, home = Path(tmp) / 'repo', Path(tmp) / 'home'
-            repo.mkdir()
-            home.mkdir()
-            env = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+            root = Path(tmp)
+            repo, state = root / 'repo', root / 'state'
+            (repo / 'skills' / 'x').mkdir(parents=True)
+            env = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
+                   'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid'}
 
             def g(*args):
-                return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout
-            (repo / 'a.md').write_text('a\n', encoding='utf-8')
+                return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True,
+                                      env={**os.environ, **env}).stdout
+            (repo / 'plugin.json').write_text('{\n  "version": "1.0.0"\n}\n', encoding='utf-8')
+            (repo / 'skills' / 'x' / 'SKILL.md').write_text('# X\nold advice\n', encoding='utf-8')
             (repo / 'b.md').write_text('b\n', encoding='utf-8')
             g('init', '-q', '-b', 'main')
             g('add', '-A')
-            g(*env, 'commit', '-q', '-m', 'base')
-            g('branch', 'evolve/old')
-            g('worktree', 'add', '-q', str(Path(tmp) / 'wt'), 'evolve/old')
-            (Path(tmp) / 'wt' / 'a.md').write_text('a improved\n', encoding='utf-8')
-            subprocess.run(['git', '-C', str(Path(tmp) / 'wt'), *env, 'commit', '-qam', 'evolve change'], check=True)
-            g('worktree', 'remove', str(Path(tmp) / 'wt'))
+            g('commit', '-q', '-m', 'base')
+            (repo / 'skills' / 'x' / 'SKILL.md').write_text('# X\nbetter advice\n', encoding='utf-8')
+            saved = root / 'ready.diff'
+            saved.write_text(g('diff'), encoding='utf-8')
+            g('checkout', '--', '.')
             (repo / 'b.md').write_text('b from another session\n', encoding='utf-8')
-            g(*env, 'commit', '-qam', 'owner work')
-            state = {'shipped': [], 'pending': [{'branch': 'evolve/old', 'version': '3.3.1', 'summary': 'improve a'}]}
-            tested = []
-            with mock.patch.multiple(evolve, REPO=repo, scratch=lambda: Path(tmp) / 'scratch',
-                                     run_tests=lambda work: tested.append(work), refresh_apps=lambda version, folder: None):
-                (home / 'evolve').mkdir()
-                evolve.land_pending(home / 'evolve', state, Path(tmp))
-            self.assertEqual(len(tested), 1)
-            self.assertEqual((repo / 'a.md').read_text(encoding='utf-8'), 'a improved\n')
+            g('commit', '-qam', 'owner work')
+            (state / 'evolve').mkdir(parents=True)
+            (state / 'evolve' / 'state.json').write_text(json.dumps({'failures': 0, 'areas': {}, 'shipped': [], 'pending': [
+                {'diff': str(saved), 'summary': 'better advice', 'findings': [], 'since': '20261212-000000'}]}), encoding='utf-8')
+            with mock.patch.dict(os.environ, env), mock.patch.multiple(
+                    evolve, REPO=repo, state_dir=lambda: state, scratch=lambda: root / 'scratch',
+                    refresh_apps=lambda version, folder: None, gate=lambda *a: [], run_tests=lambda work: None,
+                    ratchet_gate=lambda *a: None, review=lambda *a: ['m1', 'm2'], tidy=lambda work: None,
+                    acknowledge=lambda s: None):
+                self.assertEqual(evolve.evolve(), 0)
+            log = (state / 'evolve' / 'log.md').read_text(encoding='utf-8')
+            self.assertIn('SHIPPED: v1.0.1', log)
+            self.assertEqual((repo / 'skills' / 'x' / 'SKILL.md').read_text(encoding='utf-8'), '# X\nbetter advice\n')
             self.assertEqual((repo / 'b.md').read_text(encoding='utf-8'), 'b from another session\n')
-            self.assertEqual(state['pending'], [])
-            self.assertEqual(len(state['shipped']), 1)
-            self.assertIn('SHIPPED: v3.3.1', (home / 'evolve' / 'log.md').read_text(encoding='utf-8'))
-            self.assertNotIn('evolve/old', g('branch', '--list'))
+            self.assertIn('"version": "1.0.1"', (repo / 'plugin.json').read_text(encoding='utf-8'))
+            self.assertEqual(g('status', '--porcelain'), '')
+            self.assertEqual(g('branch', '--list', 'evolve/*'), '')
+            self.assertEqual(json.loads((state / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [])
 
 
 if __name__ == '__main__':

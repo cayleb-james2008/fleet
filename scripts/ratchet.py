@@ -138,6 +138,12 @@ def _private_patterns(real: Path) -> list[str]:
     return patterns + ['*unified-agent-harness/top-lessons*', '*unified-agent-harness/decisions*', '*.agents/AGENTS.md*']
 
 
+# proposed(mahoraga, 2026-12-12): golden-task agents keep their working tools; OpenCode's host tools (Code Mode, scheduled
+# jobs, machines, sessions, worktrees, image and video generation) are switched off
+GOLDEN_TOOLS_OFF = {name: False for name in ('execute', 'automation_*', 'machine_*', 'opencode_*', 'generate_*', 'browser_*',
+                                             'cd', 'classify', 'cancel')}
+
+
 def _run_config(run: Path, snap: Path | None, real: Path | None = None) -> dict:
     real = real or vault_root()
     # proposed(mahoraga, 2026-12-12): a golden task stays inside its own throwaway folder and its vault copy
@@ -148,7 +154,8 @@ def _run_config(run: Path, snap: Path | None, real: Path | None = None) -> dict:
     # proposed(mahoraga, 2026-12-12): nor can its shell reach the real vault, the old stores or the live kernel
     rules += [{'action': 'shell', 'resource': pattern, 'effect': 'deny'} for pattern in _private_patterns(real)]
     return {'$schema': 'https://opencode.ai/config.json',
-            'instructions': [str(run / 'kernel.md'), str(run / 'context.md')], 'permissions': rules}
+            'instructions': [str(run / 'kernel.md'), str(run / 'context.md')], 'permissions': rules,
+            'tools': GOLDEN_TOOLS_OFF}
 
 
 def _context(mode: str, work: Path, old_sources: Path | None, snap: Path | None = None) -> str:
@@ -358,6 +365,8 @@ def _feed(channel_id: str, fetcher=None) -> list[dict]:
         request = urllib.request.Request(url, headers={'User-Agent': 'fleet-intake/1.0'})
         with urllib.request.urlopen(request, timeout=20) as response:
             text = response.read(2_000_000).decode('utf-8', 'replace')
+    if re.search(r'<!(?:DOCTYPE|ENTITY)', text, re.I):
+        raise ValueError('the feed carries a document type definition; skipped')
     videos = []
     for entry in ET.fromstring(text).findall('a:entry', _ATOM):
         vid = entry.findtext('yt:videoId', '', _ATOM)
