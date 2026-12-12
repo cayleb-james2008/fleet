@@ -51,9 +51,9 @@ Every worker brief must quote the user's ask word for word, name owned files/wor
 
 ## Inlined self-improvement
 
-- **Session start**: `decisions_hook.py` (and `harness_context` MCP) loads the vault's global decisions, the project notes that match the session folder, and the lessons tagged for them, under a 6 KB budget (falls back to `decisions.md` and `top-lessons.md` without a vault).
+- **Session start**: `decisions_hook.py` (and `harness_context` MCP) loads the vault's global decisions, the project notes matching the session folder and their lessons, under 6 KB.
 - **During & after work**: `fleet lessons add "..."` / `again N` / `lessons_record` ranks lessons by repeat count. At `2x`, lessons auto-write sanitized notes for `evolve.py`; at `3x`, `fleet lessons promote N "file: exact check"` proposes deterministic code enforcement.
-- **Measured changes**: `fleet ratchet` runs the golden tasks and keeps a harness change only when it scores better; verdicts land in the vault `harness/changelog.md`.
+- **Measured changes**: `fleet ratchet` keeps a harness change only when the golden tasks score better.
 - **Autonomous frontier loop**: `harness-evolve.timer` runs `fleet evolve` every 3 days (web scout -> offline editor -> code gate -> tests -> ratchet -> evals -> cold reviewer -> auto-sync across apps). Inspect with `fleet evolve status` or undo with `fleet evolve rollback`.
 
 ## Sidecar UI & Upstream Parity
