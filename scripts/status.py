@@ -172,6 +172,19 @@ def checks():
             'memory server missing from opencode.json'
         )
         yield 'opencode', oc_ok, oc_detail
+    shared_dir = where['shared_skills']
+    shared_names = sorted(p.name for p in shared_dir.iterdir() if (p / 'SKILL.md').is_file() and p.name not in skills) \
+        if shared_dir.is_dir() else []
+    missing = {app: [n for n in shared_names if not (where[app] / 'skills' / n / 'SKILL.md').is_file()]
+               for app in ('claude', 'antigravity') if present[app]}
+    gaps = {app: names for app, names in missing.items() if names}
+    yield 'skills', not gaps, (f'{len(shared_names)} shared skills reach every app from {shared_dir}' if not gaps else
+                               '; '.join(f'{app} lacks {", ".join(names[:4])}' + (' ...' if len(names) > 4 else '')
+                                         for app, names in gaps.items()))
+    vault = install.vault_root() if hasattr(install, 'vault_root') else None
+    if vault is not None:
+        yield 'vault', (vault / 'Home.md').is_file(), f'memory at {vault}' if (vault / 'Home.md').is_file() else \
+            f'no vault at {vault} (sessions fall back to the old decisions file)'
     desktop = install.desktop_config(home)
     if not desktop.parent.is_dir():
         yield 'desktop', None, 'not installed'
