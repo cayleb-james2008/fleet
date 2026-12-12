@@ -85,9 +85,7 @@ try {
       harnessText.includes("Workspace readiness"),
   );
 
-  await page.locator('header button[aria-label="Open settings"]').click();
-  await page.locator('[role="radiogroup"] button[role="radio"]:has-text("Dark")').click();
-  await page.locator('button[aria-label="Close dialog"]').click();
+  // Dark-only since v3.2.1 (b80bde5 removed the Settings theme picker), so check the forced theme instead of picking it.
   await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "dark");
   await page.setViewportSize({ width: 1440, height: 900 });
   const deskOv = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
