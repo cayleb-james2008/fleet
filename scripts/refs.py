@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fleet ref: save a video or link the owner sent, with his words verbatim and what he means, in the vault.
 
-  add URL --words TEXT --meaning TEXT [--project NAME] [--app APP] [--session ID] [--no-fetch]
+  add URL --words TEXT --meaning TEXT [--project NAME] [--app APP] [--session ID] [--title TEXT] [--no-fetch]
   list [--status STATUS]
 
 One note per link in <vault>/references/, named <date sent>-<slug>.md, with frontmatter for Obsidian Bases. Sending
@@ -121,7 +121,7 @@ def find(refs: Path, url: str) -> Path | None:
 
 
 def add(url: str, words: str, meaning: str = '', project: str = '', app: str = '', session: str = '',
-        fetch: bool = True, vault: Path | None = None, today: str | None = None) -> tuple[Path, str]:
+        fetch: bool = True, vault: Path | None = None, today: str | None = None, title: str = '') -> tuple[Path, str]:
     """Save the link with his words; return (note, 'created' | 'added' | 'unchanged')."""
     vault = vault or vault_root()
     if not (vault / 'Home.md').is_file():
@@ -149,6 +149,8 @@ def add(url: str, words: str, meaning: str = '', project: str = '', app: str = '
         # owner(2026-12-12): "saved alongside my original words and meaning"
         raise SystemExit('--meaning is required for a new link: what he wants from it, in one or two plain sentences')
     meta = fetch_meta(canon, kind) if fetch else {}
+    if title.strip():
+        meta['title'] = title.strip()
     title = meta.get('title') or (f'YouTube {kind} {rid}' if rid else canon)
     path = refs / f'{today}-{_slug(meta.get("title") or rid or urlparse(canon).netloc + urlparse(canon).path)}.md'
     n = 2
@@ -187,12 +189,14 @@ def main(argv=None) -> int:
     a.add_argument('--project', default='')
     a.add_argument('--app', default='', help='where he sent it: opencode, claude, antigravity, codex')
     a.add_argument('--session', default='')
+    a.add_argument('--title', default='', help='title to use when the page cannot be fetched (logins, chats, servers)')
     a.add_argument('--no-fetch', action='store_true', help='skip the title lookup')
     ls = sub.add_parser('list', help='list saved references, newest first')
     ls.add_argument('--status')
     args = parser.parse_args(argv)
     if args.cmd == 'add':
-        note, what = add(args.url, args.words, args.meaning, args.project, args.app, args.session, not args.no_fetch)
+        note, what = add(args.url, args.words, args.meaning, args.project, args.app, args.session, not args.no_fetch,
+                         title=args.title)
         print(f'{what}: {note}')
         return 0
     rows = listing(status=args.status)

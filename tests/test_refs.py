@@ -76,6 +76,14 @@ class AddTest(unittest.TestCase):
         self.assertEqual(refs.add('https://youtu.be/dC198TKsr5M', 'take his exact methods', vault=self.vault)[1], 'unchanged')
         self.assertEqual(len(list((self.vault / 'references').glob('*.md'))), 1)
 
+    def test_a_given_title_wins_for_pages_that_need_a_login(self):
+        os.environ.pop('FLEET_REF_META', None)
+        note, _ = refs.add('https://discord.com/channels/1574286400965189642/1574287947304272022', 'reaudit the server',
+                           'Audit it again.', fetch=False, vault=self.vault, today='2026-12-12', title="kel's vault Discord")
+        self.assertEqual(note.name, '2026-12-12-kel-s-vault-discord.md')
+        self.assertIn('title: "kel\'s vault Discord"', note.read_text())
+        self.assertIn('kind: page', note.read_text())
+
     def test_no_words_no_meaning_or_no_vault_is_refused(self):
         with self.assertRaises(SystemExit):
             refs.add('https://youtu.be/dC198TKsr5M', '   ', 'Learn it.', vault=self.vault)
