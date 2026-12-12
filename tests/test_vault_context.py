@@ -142,6 +142,9 @@ class VaultContextTest(unittest.TestCase):
         try:
             os.environ['FLEET_VAULT'] = str(self.vault)
             os.environ['HARNESS_NO_HINDSIGHT'] = '1'
+            rules = Path(self.tmp.name) / 'AGENTS.md'
+            rules.write_text('# Core rules\n## Every session\n1. Orient: RULES-LINE-1\n', encoding='utf-8')
+            os.environ['HARNESS_RULES'] = str(rules)
             for name in ('HARNESS_DECISIONS', 'HARNESS_LESSONS', 'HARNESS_HOME'):
                 os.environ.pop(name, None)
             ctx = mcp_server.call_tool(str(Path(self.tmp.name) / 'state'), 'harness_context', {'project': 'game'})
@@ -152,6 +155,10 @@ class VaultContextTest(unittest.TestCase):
         self.assertNotIn('GLOBAL-LOG-ONLY', ctx['decisions'])
         self.assertIn('GAME-NOW', ctx['project_note'])
         self.assertNotIn('old history line', ctx['project_note'])
+        # Claude Desktop chat gets the same rule file every app loads, and is told to fetch it first
+        self.assertIn('RULES-LINE-1', ctx['rules'])
+        init = mcp_server.handle(str(Path(self.tmp.name) / 'state'), {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})
+        self.assertIn('call harness_context at the start of every conversation', init['result']['instructions'])
 
 
 if __name__ == '__main__':

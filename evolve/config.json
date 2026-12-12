@@ -14,18 +14,22 @@
     "swarm-parity"
   ],
   "models": {
-    "scout": "claude-sonnet-5-5",
-    "editor": "claude-opus-5-5",
-    "reviewer": "claude-opus-5-5",
-    "eval": "claude-sonnet-5-5"
+    "scout": [
+      "opencode-go/muse-ember-1.1-free",
+      "opencode-go/hy4-flash"
+    ],
+    "editor": [
+      "opencode-go/muse-ember-1.1-free",
+      "opencode-go/hy4-flash"
+    ],
+    "reviewer": [
+      "opencode-go/muse-ember-1.1-free",
+      "opencode-go/hy4-flash"
+    ]
   },
-  "budgets": {
-    "scout": 3,
-    "editor": 5,
-    "reviewer": 3,
-    "eval": 5
-  },
-  "eval_runs": 2,
-  "eval_tolerance": 0.25,
-  "eval_cost_tolerance": 0.35
+  "timeouts": {
+    "scout": 1800,
+    "editor": 2400,
+    "reviewer": 1200
+  }
 }

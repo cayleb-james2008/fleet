@@ -98,10 +98,10 @@ BLOCKED = (errno.EPERM, errno.EACCES)
 HERE = 'cannot be checked from this sandbox; run `fleet status` in a normal terminal'
 
 
-def timer_active():
+def timer_active(unit='harness-evolve.timer'):
     """True or False, or None when this process may not ask systemd (a sandbox)."""
     try:
-        done = subprocess.run(['systemctl', '--user', 'is-active', 'harness-evolve.timer'],
+        done = subprocess.run(['systemctl', '--user', 'is-active', unit],
                               capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -267,6 +267,19 @@ def checks():
     yield 'updates', ticking, HERE if ticking is None else ('self-update every 3 days, last run ' + (last[:10] if last else 'not yet')) if ticking \
         else 'the 3-day update timer is not active'
 
+    guard = json.loads(read(state_dir() / 'guard' / 'last.json') or '{}')
+    guard_timer = timer_active('fleet-guard.timer')
+    if guard_timer is None:
+        yield 'guard', None, HERE
+    elif not guard_timer:
+        yield 'guard', False, 'the daily guard timer is not active'
+    elif not guard:
+        yield 'guard', None, 'daily check that every app still loads the harness; not run yet'
+    else:
+        yield 'guard', bool(guard.get('ok')), (
+            f"daily check of every app, last run {guard.get('time', '')[:10]}: all passed" if guard.get('ok')
+            else f"last run {guard.get('time', '')[:10]}: " + '; '.join(guard.get('problems', []))[:160])
+
     preview_ok, preview_detail = live_preview_state()
     yield 'live_preview', preview_ok, preview_detail
 
@@ -312,6 +325,8 @@ def build_json_report():
 
 # Checks that `fleet setup` cannot fix get their own advice.
 ADVICE = {
+    'guard': 'The daily harness guard found an app whose sessions do not load the harness: `fleet guard status` shows '
+             'which and why, and `fleet guard run` checks again (`fleet guard install-timer` if its timer is off).',
     'swarm_upstream': 'Antigravity updated its built-in Swarm board: `fleet swarm-diff` lists what changed; once read, '
                       '`fleet swarm-diff --update-baseline` records it.',
 }

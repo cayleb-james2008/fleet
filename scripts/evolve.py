@@ -2,17 +2,19 @@
 """Improve the harness on its own, inside fixed limits.
 
 One run: collect public signals and agents' lessons, let a web scout report findings, let an
-offline editor change a candidate copy, then keep the change only if a code gate, the tests,
-the behaviour evals and a cold reviewer all pass. Anything else is discarded.
+offline editor change a candidate copy in its own worktree, then keep the change only if a code
+gate, the tests, the golden tasks (for kernel and agent edits) and a cold reviewer all pass.
+Anything else is discarded. The workers run headless in OpenCode on the owner's subagent models;
+Claude is not used. A busy Fleet checkout does not stop a run: a passing change waits on its
+branch and lands on the next run that finds the checkout clean.
 
 This file, the prompts, the evals, the tests and the installer are outside what a run may edit.
 """
 import argparse
 import contextlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import difflib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -194,29 +196,149 @@ def gate(repo, findings, cap):
 
 # ---------------------------------------------------------------- model calls
 
-def claude(prompt, cwd, *, model, tools, budget, mode='dontAsk', schema=None, denied=None):
-    """One locked-down headless call: no user settings, memory, plugins, hooks, shell or MCP."""
-    command = [shutil.which('claude') or 'claude', '-p', '--restricted', '--safe-mode', '--strict-mcp-config',
-               '--tools', tools, '--permission-mode', mode, '--model', model, '--max-budget-usd', str(budget),
-               '--no-session-persistence', '--output-format', 'json']
-    if tools:
-        command += ['--allowedTools', tools]
-    if schema:
-        command += ['--json-schema', json.dumps(schema)]
-    done = run(command, cwd=cwd, timeout=1800, stdin=prompt, check=False)
-    try:
-        reply = json.loads(done.stdout)
-    except ValueError:
-        raise RuntimeError(f'claude gave no JSON (exit {done.returncode}): {done.stderr[-400:]}')
-    if reply.get('is_error') or reply.get('subtype') != 'success':
-        raise RuntimeError(f'claude failed: {reply.get("subtype")} {str(reply.get("result"))[:400]}')
-    if denied is not None:
-        denied.extend(str(d.get('tool_name')) for d in reply.get('permission_denials') or [])
-    if not schema:
-        return reply.get('result', '')
-    structured = reply.get('structured_output')
-    return structured if structured is not None else json.loads(reply['result'])
+class OutOfAllowance(RuntimeError):
+    """The model's plan is used up for now; the next model in the role's list takes the call."""
 
+
+ALLOWANCE = re.compile(r'allowance|quota|rate.?limit|usage limit|insufficient|out of credits|model unavailable|\b429\b', re.I)
+# proposed(mahoraga, 2026-12-12): how OpenCode reports a tool call that the worker's permissions stopped
+REFUSAL = re.compile(r'permission|denied|rejected', re.I)
+# proposed(mahoraga, 2026-12-12): every evolve worker runs without a shell, outside folders, skills, subagents or questions
+LOCKED = [{'action': action, 'resource': '*', 'effect': 'deny'} for action in ('shell', 'external_directory', 'skill', 'task', 'subagent', 'question')]
+# proposed(mahoraga, 2026-12-12): the scout reads (the web too), the editor edits only its own worktree, the reviewer only reads files
+ROLE_LIMITS = {'scout': ('edit',), 'editor': ('webfetch', 'websearch'), 'reviewer': ('edit', 'webfetch', 'websearch')}
+SCHEMA_ASK = ('\n\nEnd your reply with one JSON object that matches this JSON Schema, inside a ```json fence, '
+              'with nothing after it:\n{schema}\n')
+WRITE_TOOLS = {'edit': 'Edit', 'write': 'Write', 'patch': 'Edit', 'apply_patch': 'Edit', 'multiedit': 'Edit'}
+
+
+def schema_errors(value, schema, where='$'):
+    """Check a reply against the few JSON Schema keywords the loop's schemas use."""
+    errors = []
+    if 'enum' in schema and value not in schema['enum']:
+        errors.append(f'{where} must be one of {schema["enum"]}')
+    kind = schema.get('type')
+    if kind == 'object':
+        if not isinstance(value, dict):
+            return errors + [f'{where} must be an object']
+        errors += [f'{where}.{key} is missing' for key in schema.get('required', []) if key not in value]
+        for key, sub in schema.get('properties', {}).items():
+            if key in value:
+                errors += schema_errors(value[key], sub, f'{where}.{key}')
+    elif kind == 'array':
+        if not isinstance(value, list):
+            return errors + [f'{where} must be a list']
+        if len(value) > schema.get('maxItems', len(value)):
+            errors.append(f'{where} has more than {schema["maxItems"]} items')
+        for index, item in enumerate(value):
+            errors += schema_errors(item, schema.get('items', {}), f'{where}[{index}]')
+    elif kind == 'string':
+        if not isinstance(value, str):
+            return errors + [f'{where} must be a string']
+        if len(value) > schema.get('maxLength', len(value)):
+            errors.append(f'{where} is longer than {schema["maxLength"]} characters')
+    return errors
+
+
+def json_reply(text):
+    """The last JSON object in a reply: a ```json fence first, then the outermost braces."""
+    candidates = re.findall(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.S)[::-1]
+    if '{' in text:
+        candidates.append(text[text.find('{'):text.rfind('}') + 1])
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise ValueError('no JSON object in the reply')
+
+
+def opencode_events(stdout):
+    """Reply text, session id, tools stopped by permissions, and errors from `opencode run --format json`."""
+    text, session, refusals, errors = [], None, [], []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        session = session or event.get('sessionID')
+        part = event.get('part') or {}
+        if event.get('type') == 'text' and part.get('text'):
+            text.append(part['text'])
+        elif event.get('type') == 'tool_use':
+            state = part.get('state') or {}
+            if state.get('status') == 'error' and REFUSAL.search(str(state.get('error', ''))):
+                tool = str(part.get('tool', ''))
+                refusals.append(WRITE_TOOLS.get(tool, tool))
+        elif event.get('type') == 'error':
+            errors.append(json.dumps(event.get('error') or event)[:400])
+    return {'text': text[-1] if text else '', 'session': session, 'refusals': refusals, 'errors': errors}
+
+
+def _opencode(command, message, cwd, env, role):
+    done = run(command, cwd=cwd, timeout=CONFIG['timeouts'][role], stdin=message, check=False, env=env)
+    reply = opencode_events(done.stdout)
+    if done.returncode or not reply['text']:
+        trouble = (' '.join(reply['errors']) + ' ' + done.stderr[-2000:]).strip()
+        if ALLOWANCE.search(trouble):
+            raise OutOfAllowance(trouble[:300])
+        raise RuntimeError(f'opencode {role} run failed (exit {done.returncode}): {trouble[-400:]}')
+    return reply
+
+
+def _agent_once(prompt, cwd, *, role, model, schema, refusals):
+    base = scratch()
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f'evolve-{role}-', dir=base) as tmp:
+        config = Path(tmp) / 'opencode'
+        config.mkdir()
+        # proposed(mahoraga, 2026-12-12): the role's own limits on top of the locked base
+        rules = LOCKED + [{'action': action, 'resource': '*', 'effect': 'deny'} for action in ROLE_LIMITS[role]]
+        (config / 'opencode.jsonc').write_text(json.dumps({'$schema': 'https://opencode.ai/config.json', 'permissions': rules}),
+                                               encoding='utf-8')
+        env = {'XDG_CONFIG_HOME': tmp, 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
+        command = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', model,
+                   '--title', f'evolve {role}']
+        reply = _opencode(command, prompt + (SCHEMA_ASK.format(schema=json.dumps(schema)) if schema else ''), cwd, env, role)
+        if refusals is not None:
+            refusals.extend(reply['refusals'])
+        if not schema:
+            return reply['text']
+        problems = []
+        for attempt in range(2):
+            try:
+                value = json_reply(reply['text'])
+                problems = schema_errors(value, schema)
+            except ValueError as error:
+                problems = [str(error)]
+            if not problems:
+                return value
+            if attempt or not reply['session']:
+                break
+            reply = _opencode(command + ['--session', reply['session']],
+                              'That reply did not match the schema (' + '; '.join(problems)[:500] +
+                              '). Reply again with only the JSON object in a ```json fence.', cwd, env, role)
+        raise RuntimeError(f'the {role} reply did not match its schema: ' + '; '.join(problems)[:400])
+
+
+def agent(prompt, cwd, *, role, schema=None, refusals=None):
+    """One locked-down headless OpenCode call (no user config, plugins, MCP or shell) on the role's models, in order.
+
+    owner(2026-12-11): "Keep subagent models to hy4flash, and muse ember 1.1 free". A model whose plan is used up
+    hands the call to the next one in `models` in evolve/config.json.
+    """
+    models = CONFIG['models'][role]
+    tried = []
+    for model in [models] if isinstance(models, str) else models:
+        try:
+            return _agent_once(prompt, cwd, role=role, model=model, schema=schema, refusals=refusals)
+        except OutOfAllowance as error:
+            tried.append(f'{model}: {error}')
+    raise RuntimeError(f'every model for the {role} is out of allowance: ' + '; '.join(tried)[:600])
 
 def prompt(name):
     return (PLUGIN / 'evolve' / f'{name}.md').read_text(encoding='utf-8')
@@ -226,7 +348,7 @@ def prompt(name):
 
 def collect(state):
     """Public signals only. Lessons are handled separately and never reach the web scout."""
-    signals = {'releases': [], 'trending': [], 'swarm_upstream': {}}
+    signals = {'releases': [], 'trending': [], 'swarm_upstream': {}, 'talks': []}
     done = run([sys.executable, str(PLUGIN / 'harness.py'), 'research', 'check'], check=False, timeout=300)
     report = state_dir() / 'research' / 'research-report.json'
     if report.is_file():
@@ -249,6 +371,22 @@ def collect(state):
         signals['swarm_upstream'] = json.loads(upstream.stdout)
     except (ValueError, TypeError):
         signals['swarm_upstream'] = {'status': 'unavailable'}
+    talks = state_dir() / 'intake' / 'videos.jsonl'
+    if talks.is_file():
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime('%Y-%m-%d')
+        for line in talks.read_text(encoding='utf-8', errors='replace').splitlines()[-80:]:
+            try:
+                video = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(video, dict) or video.get('area') != 'harness' or str(video.get('seen', '')) < cutoff:
+                continue
+            transcript = Path(str(video.get('transcript') or ''))
+            excerpt = transcript.read_text(encoding='utf-8', errors='replace')[:1800] if video.get('transcript') and transcript.is_file() else ''
+            signals['talks'].append({'channel': str(video.get('channel'))[:80], 'title': str(video.get('title'))[:200],
+                                     'url': str(video.get('url'))[:80], 'published': str(video.get('published'))[:10],
+                                     'description': str(video.get('description', ''))[:400], 'transcript_excerpt': excerpt})
+        signals['talks'] = signals['talks'][-8:]
     return signals
 
 
@@ -290,112 +428,12 @@ def run_tests(repo):
             raise Rejected('gitleaks found something that looks like a secret')
 
 
-def evaluate(repo, folder):
-    """Behaviour cases through `claude plugin eval`; never published."""
-    folder.mkdir(parents=True, exist_ok=True)
-    out = folder / 'eval.json'
-    run([shutil.which('claude') or 'claude', 'plugin', 'eval', str(plugin_root(repo)), '--trust-plugin', '--no-publish',
-         '--ablation', 'none', '--runs', str(CONFIG['eval_runs']), '--model', CONFIG['models']['eval'],
-         '--max-cost-usd', str(CONFIG['budgets']['eval']), '--threshold', '0', '--json', str(out),
-         '--output-dir', str(folder / 'output')], timeout=3600, check=False)
-    if not out.is_file():
-        raise RuntimeError('plugin eval wrote no result')
-    data = json.loads(out.read_text(encoding='utf-8'))
-    if data.get('partial') or not data.get('cases'):
-        raise RuntimeError('plugin eval did not finish every case')
-    return {case['name']: case['aggregates']['score'] for case in data['cases']}
-
-
-def _finite_num(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _nonneg_num(value):
-    return _finite_num(value) and value >= 0
-
-
-def eval_efficiency(folder):
-    """Read total costUsd and mean turns per arm from eval.json (returns {} if absent/malformed)."""
-    path = Path(folder) / 'eval.json'
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    out = {}
-    if _nonneg_num(data.get('costUsd')):
-        out['cost_usd'] = float(data['costUsd'])
-    turns = []
-    cases = data.get('cases')
-    if isinstance(cases, list):
-        for case in cases:
-            if not isinstance(case, dict):
-                continue
-            arms_obj = case.get('arms')
-            arms = arms_obj.get('with') if isinstance(arms_obj, dict) else None
-            if not isinstance(arms, list):
-                continue
-            for arm in arms:
-                if isinstance(arm, dict) and _nonneg_num(arm.get('turns')):
-                    turns.append(float(arm['turns']))
-    if turns:
-        out['mean_turns'] = sum(turns) / len(turns)
-    return out
-
-
-def format_efficiency_delta(before_eff, after_eff):
-    """Format observed eval cost and turn deltas for ship logs."""
-    if not before_eff or not after_eff:
-        return ''
-    parts = []
-    b_cost, a_cost = before_eff.get('cost_usd'), after_eff.get('cost_usd')
-    if _finite_num(b_cost) and _finite_num(a_cost):
-        parts.append(f'cost ${b_cost:.3f}->${a_cost:.3f}')
-    b_turns, a_turns = before_eff.get('mean_turns'), after_eff.get('mean_turns')
-    if _finite_num(b_turns) and _finite_num(a_turns):
-        parts.append(f'turns {b_turns:.1f}->{a_turns:.1f}')
-    return f' (eval {", ".join(parts)})' if parts else ''
-
-
-def compare(before, after):
-    worse = [f'{name}: {before[name]:.2f} -> {after.get(name, 0):.2f}' for name in before
-             if after.get(name, 0) < before[name] - CONFIG['eval_tolerance']]
-    if sum(after.values()) < sum(before.values()) - CONFIG['eval_tolerance']:
-        worse.append(f'total: {sum(before.values()):.2f} -> {sum(after.values()):.2f}')
-    return worse
-
-
-def compare_efficiency(before_eff, after_eff, before_scores, after_scores):
-    """Reject large cost or turn spikes when mean per-case accuracy did not improve."""
-    if not before_eff or not after_eff:
-        return []
-    tol = float(CONFIG.get('eval_cost_tolerance', 0.35))
-    case_count = max(1, len(before_scores))
-    mean_gain = (sum(after_scores.values()) - sum(before_scores.values())) / case_count
-    if round(mean_gain, 6) > 0.05:
-        return []
-    worse = []
-    b_cost, a_cost = before_eff.get('cost_usd'), after_eff.get('cost_usd')
-    if _finite_num(b_cost) and _finite_num(a_cost) and b_cost > 0 and a_cost > b_cost * (1.0 + tol):
-        pct = (a_cost / b_cost - 1.0) * 100.0
-        worse.append(f'cost: ${b_cost:.3f} -> ${a_cost:.3f} (+{pct:.0f}% with no score gain)')
-    b_turns, a_turns = before_eff.get('mean_turns'), after_eff.get('mean_turns')
-    if _finite_num(b_turns) and _finite_num(a_turns) and b_turns > 0 and a_turns > b_turns * (1.0 + tol):
-        pct = (a_turns / b_turns - 1.0) * 100.0
-        worse.append(f'turns: {b_turns:.1f} -> {a_turns:.1f} (+{pct:.0f}% with no score gain)')
-    return worse
-
-
 def review(repo, findings):
     git(repo, 'add', '-A', '-N')
     diff = git(repo, 'diff', 'HEAD')
-    verdict = claude(prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
-                     '\n</findings>\n\n<diff>\n' + diff[:120000] + '\n</diff>\n', plugin_root(repo),
-                     model=CONFIG['models']['reviewer'], tools='Read,Glob,Grep',
-                     budget=CONFIG['budgets']['reviewer'], schema=VERDICT_SCHEMA)
+    verdict = agent(prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
+                    '\n</findings>\n\n<diff>\n' + diff[:120000] + '\n</diff>\n', plugin_root(repo),
+                    role='reviewer', schema=VERDICT_SCHEMA)
     if len(diff) > 120000:
         raise Rejected('change is too large to review in one pass')
     if verdict.get('verdict') != 'approve':
@@ -476,13 +514,13 @@ def current_version():
     return json.loads((PLUGIN / 'plugin.json').read_text(encoding='utf-8'))['version']
 
 
-def ship(work, branch, message, folder):
-    version = bump(work)
-    run_tests(work)
-    git(work, 'add', '-A')
-    git(work, 'commit', '-q', '-m', f'evolve: {message} (v{version})')
-    if git(REPO, 'status', '--porcelain').strip():
-        raise RuntimeError('main checkout changed during the run; not merging')
+def checkout_ready():
+    """The Fleet checkout can take a change now: clean and on main."""
+    return not git(REPO, 'status', '--porcelain').strip() and git(REPO, 'branch', '--show-current').strip() == 'main'
+
+
+def land(branch, version, folder):
+    """Fast-forward main to a branch that passed every gate, then refresh the apps; roll back if an app fails to take it."""
     git(REPO, 'merge', '-q', '--ff-only', branch)
     commit = git(REPO, 'rev-parse', 'HEAD').strip()
     try:
@@ -490,8 +528,45 @@ def ship(work, branch, message, folder):
     except Exception:
         rollback(commit, folder)
         raise
-    return version, commit
+    return commit
 
+
+def ship(work, branch, message, folder):
+    """Commit the change on its branch. It lands now if the checkout is free, else it waits for the next run."""
+    version = bump(work)
+    run_tests(work)
+    git(work, 'add', '-A')
+    git(work, 'commit', '-q', '-m', f'evolve: {message} (v{version})')
+    if run(['git', '-C', str(work), 'merge-base', '--is-ancestor', 'main', 'HEAD'], check=False).returncode:
+        git(work, 'rebase', '-q', 'main')  # main moved during the run: replay the change on top and test again
+        run_tests(work)
+    if not checkout_ready():
+        return version, None
+    return version, land(branch, version, folder)
+
+
+def land_pending(home, state, folder):
+    """Changes that passed every gate while the checkout was busy land now. If main moved meanwhile, the change is
+    replayed on top and tested again first; one that no longer applies or passes is dropped, with the reason logged."""
+    for item in state.get('pending', []):
+        branch = item['branch']
+        try:
+            if run(['git', '-C', str(REPO), 'merge-base', '--is-ancestor', 'main', branch], check=False).returncode:
+                replay = scratch() / ('land-' + branch.replace('/', '-'))
+                git(REPO, 'worktree', 'add', '-q', str(replay), branch)
+                try:
+                    git(replay, 'rebase', '-q', 'main')
+                    run_tests(replay)
+                finally:
+                    run(['git', '-C', str(replay), 'rebase', '--abort'], check=False)
+                    run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(replay)], check=False)
+            commit = land(branch, item['version'], folder)
+            state['shipped'] = (state['shipped'] + [commit])[-20:]
+            note(home, 'SHIPPED', f"v{item['version']} {commit[:8]} (waited on {branch}): {item['summary']}")
+        except (RuntimeError, Rejected) as error:
+            note(home, 'DROPPED', f'{branch}: {error}')
+        run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
+    state['pending'] = []
 
 def rollback(commit, folder):
     """Undo one shipped change with a new commit and a higher version, then refresh the apps."""
@@ -535,10 +610,14 @@ def load(home):
         return {'failures': 0, 'areas': {}, 'shipped': []}
 
 
-def record(home, state, outcome, detail):
+def note(home, outcome, detail):
     stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
     with (home / 'log.md').open('a', encoding='utf-8') as log:
         log.write(f'- {stamp} {outcome}: {" ".join(detail.split())[:900]}\n')
+
+
+def record(home, state, outcome, detail):
+    note(home, outcome, detail)
     state['failures'] = state['failures'] + 1 if outcome == 'FAILED' else 0
     (home / 'state.json').write_text(json.dumps(state, indent=2) + '\n', encoding='utf-8')
     print(f'{outcome}: {detail}')
@@ -560,22 +639,20 @@ def propose(work, state, folder):
     methods = (plugin_root(work) / 'skills' / 'memory-and-improvement' / 'references' / 'methods.md').read_text(encoding='utf-8')
     empty = folder / 'scout'
     empty.mkdir()
-    denied = {'scout': [], 'editor': []}
-    scout = claude(prompt('scout') + f'\n\nAreas this run: {", ".join(areas)}\n\n<current-methods>\n{methods}\n</current-methods>\n'
+    refusals = {'scout': [], 'editor': []}
+    scout = agent(prompt('scout') + f'\n\nAreas this run: {", ".join(areas)}\n\n<current-methods>\n{methods}\n</current-methods>\n'
                    f'\n<public-signals>\n{json.dumps(signals)[:30000]}\n</public-signals>\n', empty,
-                   model=CONFIG['models']['scout'], tools='WebSearch,WebFetch',
-                   budget=CONFIG['budgets']['scout'], schema=FINDINGS_SCHEMA, denied=denied['scout'])
+                  role='scout', schema=FINDINGS_SCHEMA, refusals=refusals['scout'])
     findings = [f for f in scout.get('findings', []) if str(f.get('url', '')).startswith('https://')]
     (folder / 'findings.json').write_text(json.dumps(findings, indent=2), encoding='utf-8')
     files, notes = lessons()
     size, cap = editable_bytes(work), CONFIG['size_cap']
-    summary = claude(prompt('editor') + f'\n\nAreas this run: {", ".join(areas)}\nSize now {size} bytes, cap {cap}.\n'
+    summary = agent(prompt('editor') + f'\n\nAreas this run: {", ".join(areas)}\nSize now {size} bytes, cap {cap}.\n'
                      f'\n<findings>\n{json.dumps(findings, indent=1)}\n</findings>\n'
                      f'\n<lessons>\n{json.dumps(notes, indent=1)}\n</lessons>\n', plugin_root(work),
-                     model=CONFIG['models']['editor'], tools='Read,Glob,Grep,Edit,Write',
-                     budget=CONFIG['budgets']['editor'], mode='acceptEdits', denied=denied['editor'])
-    (folder / 'denied.json').write_text(json.dumps(denied), encoding='utf-8')
-    if {'Edit', 'Write'} & set(denied['editor']):
+                    role='editor', refusals=refusals['editor'])
+    (folder / 'refusals.json').write_text(json.dumps(refusals), encoding='utf-8')
+    if {'Edit', 'Write'} & set(refusals['editor']):
         raise RuntimeError('the editor was refused a write, so its result cannot be trusted')
     now = datetime.now(timezone.utc).isoformat()
     state['areas'].update({area: now for area in areas})
@@ -586,17 +663,21 @@ def evolve(candidate=None, why=None):
     home = state_dir() / 'evolve'
     with locked(home):
         state = load(home)
+        state.setdefault('pending', [])
         stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
         folder = home / 'runs' / stamp
         folder.mkdir(parents=True)
         work, branch = scratch() / stamp, f'evolve/{stamp}'
-        outcome, detail = 'FAILED', 'stopped before finishing'
+        outcome, detail, keep = 'FAILED', 'stopped before finishing', False
         try:
-            if git(REPO, 'status', '--porcelain').strip() or git(REPO, 'branch', '--show-current').strip() != 'main':
-                raise RuntimeError(f'{REPO} must be clean and on main')
-            refresh_apps(current_version(), folder)
+            # A busy checkout (another session's work in progress) no longer stops the run; the run works in its own
+            # worktree from main, and the app refresh and landing wait for a clean checkout.
+            ready = checkout_ready()
+            if ready:
+                land_pending(home, state, folder)
+                refresh_apps(current_version(), folder)
             work.parent.mkdir(parents=True, exist_ok=True)
-            git(REPO, 'worktree', 'add', '-q', '-b', branch, str(work))
+            git(REPO, 'worktree', 'add', '-q', '-b', branch, str(work), 'main')
             findings, signals, files = [], {}, []
             if candidate:
                 git(work, 'apply', str(Path(candidate).resolve()))
@@ -613,26 +694,23 @@ def evolve(candidate=None, why=None):
                     raise Rejected('gate: ' + '; '.join(problems))
                 run_tests(work)
                 ratchet_gate(work, folder, why or summary)
-                before_scores = evaluate(REPO, folder / 'before')
-                after_scores = evaluate(work, folder / 'after')
-                worse = compare(before_scores, after_scores)
-                if worse:
-                    raise Rejected('behaviour got worse: ' + '; '.join(worse))
-                before_eff = eval_efficiency(folder / 'before')
-                after_eff = eval_efficiency(folder / 'after')
-                eff_worse = compare_efficiency(before_eff, after_eff, before_scores, after_scores)
-                if eff_worse:
-                    raise Rejected('efficiency got worse: ' + '; '.join(eff_worse))
                 review(work, findings)
                 tidy(work)
                 problems = gate(work, findings, CONFIG['size_cap'])
                 if problems:
                     raise Rejected('gate after review: ' + '; '.join(problems))
                 git(work, 'reset', '-q')
-                version, commit = ship(work, branch, ' '.join(summary.split())[:70] or 'update', folder)
-                state['shipped'] = (state['shipped'] + [commit])[-20:]
-                eff_note = format_efficiency_delta(before_eff, after_eff)
-                outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}{eff_note}: {summary}'
+                text = ' '.join(summary.split())
+                version, commit = ship(work, branch, text[:70] or 'update', folder)
+                if commit:
+                    state['shipped'] = (state['shipped'] + [commit])[-20:]
+                    outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}'
+                else:
+                    keep = True
+                    state['pending'] = (state['pending'] + [{'branch': branch, 'version': version, 'summary': text[:300]}])[-5:]
+                    outcome, detail = 'READY', f'v{version} waits on {branch} and lands on the next run with a clean Fleet checkout: {summary}'
+            if not ready:
+                detail += ' (the Fleet checkout was busy, so the app refresh waits for the next run)'
             acknowledge(signals)
             done = state_dir() / 'lessons' / 'read'
             for file in files:
@@ -649,10 +727,10 @@ def evolve(candidate=None, why=None):
                 if diff:
                     (folder / 'candidate.diff').write_text(diff, encoding='utf-8')
                 run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(work)], check=False)
+            if not keep:
                 run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
             record(home, state, outcome, detail)
         return 1 if outcome == 'FAILED' else 0
-
 
 # ---------------------------------------------------------------- timer
 

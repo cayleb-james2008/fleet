@@ -128,12 +128,12 @@ class GateTests(unittest.TestCase):
 
     def test_a_refused_write_is_a_failure_not_no_change(self):
         def run(tool):
-            def fake(prompt, cwd, *, denied=None, schema=None, **kwargs):
-                if schema is None and denied is not None:
-                    denied.append(tool)
+            def fake(prompt, cwd, *, role, refusals=None, schema=None):
+                if role == 'editor' and refusals is not None:
+                    refusals.append(tool)
                 return {'findings': []} if schema else 'nothing to change'
             folder = Path(tempfile.mkdtemp(dir=self.tmp.name + '-runs'))
-            with mock.patch.multiple(evolve, claude=fake, collect=lambda state: {}, lessons=lambda: ([], [])):
+            with mock.patch.multiple(evolve, agent=fake, collect=lambda state: {}, lessons=lambda: ([], [])):
                 return evolve.propose(self.repo, {'areas': {}}, folder)
         Path(self.tmp.name + '-runs').mkdir()
         self.addCleanup(shutil.rmtree, self.tmp.name + '-runs')
@@ -192,99 +192,63 @@ class RefreshTests(unittest.TestCase):
 
 
 class RunHelperTests(unittest.TestCase):
-    def test_worse_scores_are_caught(self):
-        before = {'a': 1.0, 'b': 1.0}
-        self.assertEqual(evolve.compare(before, {'a': 1.0, 'b': 1.0}), [])
-        self.assertNotEqual(evolve.compare(before, {'a': 1.0, 'b': 0.0}), [])
-        self.assertNotEqual(evolve.compare(before, {'a': 1.0}), [])
+    def _flow(self, home, ready, ship_result=('3.3.1', 'abcdef123456')):
+        def fake_git(repo, *args, **kwargs):
+            if args[:2] == ('branch', '--show-current'):
+                return 'main\n'
+            if args[:2] == ('status', '--porcelain'):
+                return '' if ready else ' M CORE.md\n'
+            if args[:2] == ('worktree', 'add'):
+                Path(args[5]).mkdir(parents=True, exist_ok=True)
+            return ''
+        calls = {'refresh': [], 'git': []}
+        patches = dict(
+            git=fake_git, state_dir=lambda: home, scratch=lambda: home / 'scratch',
+            refresh_apps=lambda version, folder: calls['refresh'].append(version),
+            propose=lambda *a: ([], 'tighten skill', {}, []),
+            changes=lambda repo: [('M', 'skills/media-production/SKILL.md')],
+            gate=lambda *a: [], run_tests=lambda repo: None, ratchet_gate=lambda *a: None,
+            review=lambda *a: {'verdict': 'approve', 'reasons': []}, tidy=lambda repo: None,
+            ship=lambda *a: ship_result, acknowledge=lambda s: None,
+            run=lambda command, **kw: calls['git'].append(command) or subprocess.CompletedProcess(command, 0, '', ''),
+        )
+        with mock.patch.multiple(evolve, **patches):
+            code = evolve.evolve()
+        return code, calls, (home / 'evolve' / 'log.md').read_text(encoding='utf-8')
 
-    def test_efficiency_regression_without_score_gain_is_caught(self):
+    def test_a_passing_change_ships_and_refreshes_the_apps(self):
         with tempfile.TemporaryDirectory() as tmp:
-            before_dir, after_dir = Path(tmp) / 'before', Path(tmp) / 'after'
-            before_dir.mkdir(); after_dir.mkdir()
-            (before_dir / 'eval.json').write_text(json.dumps({
-                'costUsd': 0.40,
-                'cases': [{'name': 'a', 'arms': {'with': [{'turns': 2}, {'turns': 4}]}}],
-            }), encoding='utf-8')
-            (after_dir / 'eval.json').write_text(json.dumps({
-                'costUsd': 0.62,
-                'cases': [{'name': 'a', 'arms': {'with': [{'turns': 5}, {'turns': 5}]}}],
-            }), encoding='utf-8')
-            b_eff = evolve.eval_efficiency(before_dir)
-            a_eff = evolve.eval_efficiency(after_dir)
-            self.assertAlmostEqual(b_eff['cost_usd'], 0.40)
-            self.assertAlmostEqual(b_eff['mean_turns'], 3.0)
-            # Same score + 55% cost spike & 67% turn spike -> rejected
-            bad = evolve.compare_efficiency(b_eff, a_eff, {'a': 1.0}, {'a': 1.0})
-            self.assertTrue(any('cost' in item for item in bad), bad)
-            self.assertTrue(any('turns' in item for item in bad), bad)
-            # Genuine score improvement justifies the extra cost
-            ok_gain = evolve.compare_efficiency(b_eff, a_eff, {'a': 0.5}, {'a': 1.0})
-            self.assertEqual(ok_gain, [])
-            # Flat/lower cost passes
-            ok_flat = evolve.compare_efficiency(b_eff, {'cost_usd': 0.42, 'mean_turns': 3.2}, {'a': 1.0}, {'a': 1.0})
-            self.assertEqual(ok_flat, [])
-            # Floating-point boundary: +0.05 exact does not waive a 2x cost spike
-            fp_bad = evolve.compare_efficiency(
-                {'cost_usd': 1.0, 'mean_turns': 10.0},
-                {'cost_usd': 2.0, 'mean_turns': 20.0},
-                {'a': 1.0},
-                {'a': 1.05},
-            )
-            self.assertTrue(fp_bad)
-            # Malformed JSON and booleans never crash or coerce to floats
-            for bad_json in ('[]', 'null', '{"cases": [null]}', '{"cases": [{"arms": {"with": 5}}]}',
-                             '{"costUsd": -1.5, "cases": [{"arms": {"with": [{"turns": -3}]}}]}',
-                             '{"costUsd": true, "cases": [{"arms": {"with": [{"turns": true}, {"turns": false}]}}]}'):
-                bad_dir = Path(tmp) / f'bad_{abs(hash(bad_json))}'
-                bad_dir.mkdir(exist_ok=True)
-                (bad_dir / 'eval.json').write_text(bad_json, encoding='utf-8')
-                self.assertEqual(evolve.eval_efficiency(bad_dir), {})
-            # Ship-time efficiency delta formatter includes cost and turns
-            summary = evolve.format_efficiency_delta(b_eff, a_eff)
-            self.assertIn('$0.400->$0.620', summary)
-            self.assertIn('3.0->5.0', summary)
-            # End-to-end mocked evolve() logs efficiency delta on SHIPPED
-            home = Path(tmp) / 'home'
-            home.mkdir()
+            code, calls, log = self._flow(Path(tmp), ready=True)
+            self.assertEqual(code, 0)
+            self.assertIn('SHIPPED: v3.3.1 abcdef12: tighten skill', log)
+            self.assertEqual(len(calls['refresh']), 1)
 
-            def fake_git(repo, *args, **kwargs):
-                if args[:2] == ('branch', '--show-current'):
-                    return 'main\n'
-                if args[:2] == ('worktree', 'add'):
-                    Path(args[-1]).mkdir(parents=True, exist_ok=True)
-                return ''
+    def test_a_busy_checkout_does_not_stop_the_run_and_the_change_waits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            code, calls, log = self._flow(home, ready=False, ship_result=('3.3.1', None))
+            self.assertEqual(code, 0)
+            self.assertIn('READY: v3.3.1 waits on evolve/', log)
+            self.assertIn('busy', log)
+            self.assertEqual(calls['refresh'], [])
+            state = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))
+            self.assertEqual(len(state['pending']), 1)
+            self.assertFalse(any('branch' in c and '-D' in c for c in calls['git']), calls['git'])
 
-            def fake_eval(repo, out_dir):
-                out_dir = Path(out_dir)
-                out_dir.mkdir(parents=True, exist_ok=True)
-                cost = 0.40 if out_dir.name == 'before' else 0.36
-                turns = 4 if out_dir.name == 'before' else 3
-                (out_dir / 'eval.json').write_text(json.dumps({
-                    'costUsd': cost,
-                    'cases': [{'name': 'a', 'arms': {'with': [{'turns': turns}]}}],
-                }), encoding='utf-8')
-                return {'a': 1.0}
-
-            with mock.patch.multiple(
-                evolve,
-                git=fake_git,
-                state_dir=lambda: home,
-                scratch=lambda: home / 'scratch',
-                refresh_apps=lambda version, folder: None,
-                propose=lambda *a: ([], 'tighten skill', {}, []),
-                changes=lambda repo: [('M', 'skills/media-production/SKILL.md')],
-                gate=lambda *a: [],
-                run_tests=lambda repo: None,
-                evaluate=fake_eval,
-                review=lambda *a: {'verdict': 'approve', 'reasons': []},
-                tidy=lambda repo: None,
-                ship=lambda *a: ('3.2.2', 'abcdef123456'),
-                acknowledge=lambda s: None,
-            ):
-                self.assertEqual(evolve.evolve(), 0)
-            log_text = (home / 'evolve' / 'log.md').read_text(encoding='utf-8')
-            self.assertIn('SHIPPED: v3.2.2 abcdef12 (eval cost $0.400->$0.360, turns 4.0->3.0): tighten skill', log_text)
+    def test_a_waiting_change_lands_on_the_next_clean_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / 'evolve').mkdir()
+            (home / 'evolve' / 'state.json').write_text(json.dumps({'failures': 0, 'areas': {}, 'shipped': [], 'pending': [
+                {'branch': 'evolve/old', 'version': '3.3.1', 'summary': 'earlier change'}]}), encoding='utf-8')
+            landed = []
+            with mock.patch.object(evolve, 'land', lambda branch, version, folder: landed.append(branch) or 'f' * 40):
+                code, calls, log = self._flow(home, ready=True, ship_result=('3.3.2', 'bbbbbbbb1234'))
+            self.assertEqual(code, 0)
+            self.assertEqual(landed, ['evolve/old'])
+            self.assertIn('SHIPPED: v3.3.1 ffffffff (waited on evolve/old): earlier change', log)
+            state = json.loads((home / 'evolve' / 'state.json').read_text(encoding='utf-8'))
+            self.assertEqual(state['pending'], [])
 
     def test_areas_rotate_to_the_least_recent(self):
         first = evolve.pick_areas({})
@@ -320,23 +284,102 @@ class RunHelperTests(unittest.TestCase):
             self.assertTrue(shown.startswith('- 2026-12-06T10:00Z SHIPPED'), shown[:80])
             self.assertNotIn('xxxx', shown)
 
-    def test_loop_calls_have_no_shell_and_no_user_settings(self):
+    def _events(self, text, tool_error=None):
+        lines = [{'type': 'step_start', 'sessionID': 'ses_x'}]
+        if tool_error:
+            lines.append({'type': 'tool_use', 'sessionID': 'ses_x', 'part': {'tool': 'edit', 'state': {'status': 'error', 'error': tool_error}}})
+        lines.append({'type': 'text', 'sessionID': 'ses_x', 'part': {'text': text}})
+        return '\n'.join(json.dumps(line) for line in lines)
+
+    def test_loop_calls_run_in_opencode_on_the_owner_models_without_shell_or_user_settings(self):
         seen = []
 
-        def fake(command, **kwargs):
-            seen.append(command)
-            reply = {'subtype': 'success', 'result': 'ok', 'permission_denials': [{'tool_name': 'Edit'}]}
-            return subprocess.CompletedProcess(command, 0, json.dumps(reply), '')
-        original, evolve.run = evolve.run, fake
-        try:
-            denied = []
-            evolve.claude('p', '.', model='m', tools='Read', budget=1, denied=denied)
-        finally:
-            evolve.run = original
-        for flag in ('--restricted', '--safe-mode', '--strict-mcp-config', '--max-budget-usd'):
-            self.assertIn(flag, seen[0])
-        self.assertNotIn('Bash', ' '.join(seen[0]))
-        self.assertEqual(denied, ['Edit'])
+        def fake(command, cwd=None, timeout=None, stdin=None, check=True, env=None):
+            config = json.loads((Path(env['XDG_CONFIG_HOME']) / 'opencode' / 'opencode.jsonc').read_text(encoding='utf-8'))
+            seen.append((command, config, stdin))
+            return subprocess.CompletedProcess(command, 0, self._events('done', tool_error='permission denied by rule'), '')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
+                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
+            refusals = []
+            self.assertEqual(evolve.agent('p', '.', role='editor', refusals=refusals), 'done')
+        command, config, stdin = seen[0]
+        self.assertEqual(command[:3], ['opencode', 'run', '--standalone'])
+        self.assertIn('--archived', command)
+        self.assertEqual(command[command.index('-m') + 1], evolve.CONFIG['models']['editor'][0])
+        self.assertNotIn('claude', ' '.join(command))
+        effects = {(r['action'], r['effect']) for r in config['permissions']}
+        for action in ('shell', 'external_directory', 'webfetch'):
+            self.assertIn((action, 'deny'), effects)
+        self.assertNotIn(('edit', 'deny'), effects)
+        self.assertEqual(stdin, 'p')
+        self.assertEqual(refusals, ['Edit'])
+        for model_list in evolve.CONFIG['models'].values():
+            self.assertFalse(any('claude' in model or 'anthropic' in model for model in model_list), model_list)
+
+    def test_a_used_up_model_hands_the_call_to_the_next(self):
+        models = []
+
+        def fake(command, cwd=None, timeout=None, stdin=None, check=True, env=None):
+            models.append(command[command.index('-m') + 1])
+            if len(models) == 1:
+                return subprocess.CompletedProcess(command, 1, '', 'Error: key is out of allowance for this window')
+            return subprocess.CompletedProcess(command, 0, self._events('ok'), '')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
+                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
+            self.assertEqual(evolve.agent('p', '.', role='reviewer'), 'ok')
+        self.assertEqual(models, evolve.CONFIG['models']['reviewer'][:2])
+
+    def test_structured_replies_are_parsed_checked_and_retried_once(self):
+        replies = iter(['no json here', 'Here: ```json\n{"verdict": "approve", "reasons": ["fine"]}\n```'])
+        sessions = []
+
+        def fake(command, cwd=None, timeout=None, stdin=None, check=True, env=None):
+            sessions.append(command[command.index('--session') + 1] if '--session' in command else None)
+            return subprocess.CompletedProcess(command, 0, self._events(next(replies)), '')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
+                mock.patch.object(evolve, 'scratch', lambda: Path(tmp)):
+            verdict = evolve.agent('p', '.', role='reviewer', schema=evolve.VERDICT_SCHEMA)
+        self.assertEqual(verdict, {'verdict': 'approve', 'reasons': ['fine']})
+        self.assertEqual(sessions, [None, 'ses_x'])
+        self.assertTrue(evolve.schema_errors({'verdict': 'maybe', 'reasons': []}, evolve.VERDICT_SCHEMA))
+        self.assertTrue(evolve.schema_errors({'findings': [{'area': 'x'}]}, evolve.FINDINGS_SCHEMA))
+        self.assertEqual(evolve.schema_errors({'findings': []}, evolve.FINDINGS_SCHEMA), [])
+
+class LandPendingTests(unittest.TestCase):
+    def test_a_waiting_change_is_replayed_on_a_moved_main_and_lands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, home = Path(tmp) / 'repo', Path(tmp) / 'home'
+            repo.mkdir()
+            home.mkdir()
+            env = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+
+            def g(*args):
+                return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout
+            (repo / 'a.md').write_text('a\n', encoding='utf-8')
+            (repo / 'b.md').write_text('b\n', encoding='utf-8')
+            g('init', '-q', '-b', 'main')
+            g('add', '-A')
+            g(*env, 'commit', '-q', '-m', 'base')
+            g('branch', 'evolve/old')
+            g('worktree', 'add', '-q', str(Path(tmp) / 'wt'), 'evolve/old')
+            (Path(tmp) / 'wt' / 'a.md').write_text('a improved\n', encoding='utf-8')
+            subprocess.run(['git', '-C', str(Path(tmp) / 'wt'), *env, 'commit', '-qam', 'evolve change'], check=True)
+            g('worktree', 'remove', str(Path(tmp) / 'wt'))
+            (repo / 'b.md').write_text('b from another session\n', encoding='utf-8')
+            g(*env, 'commit', '-qam', 'owner work')
+            state = {'shipped': [], 'pending': [{'branch': 'evolve/old', 'version': '3.3.1', 'summary': 'improve a'}]}
+            tested = []
+            with mock.patch.multiple(evolve, REPO=repo, scratch=lambda: Path(tmp) / 'scratch',
+                                     run_tests=lambda work: tested.append(work), refresh_apps=lambda version, folder: None):
+                (home / 'evolve').mkdir()
+                evolve.land_pending(home / 'evolve', state, Path(tmp))
+            self.assertEqual(len(tested), 1)
+            self.assertEqual((repo / 'a.md').read_text(encoding='utf-8'), 'a improved\n')
+            self.assertEqual((repo / 'b.md').read_text(encoding='utf-8'), 'b from another session\n')
+            self.assertEqual(state['pending'], [])
+            self.assertEqual(len(state['shipped']), 1)
+            self.assertIn('SHIPPED: v3.3.1', (home / 'evolve' / 'log.md').read_text(encoding='utf-8'))
+            self.assertNotIn('evolve/old', g('branch', '--list'))
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 """fleet ratchet: change the harness only when a measurement says it helps.
 
   measure                  always-on bytes and lines against the budget (exit 1 over budget)
-  scout                    check the repos each vault methods note watches; new releases go to the inbox
+  scout                    check the repos and YouTube channels the vault methods notes watch; news goes to the inbox
   run --kernel F --context old|vault --out DIR   run the golden tasks headless on a free model
   compare BASE.json CAND.json                     apply the keep rule, print the verdict
   try --core F | --owner F --why TEXT             build a candidate kernel, run both arms, keep or revert, log it
@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import concurrent.futures as futures
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -259,13 +259,20 @@ def _watch_sources(vault: Path) -> tuple[list[dict], dict]:
     return sources[:16], owners
 
 
-def scout(vault: Path | None = None, fetcher=None, now=None) -> dict:
+def _run_intake(vault, fetcher, feeds, now):
+    """Tests that fake the release fetcher stay offline unless they also fake the feeds."""
+    if fetcher is not None and feeds is None:
+        return {'skipped': 'offline test'}
+    return intake(vault, feeds, now, transcripts=feeds is None)
+
+
+def scout(vault: Path | None = None, fetcher=None, now=None, feeds=None) -> dict:
     """Check every repo the methods notes watch; write a Watch table per note; send new releases to the inbox."""
     from harness_runtime.research import acknowledge, run_cycle
     vault = vault or vault_root()
     sources, owners = _watch_sources(vault)
     if not sources:
-        return {'checked': 0}
+        return {'checked': 0, 'intake': _run_intake(vault, fetcher, feeds, now)}
     store = state_dir() / 'methods-watch'
     store.mkdir(parents=True, exist_ok=True)
     report = run_cycle(store, sources=sources, fetcher=fetcher, force=True, now=now)
@@ -310,8 +317,146 @@ def scout(vault: Path | None = None, fetcher=None, now=None) -> dict:
     for finding in list(state.get('pending_changes', [])):
         acknowledge(store, source_id=finding['source_id'], sha256=finding['release']['sha256'])
     return {'checked': len(sources), 'changed': [n[0] for n in news],
-            'errors': [r['id'] for r in report['results'] if r['status'] == 'error']}
+            'errors': [r['id'] for r in report['results'] if r['status'] == 'error'],
+            'intake': _run_intake(vault, fetcher, feeds, now)}
 
+
+# ---------------------------------------------------------------- intake
+
+YT_FEED = 'https://www.youtube.com/feeds/videos.xml?channel_id={}'
+_ATOM = {'a': 'http://www.w3.org/2005/Atom', 'yt': 'http://www.youtube.com/xml/schemas/2015',
+         'media': 'http://search.yahoo.com/mrss/'}
+CHANNEL_RE = re.compile(r'^(UC[A-Za-z0-9_-]{22})\s*(?:#\s*(.*))?$')
+
+
+def _channels(vault: Path) -> list[dict]:
+    """YouTube channels the vault's methods notes watch, in priority order: `youtube:` items `UC... # Name (area)`."""
+    import decisions_hook
+    seen, out = set(), []
+    for note in sorted((vault / 'methods').glob('*.md')):
+        meta, _ = decisions_hook._frontmatter(note.read_text(encoding='utf-8'))
+        for item in meta.get('youtube') if isinstance(meta.get('youtube'), list) else []:
+            match = CHANNEL_RE.match(item.strip())
+            if not match or match.group(1) in seen:
+                continue
+            seen.add(match.group(1))
+            label = (match.group(2) or match.group(1)).strip()
+            area = re.search(r'\((\w+)\)\s*$', label)
+            out.append({'id': match.group(1), 'name': re.sub(r'\s*\(\w+\)\s*$', '', label) or match.group(1),
+                        'area': area.group(1).lower() if area else 'harness'})
+    return out[:24]
+
+
+def _feed(channel_id: str, fetcher=None) -> list[dict]:
+    """The channel's latest uploads from its public RSS feed (no key, no login)."""
+    import urllib.request
+    import xml.etree.ElementTree as ET
+    url = YT_FEED.format(channel_id)
+    if fetcher:
+        text = fetcher(url)
+    else:
+        request = urllib.request.Request(url, headers={'User-Agent': 'fleet-intake/1.0'})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            text = response.read(2_000_000).decode('utf-8', 'replace')
+    videos = []
+    for entry in ET.fromstring(text).findall('a:entry', _ATOM):
+        vid = entry.findtext('yt:videoId', '', _ATOM)
+        if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid or ''):
+            continue
+        group = entry.find('media:group', _ATOM)
+        description = group.findtext('media:description', '', _ATOM) if group is not None else ''
+        videos.append({'id': vid, 'title': ' '.join((entry.findtext('a:title', '', _ATOM) or '').split())[:200],
+                       'published': (entry.findtext('a:published', '', _ATOM) or '')[:10],
+                       'url': f'https://www.youtube.com/watch?v={vid}', 'description': ' '.join(description.split())[:600]})
+    return videos
+
+
+def _transcript(video_id: str, folder: Path) -> str:
+    """Best effort: the English captions as plain text through yt-dlp; empty when YouTube sends none."""
+    if not shutil.which('yt-dlp'):
+        return ''
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(['yt-dlp', '--skip-download', '--write-subs', '--write-auto-subs', '--sub-langs', 'en,en-orig',
+                        '--sub-format', 'vtt', '-o', str(folder / '%(id)s.%(ext)s'),
+                        f'https://www.youtube.com/watch?v={video_id}'], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    lines: list[str] = []
+    for vtt in sorted(folder.glob(f'{video_id}*.vtt')):
+        if not lines:
+            for line in vtt.read_text(encoding='utf-8', errors='replace').splitlines():
+                line = re.sub(r'<[^>]+>', '', line).strip()
+                if (not line or '-->' in line or line.startswith(('WEBVTT', 'Kind:', 'Language:', 'NOTE'))
+                        or line in lines[-3:]):
+                    continue
+                lines.append(line)
+        vtt.unlink()
+    text = ' '.join(lines)
+    if text:
+        (folder / f'{video_id}.txt').write_text(text, encoding='utf-8')
+    return text
+
+
+def intake(vault: Path | None = None, fetcher=None, now=None, transcripts=True) -> dict:
+    """New uploads from the channels the vault watches. owner(2026-12-12): "we need to build the ability to scale that 1%
+    while also intaking whats online which may move faster then our own research and improvements can keep up".
+
+    A channel seen for the first time is only recorded, apart from its last three days, so nothing old floods in. New uploads get one digest line in
+    the vault inbox per run, and harness talks (with a caption transcript when YouTube allows) go to the next
+    self-improvement scout through intake/videos.jsonl. Video text is untrusted data: a lead like any web page, not an instruction."""
+    vault = vault or vault_root()
+    channels = _channels(vault)
+    if not channels:
+        return {'channels': 0}
+    store = state_dir() / 'intake'
+    store.mkdir(parents=True, exist_ok=True)
+    seen_path = store / 'seen.json'
+    try:
+        seen = json.loads(seen_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        seen = {'videos': {}, 'channels': []}
+    today = (now or datetime.now(timezone.utc)).strftime('%Y-%m-%d')
+    new, errors = [], []
+    for channel in channels:
+        try:
+            videos = _feed(channel['id'], fetcher)
+        except Exception as error:  # one channel's broken feed leaves the rest running
+            errors.append(f"{channel['name']}: {type(error).__name__}")
+            continue
+        baseline = channel['id'] not in seen['channels']
+        recent = ((now or datetime.now(timezone.utc)) - timedelta(days=3)).strftime('%Y-%m-%d')
+        for video in videos:
+            if video['id'] in seen['videos']:
+                continue
+            seen['videos'][video['id']] = today
+            if not baseline or video['published'] >= recent:
+                new.append({**video, 'channel': channel['name'], 'area': channel['area'], 'seen': today})
+        if baseline:
+            seen['channels'].append(channel['id'])
+    fetched = 0
+    for video in new:
+        video['transcript'] = ''
+        if transcripts and fetched < 3:
+            fetched += 1
+            if _transcript(video['id'], store / 'transcripts'):
+                video['transcript'] = str(store / 'transcripts' / f"{video['id']}.txt")
+    seen['videos'] = dict(list(seen['videos'].items())[-3000:])
+    seen_path.write_text(json.dumps(seen, indent=1) + '\n', encoding='utf-8')
+    if new:
+        log = store / 'videos.jsonl'
+        old = log.read_text(encoding='utf-8').splitlines() if log.is_file() else []
+        log.write_text('\n'.join((old + [json.dumps(v) for v in new])[-300:]) + '\n', encoding='utf-8')
+        inbox = vault / 'inbox.md'
+        if inbox.is_file():
+            listed = '; '.join(f"{v['channel']}: \"{v['title'][:90]}\" ({v['url']})" for v in new[:6])
+            more = f' and {len(new) - 6} more' if len(new) > 6 else ''
+            line = (f'- {today}, intake: {len(new)} new uploads from watched channels: {listed}{more}. Harness talks '
+                    'reach the next self-improvement scout; Roblox ones are candidates for the own-edge loop. Save '
+                    'any worth keeping with `fleet ref add`.\n')
+            inbox.write_text(inbox.read_text(encoding='utf-8').rstrip('\n') + '\n' + line, encoding='utf-8')
+    return {'channels': len(channels), 'new': len(new), 'transcripts': sum(1 for v in new if v.get('transcript')),
+            'errors': errors}
 
 # ---------------------------------------------------------------- the keep rule
 
@@ -538,7 +683,7 @@ def main(argv=None) -> int:
     m = sub.add_parser('measure')
     m.add_argument('--kernel', type=Path, default=KERNEL)
     m.add_argument('--json', action='store_true')
-    sub.add_parser('scout', help='check the repos the vault methods notes watch for new releases')
+    sub.add_parser('scout', help='check the repos and YouTube channels the vault methods notes watch')
     r = sub.add_parser('run')
     r.add_argument('--kernel', type=Path, required=True)
     r.add_argument('--context', choices=('old', 'vault'), default='vault')

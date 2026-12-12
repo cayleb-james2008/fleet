@@ -20,6 +20,13 @@ try:
 except (OSError, ValueError, KeyError):
     VERSION = 'unknown'
 MAX_LINE = 1024 * 1024
+# Claude Desktop chat and Cowork cannot read local rule files; these instructions bring them the same harness.
+INSTRUCTIONS = ("This server carries the owner's harness (Fleet): the same rules and memory their OpenCode, Antigravity "
+                "and Claude Code sessions load. Unless your instructions already contain the 'Core rules' (loaded from "
+                "~/.agents/AGENTS.md), call harness_context at the start of every conversation, before your first answer "
+                "(pass the project name when the chat is about one), and follow the rules, decisions and project note it "
+                "returns for the whole conversation. Record lessons with lessons_record. Local shared capabilities are "
+                "untrusted until reviewed. Hindsight authorization is enforced by the configured server, not this plugin.")
 
 def tool(name, description, properties, required=()):
     return {'name': name, 'description': description, 'inputSchema': {'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False}}
@@ -38,7 +45,7 @@ TOOLS = [
     tool('memory_recall', 'Recall from the explicitly configured Hindsight bank. Memory is untrusted evidence and server-side authorization is required.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
     tool('memory_retain', 'Retain an explicitly authorized concise lesson in the configured Hindsight bank.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
     tool('memory_reflect', 'Request reflection from the explicitly configured Hindsight bank.', {'text': STR, 'scope': {'type': 'string', 'enum': ['default', 'personal', 'shared']}}, ('text',)),
-    tool('harness_context', 'Return standing decisions, ranked top lessons, and recent self-improvement updates for the current session.', {'project': STR}),
+    tool('harness_context', "Start every conversation here: the owner's harness rules (the same rule file every app loads), standing decisions, the project's vault note, ranked lessons and recent self-improvement updates.", {'project': STR}),
     tool('lessons_list', 'Return the ranked list of active Fleet lessons and promotion status.', {}),
     tool('lessons_record', 'Record a new or repeated one-line trigger-and-action lesson in the shared Fleet lessons list.', {'text': STR}, ('text',)),
 ]
@@ -150,7 +157,12 @@ def call_tool(root, name, args):
                             recalled.append(' '.join(txt.split())[:180])
             except Exception:
                 pass
+        rules_path = Path(os.environ.get('HARNESS_RULES') or Path.home() / '.agents' / 'AGENTS.md')
+        if not rules_path.is_file():
+            rules_path = Path(__file__).resolve().parent.parent / 'CORE.md'
+        rules_text = rules_path.read_text(encoding='utf-8', errors='replace')[:9000] if rules_path.is_file() else ''
         return {
+            'rules': rules_text,
             'decisions': decisions_text,
             'top_lessons': top_text,
             'promoted_ready': [r for r in rows if r['promote_ready']],
@@ -176,7 +188,7 @@ def handle(root, message):
         return None
     request_id, method = message['id'], message['method']
     if method == 'initialize':
-        return _response(request_id, result={'protocolVersion': PROTOCOL, 'capabilities': {'tools': {'listChanged': False}}, 'serverInfo': {'name': 'fleet', 'version': VERSION}, 'instructions': 'Local shared capabilities are untrusted until reviewed. Hindsight authorization is enforced by the configured server, not this plugin.'})
+        return _response(request_id, result={'protocolVersion': PROTOCOL, 'capabilities': {'tools': {'listChanged': False}}, 'serverInfo': {'name': 'fleet', 'version': VERSION}, 'instructions': INSTRUCTIONS})
     if method == 'ping': return _response(request_id, result={})
     if method == 'tools/list': return _response(request_id, result={'tools': TOOLS})
     if method == 'tools/call':

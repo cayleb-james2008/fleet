@@ -34,6 +34,8 @@ def parser():
     ratchet.add_argument('ratchet_args', nargs=argparse.REMAINDER, help='measure | run | compare | try')
     evo = commands.add_parser('evolve', help='Inspect or run the recursive self-improvement loop')
     evo.add_argument('evolve_args', nargs=argparse.REMAINDER, help='status | run | rollback | install-timer')
+    guard = commands.add_parser('guard', help='Prove every app still starts on the same rules, memory and skills; repair drift')
+    guard.add_argument('guard_args', nargs=argparse.REMAINDER, help='run [--no-live] | status | install-timer')
     ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
     ui.add_argument('ui_args', nargs=argparse.REMAINDER, help='Arguments forwarded to fleet_pane/main.mjs')
     research = commands.add_parser('research', help='Check upstream sources or run the maintenance worker')
@@ -99,6 +101,8 @@ def main(argv=None):
             return subprocess.run([sys.executable, str(here / 'scripts' / 'ratchet.py'), *(args.ratchet_args or ['measure'])]).returncode
         if args.command == 'evolve':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'evolve.py'), *args.evolve_args]).returncode
+        if args.command == 'guard':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'guard.py'), *(args.guard_args or ['status'])]).returncode
         if args.command in ('status', 'setup'):
             script = 'status.py' if args.command == 'status' else 'install.py'
             return subprocess.run([sys.executable, str(here / 'scripts' / script)]).returncode
