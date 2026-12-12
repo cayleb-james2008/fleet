@@ -175,7 +175,14 @@ def checks():
     shared_dir = where['shared_skills']
     shared_names = sorted(p.name for p in shared_dir.iterdir() if (p / 'SKILL.md').is_file() and p.name not in skills) \
         if shared_dir.is_dir() else []
-    missing = {app: [n for n in shared_names if not (where[app] / 'skills' / n / 'SKILL.md').is_file()]
+    def switched_off(app):
+        if app != 'antigravity':
+            return set()
+        try:
+            return set(json.loads(read(where[app] / 'skills.json') or '{}').get('exclude', []))
+        except (ValueError, AttributeError):
+            return set()
+    missing = {app: [n for n in shared_names if n not in switched_off(app) and not (where[app] / 'skills' / n / 'SKILL.md').is_file()]
                for app in ('claude', 'antigravity') if present[app]}
     gaps = {app: names for app, names in missing.items() if names}
     yield 'skills', not gaps, (f'{len(shared_names)} shared skills reach every app from {shared_dir}' if not gaps else

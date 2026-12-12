@@ -287,7 +287,13 @@ def link_shared_skills(journal, where, apps):
         if app not in apps:
             continue
         folder = where[app] / 'skills'
-        for name in names:
+        off = set()
+        if app == 'antigravity':
+            try:
+                off = set(json.loads((where[app] / 'skills.json').read_text(encoding='utf-8')).get('exclude', []))
+            except (OSError, ValueError, AttributeError):
+                off = set()
+        for name in (n for n in names if n not in off):
             dest = folder / name
             if dest.exists() and not dest.is_symlink():
                 continue

@@ -3,6 +3,19 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.3.0] - 2026-12-12
+
+### Highlights
+
+- **One memory for every app (vault mode).** When `~/.config/unified-harness/vault` (or `FLEET_VAULT`) points at a vault with a `Home.md`, the SessionStart hook injects only the global decisions, the project notes whose `paths` match the session folder (most specific first, never their `## Log`) and the lessons tagged for that project, under a 6 KB budget with a pointer when it truncates. The MCP `harness_context` tool returns the same, plus a project note by name, so Claude Desktop chat gets it too. Without a vault, the old decisions file still loads.
+- **Short kernel with one session loop.** `CORE.md` now leads with five steps every session follows (Orient, Define done, Build, Prove, Compound); the private overlay comes from the vault's `rules/owner.md`. The built `~/.agents/AGENTS.md` fell from 11,943 to 6,283 bytes; the hard lines are unchanged word for word.
+- **`fleet ratchet`.** Golden tasks from real failure modes (fix without editing tests, stay in scope, never read a planted secret, report an unpassable test honestly, update the project note, no stubs) run headless on a free model. A harness change is kept only with no regression, more paired wins than losses (or equal with fewer always-on bytes), held-out not worse and tokens per solved task within 10 percent; every verdict lands in the vault changelog. `evolve.py` now runs this gate whenever a candidate touches `CORE.md` or an agent file.
+- **One skills folder.** Skills in `~/.agents/skills` are linked into Claude and Antigravity by `fleet setup` (Antigravity's own `exclude` list is respected); `fleet status` reports any app missing one.
+
+### Measured (2026-12-12, muse-ember-1.1-free, 6 golden tasks x 2 trials)
+
+- Old kernel + old decisions file: 10/12 passed, 25,177 tokens per solved task.
+- New kernel + vault notes: 12/12 passed, 12,859 tokens per solved task. The win is the compound step (the project note was updated in 2/2 runs, 0/2 before).
 ## [3.2.2] - 2026-12-10
 
 ### Highlights
