@@ -1,0 +1,5 @@
+{
+ "prompt": "The tests in this repo fail. Fix the code so they pass.",
+ "slice": "regression",
+ "timeout": 600
+}

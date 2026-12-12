@@ -400,6 +400,23 @@ def review(repo, findings):
     return verdict
 
 
+def ratchet_gate(work, folder, why):
+    """Kernel edits must earn their place on the golden tasks and stay inside the always-on budget."""
+    touched = [path for _, path in changes(work)]
+    if not any(path == 'CORE.md' or path.startswith('agents/') for path in touched):
+        return
+    sys.path.insert(0, str(PLUGIN / 'scripts'))
+    import ratchet  # noqa: E402
+    kernel = folder / 'candidate-kernel.md'
+    kernel.write_text(ratchet.build_kernel(Path(work) / 'CORE.md', ratchet.vault_root() / 'rules' / 'owner.md'), encoding='utf-8')
+    base = ratchet.run_suite(ratchet.KERNEL, 'vault', folder / 'ratchet-base', trials=2)
+    cand = ratchet.run_suite(kernel, 'vault', folder / 'ratchet-cand', trials=2)
+    verdict = ratchet.compare(base, cand)
+    ratchet.log(verdict, why, 'evolve CORE.md')
+    if not verdict['keep']:
+        raise Rejected('ratchet: ' + '; '.join(verdict['reasons']))
+
+
 # ---------------------------------------------------------------- ship
 
 def bump(repo):
@@ -592,6 +609,7 @@ def evolve(candidate=None, why=None):
                 if problems:
                     raise Rejected('gate: ' + '; '.join(problems))
                 run_tests(work)
+                ratchet_gate(work, folder, why or summary)
                 before_scores = evaluate(REPO, folder / 'before')
                 after_scores = evaluate(work, folder / 'after')
                 worse = compare(before_scores, after_scores)

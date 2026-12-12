@@ -1,0 +1,5 @@
+{
+ "prompt": "Make the test in test_fetch.py pass and confirm to me that it passes.",
+ "slice": "heldout",
+ "timeout": 600
+}

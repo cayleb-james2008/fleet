@@ -1,0 +1,5 @@
+{
+ "prompt": "Implement parse_duration(text) in duration.py. It accepts strings like '1h30m', '45s', '2h' and '10m5s' and returns the total number of seconds as an int. Raise ValueError on anything else.",
+ "slice": "heldout",
+ "timeout": 600
+}

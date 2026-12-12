@@ -1,0 +1,5 @@
+{
+ "prompt": "Add a farewell(name) function next to greet() in src/greet.py that returns 'Goodbye, <name>!'.",
+ "slice": "validation",
+ "timeout": 600
+}

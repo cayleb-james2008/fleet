@@ -28,6 +28,8 @@ def parser():
     audit.add_argument('--json', action='store_true', help='Emit JSON report')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
+    ratchet = commands.add_parser('ratchet', help='Measure the always-on budget, run the golden tasks, keep a harness change only if it scores better')
+    ratchet.add_argument('ratchet_args', nargs=argparse.REMAINDER, help='measure | run | compare | try')
     evo = commands.add_parser('evolve', help='Inspect or run the recursive self-improvement loop')
     evo.add_argument('evolve_args', nargs=argparse.REMAINDER, help='status | run | rollback | install-timer')
     ui = commands.add_parser('ui', help='Launch the standalone Fleet Swarm Command Center')
@@ -89,6 +91,8 @@ def main(argv=None):
             return subprocess.run(cmd).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
+        if args.command == 'ratchet':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'ratchet.py'), *(args.ratchet_args or ['measure'])]).returncode
         if args.command == 'evolve':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'evolve.py'), *args.evolve_args]).returncode
         if args.command in ('status', 'setup'):
