@@ -24,14 +24,14 @@ def state_dir():
 def vault_root():
     """The user's vault: plain Markdown memory shared by every agent app.
 
-    FLEET_VAULT wins; an explicit HARNESS_HOME store uses its own vault folder;
+    FLEET_VAULT wins; an explicit HARNESS_HOME, HARNESS_DECISIONS or HARNESS_LESSONS keeps that store's own vault folder;
     then the first line of <config>/unified-harness/vault; then <state_dir>/vault. The folder may not exist (callers fall back).
     """
     override = os.environ.get('FLEET_VAULT')
     if override:
         return Path(override).expanduser()
-    if os.environ.get('HARNESS_HOME'):
-        return state_dir() / 'vault'
+    if any(os.environ.get(name) for name in ('HARNESS_HOME', 'HARNESS_DECISIONS', 'HARNESS_LESSONS')):
+        return state_dir() / 'vault'  # an explicit store or file override keeps its own sources
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     pointer = config / 'unified-harness' / 'vault'
     try:

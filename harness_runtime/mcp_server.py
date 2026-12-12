@@ -113,7 +113,10 @@ def call_tool(root, name, args):
         decisions_path = Path(os.environ.get('HARNESS_DECISIONS') or (base / 'decisions.md'))
         decisions_text = decisions_path.read_text(encoding='utf-8')[:6000] if decisions_path.is_file() else ''
         import decisions_hook as hook_mod  # noqa: E402
-        vault = hook_mod._vault_root()
+        from .core import state_dir, vault_root
+        explicit_store = Path(root).resolve() != state_dir().resolve() and not os.environ.get('FLEET_VAULT')
+        vault = (Path(root) / 'vault') if explicit_store else vault_root()
+        vault = vault if (vault / 'Home.md').is_file() else None
         project_note = ''
         if vault is not None:
             try:

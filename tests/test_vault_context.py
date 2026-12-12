@@ -104,6 +104,23 @@ class VaultContextTest(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertIn('NEW-L', target.read_text(encoding='utf-8'))
 
+    def test_mcp_harness_context_reads_the_vault(self):
+        from harness_runtime import mcp_server
+        env = dict(os.environ)
+        try:
+            os.environ['FLEET_VAULT'] = str(self.vault)
+            os.environ['HARNESS_NO_HINDSIGHT'] = '1'
+            for name in ('HARNESS_DECISIONS', 'HARNESS_LESSONS', 'HARNESS_HOME'):
+                os.environ.pop(name, None)
+            ctx = mcp_server.call_tool(str(Path(self.tmp.name) / 'state'), 'harness_context', {'project': 'game'})
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
+        self.assertIn('GLOBAL-RULE-1', ctx['decisions'])
+        self.assertNotIn('GLOBAL-LOG-ONLY', ctx['decisions'])
+        self.assertIn('GAME-NOW', ctx['project_note'])
+        self.assertNotIn('old history line', ctx['project_note'])
+
 
 if __name__ == '__main__':
     unittest.main()
