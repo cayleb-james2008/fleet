@@ -46,6 +46,9 @@ TARGETS = [
     (HOME / "Work" / "shared-workflows" / "unified-harness" / "CORE.md", "pointer", 1500),
 ]
 
+# Fleet's own code that injects text into sessions or decides keep-or-revert: new gate lines here need an origin too.
+FLEET = Path(__file__).resolve().parent.parent
+CODE_GATES = [FLEET / "CORE.md", FLEET / "scripts" / "decisions_hook.py", FLEET / "scripts" / "ratchet.py"]
 # Active adapter targets: (target, adapter source)
 ADAPTERS = [
     (HOME / "AGENTS.md", HOME / "Work/shared-workflows/unified-harness/adapters/home-agents.md"),
@@ -82,8 +85,11 @@ def gate_hashes(paths):
             end = text.find("\n---\n", 4)
             if end != -1:
                 text = "\n" * text[: end + 5].count("\n") + text[end + 5 :]
-        for n, line in enumerate(text.splitlines(), 1):
+        lines_all = text.splitlines()
+        for n, line in enumerate(lines_all, 1):
             if not GATE_RE.search(line) or line.lstrip().startswith(("#", "//", "<!--")):
+                continue
+            if n >= 2 and TAG_RE.search(lines_all[n - 2]):
                 continue
             if re.match(r"^\s*-?\s*(action|resource|effect|permissions):", line):
                 continue
@@ -161,7 +167,7 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     known_perms = set(baseline.get("permission_entries", []))
 
     # 3. gate provenance
-    scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")]
+    scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")] + CODE_GATES
     gates, gate_text = gate_hashes(scan)
     untagged = [gate_text[h] for h in gates if h not in known_gates and not TAG_RE.search(gate_text[h])]
     report["new_untagged_gates"] = untagged

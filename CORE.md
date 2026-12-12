@@ -3,9 +3,10 @@
 Host safety and the user's direct words come first. The session header names the vault and project note.
 
 ## Every session
+<!-- owner(2026-12-12): "a set couple steps to follow for each session" -->
 1. Orient: read the project note (Now, Status, Next) and the matching lessons. What the vault settles is settled.
 2. Define done: write the end state as runnable checks and see the key one fail first.
-3. Build: the whole job at full effort; smallest complete change, reusing what exists; independent parts in parallel. No check-ins: stop only for a Hard line or a product decision the files cannot answer.
+3. Build: the whole job at full effort; smallest complete change, reusing what exists; independent parts in parallel. Stop only for a Hard line or a product decision the files cannot answer.
 4. Prove: run it the way the user will. Substantive work gets a fresh-context reviewer who sees only the ask and the result; reproduce findings first.
 5. Compound: update the project note (Status, Next, new decisions in the user's words, dated); harness friction goes on one line, with evidence, in the vault `inbox.md` for `fleet ratchet`.
 
@@ -17,7 +18,7 @@ Host safety and the user's direct words come first. The session header names the
 - Delegating: quote the ask word for word; verify proof first. A bare "done" is no proof; escalate a worker that stalls twice with notes.
 
 ## Skills
-Multi-step work: `build-and-verify`. Web UI: `modern-web-guidance` first. Harness and lessons: `memory-and-improvement`. Project skills: see the project note.
+Multi-step work: `build-and-verify`. Web UI: `modern-web-guidance`, then `house-frontend` (screens) or `ultra-design` (sites). Harness and lessons: `memory-and-improvement`. Others load by their description.
 
 ## Hard lines
 

@@ -197,13 +197,23 @@ def _game_preset(cwd: Path | None) -> str | None:
                 return f'GAME PRODUCTION PRESET ({root}; source {path}; overrides conflicting default and historical recalled art and game guidance):\n\n{text}'
         except OSError:
             pass
+        # proposed(mahoraga, 2026-12-10): a missing preset is said out loud, never skipped silently
         return f'GAME PRESET MISSING: {path}. Do not generate or add game content until the preset is restored.'
     return None
 
 
 # ---------------------------------------------------------------- vault mode
 
-INJECT_BUDGET = 6000  # bytes for header + global decisions + project notes + lessons
+# proposed(mahoraga, 2026-12-12), for the owner's "every session in the future just be as simple as possible":
+# bytes for the header, global decisions, project notes, lessons and any app note (the OpenCode pane line).
+# The notes stay whole on disk and a cut says where to read on.
+INJECT_BUDGET = 6000
+LESSONS_SHARE = 1200
+PANE_NOTE = (
+    "FLEET WATCH PANE (owner, 2026-12-09): before substantive work, open "
+    "http://127.0.0.1:18430/?conversationId=<root-id> beside the chat (root id: $OPENCODE_SESSION_ID; "
+    "run `fleet ui` if /api/health is down) and check it shows this session. If the browser is unavailable, say so once."
+)
 LESSON_TAG_RE = re.compile(r"^\[([a-z0-9-]+)\]\s+")
 
 
@@ -289,13 +299,30 @@ def _vault_lessons(text: str, names: set[str], limit: int = 8) -> str:
     return "\n".join(keep)
 
 
+def _fit(text: str, budget: int, marker: str) -> str:
+    """Keep whole lines while they fit; end with the marker when something was cut."""
+    if len(text.encode()) <= budget:
+        return text
+    room = budget - len(marker.encode()) - 1
+    kept, used = [], 0
+    for line in text.splitlines():
+        size = len(line.encode()) + 1
+        if used + size > room:
+            break
+        kept.append(line)
+        used += size
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept + [marker]) if len(kept) > 1 else ""
+
+
 def _short(path: Path) -> str:
     home = str(Path.home())
     text = str(path)
     return "~" + text[len(home):] if text.startswith(home) else text
 
 
-def build_vault_context(vault: Path, payload: dict) -> str:
+def build_vault_context(vault: Path, payload: dict, reserve: int = 0) -> str:
     cwd = _extract_cwd(payload)
     notes = _matching_notes(vault, cwd)
     names = {name for name, *_ in notes}
@@ -310,29 +337,33 @@ def build_vault_context(vault: Path, payload: dict) -> str:
         _, body = _frontmatter((vault / "decisions.md").read_text(encoding="utf-8"))
         now = _now_section(body)
         if now:
+            # owner(2026-12-09): "never re-ask an approval or a settled fact" (vault decisions.md)
             parts.append("GLOBAL DECISIONS (settled; act on them, never re-ask):\n" + now)
     except OSError:
         pass
-    budget = INJECT_BUDGET - sum(len(p.encode()) for p in parts)
-    for name, note, _, body in notes:
-        text = _above_log(body)
-        block = f"PROJECT NOTE {name} ({_short(note)}):\n{text}"
-        if len(block.encode()) > budget:
-            room = max(0, budget - 200)
-            block = block.encode()[:room].decode("utf-8", "ignore").rstrip() + f"\n[truncated: read the rest in {_short(note)}]"
-        parts.append(block)
-        budget -= len(block.encode())
     lessons_path = vault / "lessons.md"
     try:
         lessons_text = lessons_path.read_text(encoding="utf-8")
     except OSError:
         lessons_text = ""
     picked = _vault_lessons(lessons_text, names)
-    if picked and budget > 300:
-        block = "LESSONS (ranked; apply the ones that fit, and put them in worker briefs):\n" + picked
-        if len(block.encode()) > budget:
-            block = block.encode()[: budget - 60].decode("utf-8", "ignore").rsplit("\n", 1)[0] + f"\n[more in {_short(lessons_path)}]"
+    lessons_block = ""
+    if picked:
+        lessons_block = _fit("LESSONS (ranked; apply the ones that fit, and put them in worker briefs):\n" + picked,
+                             LESSONS_SHARE, f"[more in {_short(lessons_path)}]")
+    budget = INJECT_BUDGET - reserve - sum(len(p.encode()) + 2 for p in parts) - (len(lessons_block.encode()) + 2 if lessons_block else 0)
+    for name, note, _, body in notes:
+        block = _fit(f"PROJECT NOTE {name} ({_short(note)}):\n{_above_log(body)}", budget,
+                     f"[cut to fit: read the rest of {_short(note)}]")
+        if not block:
+            block = f"PROJECT NOTE {name}: read {_short(note)} (no room left to inline it)."
+            parts.append(block)
+            budget -= len(block.encode()) + 2
+            continue
         parts.append(block)
+        budget -= len(block.encode()) + 2
+    if lessons_block:
+        parts.append(lessons_block)
     promo = _promote_notice(lessons_text) if lessons_text else None
     if promo and budget - len(promo.encode()) > 0:
         parts.append(promo)
@@ -344,6 +375,7 @@ def build_vault_context(vault: Path, payload: dict) -> str:
                 text = path.read_text(encoding="utf-8").strip()
                 parts.append(f"GAME PRODUCTION PRESET ({_short(path)}; overrides conflicting default and historical recalled art and game guidance):\n\n{text}")
             except OSError:
+                # proposed(mahoraga, 2026-12-10), kept from the pre-vault hook: a missing preset is said out loud
                 parts.append(f"GAME PRESET MISSING: {_short(path)}. Do not generate or add game content until the preset is restored.")
             break
     if os.environ.get("HARNESS_SESSION_RECALL") == "1":
@@ -352,11 +384,11 @@ def build_vault_context(vault: Path, payload: dict) -> str:
             parts.append(recalled)
     return "\n\n".join(parts)
 
-def build_context(payload: dict | None = None) -> str:
+def build_context(payload: dict | None = None, reserve: int = 0) -> str:
     payload = payload or {}
     vault = _vault_root()
     if vault is not None:
-        return build_vault_context(vault, payload)
+        return build_vault_context(vault, payload, reserve)
     parts: list[str] = []
     lessons_text = ""
     for variable, name, head in SOURCES:
@@ -418,15 +450,7 @@ def format_output(context: str, fmt: str) -> str:
     if fmt == "opencode":
         if not context:
             return "{}"
-        pane = (
-            "\n\nFLEET WATCH PANE (owner, 2026-12-09): before substantive work, open the Fleet UI "
-            "beside this chat focused on THIS session so progress is watchable. Ensure "
-            "http://127.0.0.1:18430/api/health is ok (start `fleet ui` in the background if it is "
-            "down), take this session's root id from $OPENCODE_SESSION_ID (or the session-current "
-            "API), and open http://127.0.0.1:18430/?conversationId=<root-id>. Verify it resolves "
-            "to this session, not the latest swarm. If the browser is unavailable, say so once "
-            "and continue."
-        )
+        pane = "\n\n" + PANE_NOTE
         return json.dumps({"context": context + pane})
     raise ValueError(f"Unsupported format: {fmt}")
 
@@ -441,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     payload = _read_stdin_payload()
-    context = build_context(payload)
+    context = build_context(payload, reserve=len(PANE_NOTE.encode()) + 2 if args.format == "opencode" else 0)
     out = format_output(context, args.format)
     if out:
         print(out)

@@ -59,6 +59,28 @@ class StatusTests(unittest.TestCase):
         self.assertNotIn('skill links missing', out)
         self.assertIn('Run `fleet setup` only from the checkout you want installed.', out)
 
+    def test_shared_skills_report_a_missing_link_and_a_drifted_copy(self):
+        self.env['PATH'] = f'{self.bin}:{self.home}/.local/bin'  # only the apps this test creates
+        shared = self.home / '.agents' / 'skills' / 'demo-skill'
+        shared.mkdir(parents=True)
+        (shared / 'SKILL.md').write_text('---\nname: demo-skill\ndescription: demo\n---\nbody\n', encoding='utf-8')
+        claude_bin = self.bin / 'claude'
+        claude_bin.write_text(FAKE)
+        claude_bin.chmod(0o755)
+        (self.home / '.claude').mkdir()
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'skills\s+MISSING\s+claude lacks demo-skill')
+        copy = self.home / '.claude' / 'skills' / 'demo-skill'
+        copy.mkdir(parents=True)
+        (copy / 'SKILL.md').write_text('---\nname: demo-skill\ndescription: an older copy\n---\nold body\n', encoding='utf-8')
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'skills\s+MISSING\s+claude has a different copy of demo-skill')
+        (copy / 'SKILL.md').unlink()
+        copy.rmdir()
+        copy.symlink_to(shared)
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'skills\s+ok\s+.*1 shared skills .*the same files in every app')
+
     def test_after_setup_the_rules_and_command_are_ok(self):
         for name in ('claude', 'codex', 'agy', 'opencode'):
             (self.bin / name).write_text(FAKE)

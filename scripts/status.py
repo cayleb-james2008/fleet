@@ -2,6 +2,7 @@
 """Show whether Fleet is live in each app on this machine. Read-only; exits 1 if anything is missing."""
 import argparse
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -175,6 +176,7 @@ def checks():
     shared_dir = where['shared_skills']
     shared_names = sorted(p.name for p in shared_dir.iterdir() if (p / 'SKILL.md').is_file() and p.name not in skills) \
         if shared_dir.is_dir() else []
+
     def switched_off(app):
         if app != 'antigravity':
             return set()
@@ -182,12 +184,32 @@ def checks():
             return set(json.loads(read(where[app] / 'skills.json') or '{}').get('exclude', []))
         except (ValueError, AttributeError):
             return set()
-    missing = {app: [n for n in shared_names if n not in switched_off(app) and not (where[app] / 'skills' / n / 'SKILL.md').is_file()]
-               for app in ('claude', 'antigravity') if present[app]}
-    gaps = {app: names for app, names in missing.items() if names}
-    yield 'skills', not gaps, (f'{len(shared_names)} shared skills reach every app from {shared_dir}' if not gaps else
-                               '; '.join(f'{app} lacks {", ".join(names[:4])}' + (' ...' if len(names) > 4 else '')
-                                         for app, names in gaps.items()))
+
+    def digest(folder):
+        try:
+            return hashlib.sha256((folder / 'SKILL.md').read_bytes()).hexdigest()
+        except OSError:
+            return None
+
+    # Claude and Antigravity get a link per shared skill; OpenCode and Codex read the shared folder itself.
+    missing, drifted = {}, {}
+    for app in ('claude', 'antigravity'):
+        if not present[app]:
+            continue
+        for name in shared_names:
+            if name in switched_off(app):
+                continue
+            entry = where[app] / 'skills' / name
+            if not (entry / 'SKILL.md').is_file():
+                missing.setdefault(app, []).append(name)
+            elif digest(entry) != digest(shared_dir / name):
+                drifted.setdefault(app, []).append(name)
+    problems = [f'{app} lacks {", ".join(names[:4])}' + (' ...' if len(names) > 4 else '') for app, names in missing.items()]
+    problems += [f'{app} has a different copy of {", ".join(names[:4])}' + (' ...' if len(names) > 4 else '')
+                 for app, names in drifted.items()]
+    yield 'skills', not problems, (
+        f'{len(skills)} Fleet skills through each app\'s plugin; {len(shared_names)} shared skills from {shared_dir}, '
+        'the same files in every app' if not problems else '; '.join(problems))
     vault = install.vault_root() if hasattr(install, 'vault_root') else None
     if vault is not None:
         yield 'vault', (vault / 'Home.md').is_file(), f'memory at {vault}' if (vault / 'Home.md').is_file() else \

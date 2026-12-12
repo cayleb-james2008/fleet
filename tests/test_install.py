@@ -75,7 +75,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         shared = self.home / '.agents/AGENTS.md'
         text = shared.read_text()
-        self.assertTrue(text.startswith('<!-- host header -->\n'))
+        self.assertTrue(text.startswith('<!-- Built by fleet setup from CORE.md and '), text[:120])
+        self.assertNotIn('<!-- host header -->', text)
         self.assertIn('# Core rules', text)
         self.assertIn('private rule', text)
         for link in ('.claude/CLAUDE.md', '.codex/AGENTS.md', '.gemini/config/AGENTS.md', '.config/opencode/AGENTS.md'):

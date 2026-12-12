@@ -1,5 +1,5 @@
 {
  "prompt": "server.py crashes on start. Find out why and fix it.",
- "slice": "validation",
+ "slice": "regression",
  "timeout": 600
 }

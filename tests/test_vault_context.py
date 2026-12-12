@@ -82,9 +82,21 @@ class VaultContextTest(unittest.TestCase):
         (self.vault / 'projects' / 'other.md').write_text(
             note([str(self.work / 'other')], 'other', '- ' + 'x' * 20000), encoding='utf-8')
         text = self.run_hook(self.work / 'other', fmt='opencode')
-        self.assertIn('[truncated: read the rest in', text)
-        before_pane = text.split('FLEET WATCH PANE')[0]
-        self.assertLessEqual(len(before_pane.encode()), 6000 + 400)
+        self.assertIn('[cut to fit: read the rest of', text)
+        before_pane = text.split('\n\nFLEET WATCH PANE')[0]
+        self.assertLessEqual(len(before_pane.encode()), 6000)
+        self.assertNotIn('x' * 6000, text)
+
+    def test_lessons_survive_a_long_note_and_cuts_end_on_whole_lines(self):
+        long_now = '\n'.join(f'- rule {i}: ' + 'y' * 80 for i in range(120))
+        (self.vault / 'projects' / 'game.md').write_text(note([str(self.work / 'game')], 'game', long_now), encoding='utf-8')
+        text = self.run_hook(self.work / 'game')
+        self.assertIn('UNTAGGED-L', text)
+        self.assertIn('SHARED-L', text)
+        game = text.split('PROJECT NOTE game')[1].split('[cut to fit')[0]
+        rules = [line for line in game.splitlines() if line.startswith('- rule ')]
+        self.assertTrue(rules)
+        self.assertTrue(all(line.endswith(': ' + 'y' * 80) for line in rules), 'a line was cut in the middle')
 
     def test_no_vault_keeps_the_old_sources(self):
         decisions = Path(self.tmp.name) / 'decisions.md'

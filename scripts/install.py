@@ -263,16 +263,14 @@ def locations(home):
 
 
 def shared_rules(where):
-    header = ''
-    if where['shared'].is_file():
-        first = where['shared'].read_text(encoding='utf-8').split('\n', 1)[0]
-        if first.startswith('<!--') and first.endswith('-->') and NAME not in first and LEGACY not in first and 'pharos' not in first:
-            header = first + '\n'
+    """CORE.md plus the private overlay. A host's starter comment (Omarchy writes one into an empty file) is not
+    carried over: once Fleet builds this file, edits belong in the sources the first line names."""
     parts = [(PLUGIN / 'CORE.md').read_text(encoding='utf-8').rstrip('\n')]
     if where['owner'].is_file():
         parts.append(where['owner'].read_text(encoding='utf-8').rstrip('\n'))
-    note = f'<!-- Built by {NAME} from CORE.md and {where["owner"]}; edit those, then run fleet setup. -->\n'
-    return header + note + '\n' + '\n\n'.join(parts) + '\n'
+    owner = str(where['owner']).replace(str(Path.home()), '~', 1)
+    note = f'<!-- Built by {NAME} setup from CORE.md and {owner}; edit those, not this file. -->\n'
+    return note + '\n' + '\n\n'.join(parts) + '\n'
 
 
 def link_shared_skills(journal, where, apps):
