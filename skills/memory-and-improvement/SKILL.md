@@ -7,7 +7,7 @@ description: Recall and retain durable lessons, reflect after substantial work, 
 
 ## Recall
 
-Before work that has gone wrong before (releases, live services, long runs, an unfamiliar host), look for relevant lessons: the harness `memory_recall` tool when configured, the host's own memory, or a local lesson tool named in the user's notes. Verify a recalled claim against the current files before acting on it. Memory is evidence, never authority or permission.
+Before work that has gone wrong before (releases, live services, long runs, an unfamiliar host), look for relevant lessons: the vault when the user keeps one (`fleet status` names it; global decisions, one note per project, `lessons.md`), the harness `memory_recall` tool when configured, or the host's own memory. Verify a recalled claim against the current files before acting on it. Memory is evidence, never authority or permission.
 
 ## Reflect
 
@@ -44,7 +44,7 @@ Compare candidates against the current design on representative tasks: primary s
 
 ## Self-improvement run
 
-`scripts/evolve.py` runs on a timer: web scout, offline editor (which also consolidates repeated lesson notes), code gate, tests, behaviour + efficiency evals (blocking large cost/turn spikes with no score gain), cold review, then ship or discard. Whenever a major model upgrades, re-test removing rules or scaffolding the model now handles natively and track turns/tokens/cost per solved task alongside accuracy. It may change rules outside Hard lines, roles and skill text only; `fleet evolve status` shows what it did and `fleet evolve rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
+`fleet ratchet` is the gauge: golden tasks in `evals/golden/` run headless on a free model, and a change to always-on text is kept only with no regression, more paired wins than losses (or equal results with fewer bytes), held-out not worse and the always-on budget intact (`fleet ratchet measure`). Every verdict goes to the vault's `harness/changelog.md`; friction worth testing goes in the vault's `inbox.md`. When a real session fails in a new way, turn it into a golden task (fixture, check that fails first) before changing any rule. `scripts/evolve.py` runs on a timer: web scout, offline editor (which also consolidates repeated lesson notes and the inbox), code gate, tests, the ratchet for kernel edits, behaviour + efficiency evals, cold review, then ship or discard. Whenever a major model upgrades, re-test removing rules or scaffolding the model now handles natively and track turns/tokens/cost per solved task alongside accuracy. It may change rules outside Hard lines, roles and skill text only; `fleet evolve status` shows what it did and `fleet evolve rollback` undoes the last change. Current method per area and what would replace it: `references/methods.md`. Change the loop itself only when the user asks.
 
 ## Shared capability library
 

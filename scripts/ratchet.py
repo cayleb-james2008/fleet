@@ -48,12 +48,24 @@ def _without_preset(text: str) -> str:
     return text.split('\n\nGAME PRODUCTION PRESET (')[0].split('\n\nGAME PRESET MISSING:')[0]
 
 
+def _project_folders() -> list[Path]:
+    """Every folder a vault project note claims, so the budget is checked where sessions actually run."""
+    import decisions_hook
+    vault = vault_root()
+    found = []
+    for note in sorted((vault / 'projects').glob('*.md')) if (vault / 'Home.md').is_file() else []:
+        meta, _ = decisions_hook._frontmatter(note.read_text(encoding='utf-8'))
+        for raw in meta.get('paths') if isinstance(meta.get('paths'), list) else []:
+            path = Path(raw).expanduser()
+            if path.is_dir() and path not in found:
+                found.append(path)
+    return found
+
+
 def measure(kernel: Path = KERNEL, cwds=None) -> dict:
     text = kernel.read_text(encoding='utf-8') if kernel.is_file() else ''
     if cwds is None:
-        projects = Path.home() / 'Work' / 'projects'
-        cwds = [Path.home()] + [projects / n for n in ('open-ro', 'fleet', 'snipe-for-anime-pixel', 'anime-card-legends',
-                                                       'untitled-anime-card-game-v2', 'ergon', 'kalshi-edge') if (projects / n).is_dir()]
+        cwds = [Path.home()] + _project_folders()
     full = {str(c): injected(c) for c in cwds}
     inj = {c: _bytes(_without_preset(t)) for c, t in full.items()}
     presets = {c: _bytes(t) - inj[c] for c, t in full.items() if _bytes(t) > inj[c]}
