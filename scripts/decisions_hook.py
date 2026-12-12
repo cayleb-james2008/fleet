@@ -334,11 +334,8 @@ def build_vault_context(vault: Path, payload: dict) -> str:
             block = block.encode()[: budget - 60].decode("utf-8", "ignore").rsplit("\n", 1)[0] + f"\n[more in {_short(lessons_path)}]"
         parts.append(block)
     promo = _promote_notice(lessons_text) if lessons_text else None
-    if promo:
+    if promo and budget - len(promo.encode()) > 0:
         parts.append(promo)
-    recent = _recent_evolve_notice(_default_state_root())
-    if recent:
-        parts.append(recent)
     for _, _, meta, _ in notes:
         preset = meta.get("preset")
         if isinstance(preset, str) and preset:

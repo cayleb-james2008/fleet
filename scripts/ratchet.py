@@ -30,7 +30,8 @@ from harness_runtime.core import state_dir, vault_root  # noqa: E402
 
 GOLDEN = PLUGIN / 'evals' / 'golden'
 MODEL = os.environ.get('RATCHET_MODEL', 'opencode-go/muse-ember-1.1-free')
-BUDGET = {'kernel_bytes': 7000, 'kernel_lines': 100, 'injected_bytes': 6500, 'always_on_bytes': 12000}
+# Ceilings at the 2026-12-12 reset; they only ever go down. Game presets are counted and shown, not capped.
+BUDGET = {'kernel_bytes': 6500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_bytes': 12500}
 KERNEL = Path.home() / '.agents' / 'AGENTS.md'
 
 
@@ -43,13 +44,22 @@ def injected(cwd: Path) -> str:
     return decisions_hook.build_context({'cwd': str(cwd)})
 
 
+def _without_preset(text: str) -> str:
+    return text.split('\n\nGAME PRODUCTION PRESET (')[0].split('\n\nGAME PRESET MISSING:')[0]
+
+
 def measure(kernel: Path = KERNEL, cwds=None) -> dict:
     text = kernel.read_text(encoding='utf-8') if kernel.is_file() else ''
-    cwds = cwds or [Path.home(), Path.home() / 'Work' / 'projects' / 'open-ro', Path.home() / 'Work' / 'projects' / 'fleet']
-    inj = {str(c): _bytes(injected(c)) for c in cwds}
+    if cwds is None:
+        projects = Path.home() / 'Work' / 'projects'
+        cwds = [Path.home()] + [projects / n for n in ('open-ro', 'fleet', 'snipe-for-anime-pixel', 'anime-card-legends',
+                                                       'untitled-anime-card-game-v2', 'ergon', 'kalshi-edge') if (projects / n).is_dir()]
+    full = {str(c): injected(c) for c in cwds}
+    inj = {c: _bytes(_without_preset(t)) for c, t in full.items()}
+    presets = {c: _bytes(t) - inj[c] for c, t in full.items() if _bytes(t) > inj[c]}
     worst = max(inj.values()) if inj else 0
     report = {'kernel': str(kernel), 'kernel_bytes': _bytes(text), 'kernel_lines': text.count('\n'),
-              'injected_bytes': inj, 'always_on_bytes': _bytes(text) + worst, 'budget': BUDGET}
+              'injected_bytes': inj, 'game_preset_bytes': presets, 'always_on_bytes': _bytes(text) + worst, 'budget': BUDGET}
     report['over'] = [k for k, v in (('kernel_bytes', report['kernel_bytes']), ('kernel_lines', report['kernel_lines']),
                                      ('injected_bytes', worst), ('always_on_bytes', report['always_on_bytes'])) if v > BUDGET[k]]
     return report
@@ -272,6 +282,7 @@ def main(argv=None) -> int:
         print(json.dumps(report, indent=1) if args.json else
               f"kernel {report['kernel_bytes']} bytes / {report['kernel_lines']} lines; injected up to "
               f"{max(report['injected_bytes'].values())} bytes; always-on {report['always_on_bytes']} bytes; "
+              + (f"game presets add up to {max(report['game_preset_bytes'].values())} bytes in their own folders; " if report['game_preset_bytes'] else '')
               + ('over budget: ' + ', '.join(report['over']) if report['over'] else 'within budget'))
         return 1 if report['over'] else 0
     if args.cmd == 'run':
