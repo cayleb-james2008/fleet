@@ -81,6 +81,36 @@ class StatusTests(unittest.TestCase):
         out = self.run_script('status.py').stdout
         self.assertRegex(out, r'skills\s+ok\s+.*1 shared skills .*the same files in every app')
 
+    def test_a_drifted_file_beside_an_identical_skill_md_is_caught(self):
+        """review2 #6: only SKILL.md was hashed, so a stale references/ or scripts/ file passed as the same copy."""
+        self.env['PATH'] = f'{self.bin}:{self.home}/.local/bin'
+        shared = self.home / '.agents' / 'skills' / 'demo-skill'
+        (shared / 'references').mkdir(parents=True)
+        (shared / 'SKILL.md').write_text('---\nname: demo-skill\ndescription: demo\n---\nbody\n', encoding='utf-8')
+        (shared / 'references' / 'guide.md').write_text('current guide\n', encoding='utf-8')
+        claude_bin = self.bin / 'claude'
+        claude_bin.write_text(FAKE)
+        claude_bin.chmod(0o755)
+        copy = self.home / '.claude' / 'skills' / 'demo-skill'
+        (copy / 'references').mkdir(parents=True)
+        (copy / 'SKILL.md').write_text((shared / 'SKILL.md').read_text(), encoding='utf-8')
+        (copy / 'references' / 'guide.md').write_text('stale guide\n', encoding='utf-8')
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'skills\s+MISSING\s+claude has a different copy of demo-skill')
+        (copy / 'references' / 'guide.md').write_text('current guide\n', encoding='utf-8')
+        (copy / '__pycache__').mkdir()
+        (copy / '__pycache__' / 'x.pyc').write_bytes(b'cache')
+        out = self.run_script('status.py').stdout
+        self.assertNotRegex(out, r'different copy of demo-skill')
+
+    def test_swarm_drift_gets_its_own_advice(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
+        import status
+        only_swarm = status.advice(['swarm_upstream'])
+        self.assertTrue(any('update-baseline' in line for line in only_swarm), only_swarm)
+        self.assertFalse(any('fleet setup' in line for line in only_swarm), only_swarm)
+        mixed = status.advice(['swarm_upstream', 'skills'])
+        self.assertTrue(any('fleet setup' in line for line in mixed), mixed)
     def test_after_setup_the_rules_and_command_are_ok(self):
         for name in ('claude', 'codex', 'agy', 'opencode'):
             (self.bin / name).write_text(FAKE)

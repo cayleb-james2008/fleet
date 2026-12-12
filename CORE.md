@@ -3,7 +3,6 @@
 Host safety and the user's direct words come first. The session header names the vault and project note.
 
 ## Every session
-<!-- owner(2026-12-12): "a set couple steps to follow for each session" -->
 1. Orient: read the project note (Now, Status, Next) and the matching lessons. What the vault settles is settled.
 2. Define done: write the end state as runnable checks and see the key one fail first.
 3. Build: the whole job at full effort; smallest complete change, reusing what exists; independent parts in parallel. Stop only for a Hard line or a product decision the files cannot answer.

@@ -57,7 +57,8 @@ ADAPTERS = [
 ]
 
 GATE_RE = re.compile(
-    r"\b(?:never|must not|do not|don't|deny|denied|blocked|not allowed|ask first|requires? (?:my|the owner's) (?:yes|approval))\b",
+    r"\b(?:never|must not|do not|don't|deny|denied|blocked|not allowed|ask first|requires? (?:my|the owner's) (?:yes|approval)"
+    r"|forbids?|forbidden|refuses?|refused|prohibits?|prohibited|disallows?|disallowed)\b",
     re.I,
 )
 TAG_RE = re.compile(r"\b(?:owner|proposed)\([^)]*\)")

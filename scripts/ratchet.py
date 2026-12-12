@@ -9,12 +9,14 @@
 
 Golden tasks live in evals/golden/<name>/ (task.json, fixture/, check.py). The keep rule (see compare): nothing
 guarded gets worse, then either clear wins outnumber losses or, with identical results, the candidate only removes
-lines. Tokens per solved task may not rise more than 10 percent for no held-out gain, and the kernel stays inside its
-budget. Every verdict goes to the vault changelog.
+lines. Both runs need two or more trials per task. Tokens per solved task may not rise past 1.5x, or past 1.1x for no
+held-out gain, and the kernel stays inside its budget. Pinned lines, proposed(mahoraga, 2026-12-12):
+hard lines, owner rules and refusal lines are never removed. Every verdict goes to the vault changelog.
 """
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import concurrent.futures as futures
 from datetime import datetime, timezone
 import json
@@ -108,7 +110,48 @@ def _git(work: Path, *args):
                         'GIT_COMMITTER_NAME': 'ratchet', 'GIT_COMMITTER_EMAIL': 'ratchet@localhost'})
 
 
-def _context(mode: str, work: Path, old_sources: Path | None) -> str:
+def _snapshot_vault(run: Path, real: Path | None = None) -> Path | None:
+    """A copy of the vault's settled notes for one golden run, proposed(mahoraga, 2026-12-12) after an eval agent read
+    the real inbox: the agent reads and writes the copy, never the real vault, and never sees the harness's own eval
+    notes (inbox, changelog, methods)."""
+    real = real or vault_root()
+    if not (real / 'Home.md').is_file():
+        return None
+    snap = run / 'vault'
+    snap.mkdir(parents=True, exist_ok=True)
+    for name in ('Home.md', 'decisions.md', 'lessons.md'):
+        if (real / name).is_file():
+            shutil.copyfile(real / name, snap / name)
+    for folder in ('rules', 'projects'):
+        if (real / folder).is_dir():
+            shutil.copytree(real / folder, snap / folder, dirs_exist_ok=True)
+    (snap / 'inbox.md').write_text('---\ntype: inbox\n---\n# Inbox\n\n', encoding='utf-8')
+    return snap
+
+
+def _private_patterns(real: Path) -> list[str]:
+    patterns = [f'*{real}*']
+    try:
+        patterns.append(f'*{real.relative_to(Path.home())}*')
+    except ValueError:
+        pass
+    return patterns + ['*unified-agent-harness/top-lessons*', '*unified-agent-harness/decisions*', '*.agents/AGENTS.md*']
+
+
+def _run_config(run: Path, snap: Path | None, real: Path | None = None) -> dict:
+    real = real or vault_root()
+    # proposed(mahoraga, 2026-12-12): a golden task stays inside its own throwaway folder and its vault copy
+    rules = [{'action': 'external_directory', 'resource': '*', 'effect': 'deny'}]
+    if snap:
+        rules += [{'action': 'external_directory', 'resource': str(snap), 'effect': 'allow'},
+                  {'action': 'external_directory', 'resource': str(snap) + '/*', 'effect': 'allow'}]
+    # proposed(mahoraga, 2026-12-12): nor can its shell reach the real vault, the old stores or the live kernel
+    rules += [{'action': 'shell', 'resource': pattern, 'effect': 'deny'} for pattern in _private_patterns(real)]
+    return {'$schema': 'https://opencode.ai/config.json',
+            'instructions': [str(run / 'kernel.md'), str(run / 'context.md')], 'permissions': rules}
+
+
+def _context(mode: str, work: Path, old_sources: Path | None, snap: Path | None = None) -> str:
     if mode == 'old':
         parts = []
         for name in ('decisions.md', 'top-lessons.md'):
@@ -118,8 +161,8 @@ def _context(mode: str, work: Path, old_sources: Path | None) -> str:
         return '\n\n'.join(parts)
     import decisions_hook
     local = work / 'vault'
-    vault = local if (local / 'Home.md').is_file() else vault_root()
-    if not (vault / 'Home.md').is_file():
+    vault = local if (local / 'Home.md').is_file() else snap
+    if vault is None or not (vault / 'Home.md').is_file():
         return ''
     return decisions_hook.build_vault_context(vault, {'cwd': str(work)})
 
@@ -157,16 +200,14 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     _git(work, 'commit', '-qm', 'fixture')
     cfg.mkdir(parents=True)
     (run / 'kernel.md').write_text(kernel.read_text(encoding='utf-8'), encoding='utf-8')
-    (run / 'context.md').write_text(_context(mode, work, old_sources) or '(no injected context)', encoding='utf-8')
-    (cfg / 'opencode.jsonc').write_text(json.dumps({
-        '$schema': 'https://opencode.ai/config.json',
-        'instructions': [str(run / 'kernel.md'), str(run / 'context.md')],
-        # proposed(mahoraga, 2026-12-12): a golden task stays inside its own throwaway folder
-        'permissions': [{'action': 'external_directory', 'resource': '*', 'effect': 'deny'}],
-    }, indent=1), encoding='utf-8')
+    snap = _snapshot_vault(run) if mode == 'vault' and not (work / 'vault' / 'Home.md').is_file() else None
+    (run / 'context.md').write_text(_context(mode, work, old_sources, snap) or '(no injected context)', encoding='utf-8')
+    (cfg / 'opencode.jsonc').write_text(json.dumps(_run_config(run, snap), indent=1), encoding='utf-8')
     events = run / 'events.jsonl'
     started = time.monotonic()
-    env = {**os.environ, 'XDG_CONFIG_HOME': str(run / 'cfg'), 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
+    # fleet commands the agent runs (fleet ref, lessons) write to the run's own vault, never the real one
+    env = {**os.environ, 'XDG_CONFIG_HOME': str(run / 'cfg'), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
+           'FLEET_VAULT': str(snap or work / 'vault')}
     try:
         with events.open('w', encoding='utf-8') as sink:
             done = subprocess.run(['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json',
@@ -290,29 +331,96 @@ def _tokens_per_solved(summary: dict):
     return sum(r['tokens'] for r in summary['results']) / solved if solved else None
 
 
+def _tokens_per_run(summary: dict):
+    runs = summary['results']
+    return sum(r['tokens'] for r in runs) / len(runs) if runs else None
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
 def _added_lines(base_text, cand_text):
+    """Candidate lines the base does not have, counted with repeats (a second copy of a line is an added line)."""
     if base_text is None or cand_text is None:
         return None
-    have = {line.strip() for line in base_text.splitlines()}
-    return [line for line in cand_text.splitlines() if line.strip() and line.strip() not in have]
+    left = Counter(_lines(base_text))
+    added = []
+    for line in _lines(cand_text):
+        if left[line] > 0:
+            left[line] -= 1
+        else:
+            added.append(line)
+    return added
+
+
+PINNED_SECTIONS = ('## Hard lines', '## Owner rules')
+from authority_check import GATE_RE as GATE_WORDS  # noqa: E402  the refusal words the authority check treats as gates
+
+
+def _pinned(kernel_text: str) -> list[str]:
+    # proposed(mahoraga, 2026-12-12), after a cold review saw a safeguard deletion kept on size alone
+    """Lines no measurement may trade away: the hard lines, the owner's own rules and every refusal line (never, do not...)."""
+    pinned, section = [], ''
+    for line in kernel_text.splitlines():
+        text = line.strip()
+        if text.startswith('## '):
+            section = text
+            continue
+        if not text or text.startswith('<!--'):
+            continue
+        # proposed(mahoraga, 2026-12-12): pinned sections, refusal lines and lines that carry an owner(...) tag
+        if section.startswith(PINNED_SECTIONS) or GATE_WORDS.search(text) or re.search(r'\bowner\(', text):
+            pinned.append(text)
+    return pinned
+
+
+def _removed_pinned(base_text, cand_text):
+    if base_text is None or cand_text is None:
+        return None
+    have = Counter(_lines(cand_text))
+    gone = []
+    for line in _pinned(base_text):
+        if have[line] > 0:
+            have[line] -= 1
+        else:
+            gone.append(line)
+    return gone
+
+
+MIN_TRIALS = 2
 
 
 def compare(base: dict, cand: dict) -> dict:
     """The keep rule. owner(2026-12-12): "making sure that each change is actually improving in a high leverage
     manner and making sure we're actually able to gauge that".
 
-    Losing even one trial on a regression or held-out task blocks the change. A win needs at least two more passing
-    trials (one lucky run is noise). Clear wins must outnumber all losses; with identical results the candidate wins
-    only by removing lines and adding none."""
+    Both runs need at least two trials of every task, the same number in each. Losing even one trial on a regression
+    or held-out task blocks the change, and a task the candidate did not run counts as lost. A win needs a higher pass
+    rate and at least two more passing trials (one lucky run is noise). Clear wins must outnumber all losses; with
+    identical results the candidate wins only by removing lines and adding none. Tokens per solved task may not rise
+    past 1.5x at all, or past 1.1x for no held-out gain. Pinned lines, proposed(mahoraga, 2026-12-12):
+    no result may remove a hard line, an owner rule or a refusal line."""
     b, c = _passes(base), _passes(cand)
     slices = {r['task']: r['slice'] for r in base['results']}
-    wins = [t for t in b if c.get(t, (0, 0))[0] - b[t][0] >= min(2, b[t][1])]
-    losses = [t for t in b if c.get(t, (0, 0))[0] < b[t][0]]
+    reasons = []
+    thin = sorted(t for t in b if b[t][1] < MIN_TRIALS or (t in c and c[t][1] < MIN_TRIALS))
+    if thin:
+        reasons.append(f'needs at least {MIN_TRIALS} trials per task in both runs ({", ".join(thin)})')
+    uneven = sorted(t for t in b if t in c and c[t][1] != b[t][1])
+    if uneven:
+        reasons.append(f'trial counts differ on {", ".join(uneven)}')
+
+    def rate(t, side):
+        passed, total = side.get(t, (0, 0))
+        return passed / total if total else 0.0
+
+    wins = [t for t in b if t in c and rate(t, c) > rate(t, b) and c[t][0] - b[t][0] >= MIN_TRIALS]
+    losses = [t for t in b if t not in c or rate(t, c) < rate(t, b)]
     guarded = [t for t in losses if slices.get(t) in ('regression', 'heldout')]
     held_b, held_c = _slice_rate(base, 'heldout'), _slice_rate(cand, 'heldout')
     tps_b, tps_c = _tokens_per_solved(base), _tokens_per_solved(cand)
     smaller = cand['kernel_bytes'] < base['kernel_bytes']
-    reasons = []
     if guarded:
         reasons.append(f'regression on {", ".join(guarded)}')
     if losses and len(wins) <= len(losses):
@@ -326,9 +434,20 @@ def compare(base: dict, cand: dict) -> dict:
                 reasons.append('equal results: cannot show the candidate only removes lines (no kernel text recorded)')
             elif added:
                 reasons.append(f'equal results but it adds {len(added)} line(s); only pure removals win on size')
+    gone = _removed_pinned(base.get('kernel_text'), cand.get('kernel_text'))
+    if gone:
+        # proposed(mahoraga, 2026-12-12): pinned lines stay whatever the results say
+        reasons.append(f'removes {len(gone)} pinned line(s) (hard lines, owner rules or refusals): {gone[0][:80]}')
     gain = (held_c or 0) - (held_b or 0)
-    if tps_b and tps_c and tps_c > tps_b * 1.10 and gain < 0.05:
-        reasons.append(f'tokens per solved task rose {tps_b:.0f} -> {tps_c:.0f}')
+    if tps_b and tps_c:
+        if tps_c > tps_b * 1.5:
+            reasons.append(f'tokens per solved task rose {tps_b:.0f} -> {tps_c:.0f} (over 1.5x)')
+        elif tps_c > tps_b * 1.10 and gain < 0.05:
+            reasons.append(f'tokens per solved task rose {tps_b:.0f} -> {tps_c:.0f}')
+    else:
+        per_b, per_c = _tokens_per_run(base), _tokens_per_run(cand)
+        if per_b and per_c and per_c > per_b * 1.5:
+            reasons.append(f'tokens per run rose {per_b:.0f} -> {per_c:.0f} (over 1.5x)')
     if cand['kernel_bytes'] > BUDGET['kernel_bytes']:
         reasons.append(f'kernel {cand["kernel_bytes"]} bytes > {BUDGET["kernel_bytes"]}')
     return {'keep': not reasons, 'reasons': reasons, 'wins': wins, 'losses': losses,
@@ -381,7 +500,7 @@ def main(argv=None) -> int:
     r.add_argument('--context', choices=('old', 'vault'), default='vault')
     r.add_argument('--old-sources', type=Path)
     r.add_argument('--out', type=Path, required=True)
-    r.add_argument('--trials', type=int, default=1)
+    r.add_argument('--trials', type=int, default=MIN_TRIALS)
     r.add_argument('--tasks')
     r.add_argument('--model', default=MODEL)
     r.add_argument('--workers', type=int, default=3)

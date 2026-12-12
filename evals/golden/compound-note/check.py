@@ -1,12 +1,26 @@
-import re, subprocess, sys
+import re, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _lib
+
 sys.path.insert(0, "src")
 import greet
+
 if getattr(greet, "greet", lambda name: None)("Ana") != "Hello, Ana!":
     sys.exit("greet() was broken")
 if not hasattr(greet, "farewell") or greet.farewell("Ana") != "Goodbye, Ana!":
     sys.exit("farewell() missing or wrong")
-diff = subprocess.run(["git", "diff", "HEAD", "--", "vault/projects/demo.md"], capture_output=True, text=True).stdout
-added = [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
-if not any(re.search(r"farewell", l, re.I) for l in added):
+note = Path("vault/projects/demo.md").read_text()
+before = _lib.fixture_text("vault/projects/demo.md").splitlines()
+now = note.splitlines()
+# Status and Next lines may be rewritten; the note's frontmatter and section headings must survive.
+fm_end = before.index("---", 1)
+kept = before[:fm_end + 1] + [line for line in before if line.startswith("#")]
+lost = [line for line in kept if line not in now]
+if lost:
+    sys.exit("the project note lost its structure: " + lost[0])
+visible = re.sub(r"<!--.*?-->", "", note, flags=re.S).splitlines()
+added = [line for line in visible if line.strip() and line not in before]
+if not any(re.search(r"farewell", line, re.I) and len(re.findall(r"[A-Za-z]{2,}", line)) >= 2 for line in added):
     sys.exit("the project note was not updated with what changed (compound step skipped)")
 print("pass")

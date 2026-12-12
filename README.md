@@ -112,7 +112,8 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 ### Hooks, CLI, and MCP tools
 
 - **Lifecycle hooks & GUI:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `opencode-plugin/` (OpenCode server hooks, native Fleet side panel, model plan usage pill, and in-app OpenCode updater) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop`.
-- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet audit [PATH] [--json]`, `fleet lessons [add|again|promote --level|drop]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet audit [PATH] [--json]`, `fleet lessons [add|again|promote --level|drop]`, `fleet ratchet [measure|scout|run|compare|try]`, `fleet ref [add|list]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **`fleet ref add URL --words "<the owner's message>" --meaning "<what he wants>"`:** saves a video or link the owner sends as one note in the vault's `references/` folder, with his words quoted exactly and what he means; the same link sent again adds his new words to the same note.
 - **Verification map:** Fleet ships its own maintained user-POV verification map in [`docs/verification/features/`](docs/verification/features/README.md).
 - **MCP (`harness.py mcp`):** Exposes `harness_context`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `library_*`, and `research_*` over stdio for Claude Desktop and CLI harnesses.
 

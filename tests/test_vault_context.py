@@ -98,6 +98,26 @@ class VaultContextTest(unittest.TestCase):
         self.assertTrue(rules)
         self.assertTrue(all(line.endswith(': ' + 'y' * 80) for line in rules), 'a line was cut in the middle')
 
+    def test_hard_cap_holds_with_a_long_global_section(self):
+        """review2 N6: a 60-line global Now section plus a note and lessons once produced 7,477 bytes."""
+        import decisions_hook
+        long_now = '\n'.join(f'- GLOBAL-RULE-{i}: ' + 'settled choice text ' * 6 for i in range(60))
+        (self.vault / 'decisions.md').write_text(
+            f'---\ntype: decisions\n---\n# Global\n\n## Now\n{long_now}\n\n## Log\n- GLOBAL-LOG-ONLY\n', encoding='utf-8')
+        (self.vault / 'projects' / 'other.md').write_text(
+            note([str(self.work / 'other')], 'other', '\n'.join(f'- OTHER-NOW {i} ' + 'x' * 90 for i in range(40))),
+            encoding='utf-8')
+        reserve = len(decisions_hook.PANE_NOTE.encode()) + 2
+        for fmt, limit in (('claude', decisions_hook.INJECT_BUDGET), ('opencode', decisions_hook.INJECT_BUDGET)):
+            text = self.run_hook(self.work / 'other', fmt)
+            size = len(text.encode())
+            self.assertLessEqual(size, limit, f'{fmt}: {size} bytes')
+            self.assertIn('OTHER-NOW 0', text, 'the project note keeps its share')
+            self.assertIn('OTHER-L', text, 'the lessons keep their share')
+            self.assertIn('GLOBAL-RULE-0', text)
+            self.assertNotIn('GLOBAL-RULE-59', text)
+        direct = decisions_hook.build_vault_context(self.vault, {'cwd': str(self.work / 'other')}, reserve=reserve)
+        self.assertLessEqual(len(direct.encode()), decisions_hook.INJECT_BUDGET - reserve)
     def test_no_vault_keeps_the_old_sources(self):
         decisions = Path(self.tmp.name) / 'decisions.md'
         decisions.write_text('OLD-DECISIONS', encoding='utf-8')

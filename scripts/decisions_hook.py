@@ -208,6 +208,7 @@ def _game_preset(cwd: Path | None) -> str | None:
 # bytes for the header, global decisions, project notes, lessons and any app note (the OpenCode pane line).
 # The notes stay whole on disk and a cut says where to read on.
 INJECT_BUDGET = 6000
+GLOBAL_SHARE = 2000
 LESSONS_SHARE = 1200
 PANE_NOTE = (
     "FLEET WATCH PANE (owner, 2026-12-09): before substantive work, open "
@@ -337,8 +338,11 @@ def build_vault_context(vault: Path, payload: dict, reserve: int = 0) -> str:
         _, body = _frontmatter((vault / "decisions.md").read_text(encoding="utf-8"))
         now = _now_section(body)
         if now:
-            # owner(2026-12-09): "never re-ask an approval or a settled fact" (vault decisions.md)
-            parts.append("GLOBAL DECISIONS (settled; act on them, never re-ask):\n" + now)
+            # proposed(mahoraga, 2026-12-12), from the vault decisions.md wording: settled choices are acted on, not re-asked
+            block = _fit("GLOBAL DECISIONS (settled; act on them, never re-ask):\n" + now, GLOBAL_SHARE,
+                         f"[more in {_short(vault / 'decisions.md')}]")
+            if block:
+                parts.append(block)
     except OSError:
         pass
     lessons_path = vault / "lessons.md"
@@ -352,21 +356,28 @@ def build_vault_context(vault: Path, payload: dict, reserve: int = 0) -> str:
         lessons_block = _fit("LESSONS (ranked; apply the ones that fit, and put them in worker briefs):\n" + picked,
                              LESSONS_SHARE, f"[more in {_short(lessons_path)}]")
     budget = INJECT_BUDGET - reserve - sum(len(p.encode()) + 2 for p in parts) - (len(lessons_block.encode()) + 2 if lessons_block else 0)
-    for name, note, _, body in notes:
-        block = _fit(f"PROJECT NOTE {name} ({_short(note)}):\n{_above_log(body)}", budget,
-                     f"[cut to fit: read the rest of {_short(note)}]")
-        if not block:
-            block = f"PROJECT NOTE {name}: read {_short(note)} (no room left to inline it)."
-            parts.append(block)
-            budget -= len(block.encode()) + 2
-            continue
+
+    def pointer(name, note):
+        return f"PROJECT NOTE {name}: read {_short(note)} (no room left to inline it)."
+
+    for i, (name, note, _, body) in enumerate(notes):
+        # leave room for a one-line pointer to every note still to come
+        later = sum(len(pointer(n, path).encode()) + 2 for n, path, _, _ in notes[i + 1:])
+        block = _fit(f"PROJECT NOTE {name} ({_short(note)}):\n{_above_log(body)}", budget - later,
+                     f"[cut to fit: read the rest of {_short(note)}]") or pointer(name, note)
         parts.append(block)
         budget -= len(block.encode()) + 2
-    if lessons_block:
-        parts.append(lessons_block)
+    tail = [lessons_block] if lessons_block else []
     promo = _promote_notice(lessons_text) if lessons_text else None
     if promo and budget - len(promo.encode()) > 0:
-        parts.append(promo)
+        tail.append(promo)
+    # Hard cap: whatever the notes hold, the injected text (game presets aside) never passes the budget; the lessons
+    # keep their share and the notes give way.
+    limit = INJECT_BUDGET - reserve - sum(len(t.encode()) + 2 for t in tail)
+    capped = "\n\n".join(parts)
+    if len(capped.encode()) > limit:
+        capped = _fit(capped, limit, f"[cut to fit: read {_short(vault / 'Home.md')}]")
+    parts = ([capped] if capped else []) + tail
     for _, _, meta, _ in notes:
         preset = meta.get("preset")
         if isinstance(preset, str) and preset:

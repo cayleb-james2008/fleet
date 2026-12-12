@@ -186,10 +186,17 @@ def checks():
             return set()
 
     def digest(folder):
+        """Every file in the skill folder (references, scripts, assets), so a stale file beside SKILL.md is caught."""
+        h = hashlib.sha256()
         try:
-            return hashlib.sha256((folder / 'SKILL.md').read_bytes()).hexdigest()
+            for path in sorted(folder.rglob('*')):
+                rel = path.relative_to(folder)
+                if not path.is_file() or {'__pycache__', '.git', 'node_modules'} & set(rel.parts) or path.name == '.DS_Store':
+                    continue
+                h.update(rel.as_posix().encode() + b'\0' + path.read_bytes() + b'\0')
         except OSError:
             return None
+        return h.hexdigest()
 
     # Claude and Antigravity get a link per shared skill; OpenCode and Codex read the shared folder itself.
     missing, drifted = {}, {}
@@ -303,6 +310,24 @@ def build_json_report():
     }
 
 
+# Checks that `fleet setup` cannot fix get their own advice.
+ADVICE = {
+    'swarm_upstream': 'Antigravity updated its built-in Swarm board: `fleet swarm-diff` lists what changed; once read, '
+                      '`fleet swarm-diff --update-baseline` records it.',
+}
+
+
+def advice(failed, elsewhere=None):
+    lines = [ADVICE[name].format(plugin=PLUGIN) for name in failed if name in ADVICE]
+    if any(name not in ADVICE for name in failed):
+        if elsewhere is not None and elsewhere != PLUGIN:
+            lines += [f'This checkout is not installed: the live links point to {elsewhere}.',
+                      'Run `fleet setup` only from the checkout you want installed.']
+        else:
+            lines.append('Run `fleet setup` to fix what is missing.')
+    return lines
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true', help='Emit machine-readable status JSON')
@@ -312,19 +337,18 @@ def main(argv=None):
         print(json.dumps(report, indent=2))
         return 0 if report['ok'] else 1
     print(f'Fleet {version(PLUGIN / "plugin.json")}')
-    missing = 0
+    failed = []
     for name, ok, detail in checks():
         mark = 'skip   ' if ok is None else 'ok     ' if ok else 'MISSING'
-        missing += ok is False
+        if ok is False:
+            failed.append(name)
         print(f'  {name:<15}{mark}  {detail}')
-    if missing:
-        elsewhere = installed_checkout()
-        if elsewhere is not None and elsewhere != PLUGIN:
-            print(f'\nThis checkout is not installed: the live links point to {elsewhere}.')
-            print('Run `fleet setup` only from the checkout you want installed.')
-        else:
-            print('\nRun `fleet setup` to fix what is missing.')
-    return 1 if missing else 0
+    if failed:
+        lines = advice(failed, installed_checkout())
+        print('\n' + lines[0])
+        for line in lines[1:]:
+            print(line)
+    return 1 if failed else 0
 
 
 if __name__ == '__main__':
