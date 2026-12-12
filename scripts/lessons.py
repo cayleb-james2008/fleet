@@ -41,6 +41,7 @@ def read(file, today):
 
 
 def write(file, rows):
+    file = Path(file).resolve()  # a symlinked list (the vault's lessons.md) stays linked
     part = file.with_name(file.name + '.part')
     part.write_text(HEADER + ''.join(f'- [{n}x, {day}] {text}\n' for n, day, text in ranked(rows)), encoding='utf-8')
     part.replace(file)

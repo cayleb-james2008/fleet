@@ -21,6 +21,27 @@ def state_dir():
     return Path.home() / '.local' / 'share' / 'unified-agent-harness'
 
 
+def vault_root():
+    """The user's vault: plain Markdown memory shared by every agent app.
+
+    FLEET_VAULT wins; an explicit HARNESS_HOME store uses its own vault folder;
+    then the first line of <config>/unified-harness/vault; then <state_dir>/vault. The folder may not exist (callers fall back).
+    """
+    override = os.environ.get('FLEET_VAULT')
+    if override:
+        return Path(override).expanduser()
+    if os.environ.get('HARNESS_HOME'):
+        return state_dir() / 'vault'
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    pointer = config / 'unified-harness' / 'vault'
+    try:
+        first = pointer.read_text(encoding='utf-8').strip().splitlines()[0].strip()
+        if first:
+            return Path(first).expanduser()
+    except (OSError, IndexError):
+        pass
+    return state_dir() / 'vault'
+
 class RemoteRegistry:
     """Adapt authenticated service operations to the local registry interface.
 

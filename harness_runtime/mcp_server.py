@@ -112,6 +112,20 @@ def call_tool(root, name, args):
                 raise ValueError(str(exc)) from None
         decisions_path = Path(os.environ.get('HARNESS_DECISIONS') or (base / 'decisions.md'))
         decisions_text = decisions_path.read_text(encoding='utf-8')[:6000] if decisions_path.is_file() else ''
+        import decisions_hook as hook_mod  # noqa: E402
+        vault = hook_mod._vault_root()
+        project_note = ''
+        if vault is not None:
+            try:
+                decisions_text = hook_mod._now_section(hook_mod._frontmatter((vault / 'decisions.md').read_text(encoding='utf-8'))[1])[:6000]
+            except OSError:
+                pass
+            wanted = str(args.get('project') or '').strip().lower()
+            for note in sorted((vault / 'projects').glob('*.md')) if wanted else []:
+                meta, body = hook_mod._frontmatter(note.read_text(encoding='utf-8'))
+                if wanted in (note.stem.lower(), str(meta.get('name') or '').lower()):
+                    project_note = hook_mod._above_log(body)[:6000]
+                    break
         top_text = lessons_path.read_text(encoding='utf-8')[:4000] if lessons_path.is_file() else ''
         rows = lessons_mod.list_rows(lessons_path)
         evolve_log = base / 'evolve' / 'log.md'
@@ -139,6 +153,8 @@ def call_tool(root, name, args):
             'promoted_ready': [r for r in rows if r['promote_ready']],
             'recent_evolve': recent_evolve,
             'recalled': recalled,
+            'vault': str(vault) if vault is not None else '',
+            'project_note': project_note,
         }
     raise ValueError('unknown tool')
 

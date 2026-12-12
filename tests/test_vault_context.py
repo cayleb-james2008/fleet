@@ -1,0 +1,109 @@
+"""Vault mode: one memory for every app, scoped by working folder, under a byte budget."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK = ROOT / 'scripts' / 'decisions_hook.py'
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT))
+
+
+def note(paths, name, now, log='old history line', extra=''):
+    lines = '\n'.join(f'  - {p}' for p in paths)
+    return (f'---\ntype: project\nname: {name}\npaths:\n{lines}\n{extra}status: active\n---\n'
+            f'# {name}\n\n## Now\n{now}\n\n## Status\n- fine\n\n## Log\n{log}\n')
+
+
+class VaultContextTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.vault = base / 'vault'
+        self.work = base / 'work'
+        (self.vault / 'projects').mkdir(parents=True)
+        for name in ('game', 'other', 'shared'):
+            (self.work / name).mkdir(parents=True)
+        (self.vault / 'Home.md').write_text('# Vault\n', encoding='utf-8')
+        (self.vault / 'decisions.md').write_text(
+            '---\ntype: decisions\n---\n# Global\n\n## Now\n- GLOBAL-RULE-1\n\n## Log\n- GLOBAL-LOG-ONLY\n', encoding='utf-8')
+        (self.vault / 'lessons.md').write_text(
+            '# Top lessons\n\n- [2x, 2026-12-10] untagged lesson UNTAGGED-L\n'
+            '- [1x, 2026-12-10] [shared] shared lesson SHARED-L\n'
+            '- [1x, 2026-12-10] [other] other lesson OTHER-L\n', encoding='utf-8')
+        preset = base / 'preset.md'
+        preset.write_text('PRESET-BODY', encoding='utf-8')
+        (self.vault / 'projects' / 'game.md').write_text(
+            note([str(self.work / 'game')], 'game', '- GAME-NOW', extra=f'preset: {preset}\n'), encoding='utf-8')
+        (self.vault / 'projects' / 'other.md').write_text(
+            note([str(self.work / 'other')], 'other', '- OTHER-NOW'), encoding='utf-8')
+        (self.vault / 'projects' / 'shared.md').write_text(
+            note([str(self.work / 'game'), str(self.work / 'shared')], 'shared', '- SHARED-NOW'), encoding='utf-8')
+        self.env = {**os.environ, 'FLEET_VAULT': str(self.vault), 'HARNESS_HOME': str(base / 'state'),
+                    'HARNESS_NO_HINDSIGHT': '1'}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_hook(self, cwd, fmt='claude'):
+        done = subprocess.run([sys.executable, '-I', str(HOOK), '--format', fmt], input=json.dumps({'cwd': str(cwd)}),
+                              capture_output=True, text=True, env=self.env, timeout=30, check=True)
+        data = json.loads(done.stdout)
+        if fmt == 'opencode':
+            return data['context']
+        return data['hookSpecificOutput']['additionalContext']
+
+    def test_project_scoping_and_log_never_injected(self):
+        text = self.run_hook(self.work / 'game')
+        self.assertIn('GLOBAL-RULE-1', text)
+        self.assertIn('GAME-NOW', text)
+        self.assertIn('SHARED-NOW', text)
+        self.assertNotIn('OTHER-NOW', text)
+        self.assertNotIn('GLOBAL-LOG-ONLY', text)
+        self.assertNotIn('old history line', text)
+        self.assertLess(text.index('GAME-NOW'), text.index('SHARED-NOW'), 'the specific note comes first')
+        self.assertIn('PRESET-BODY', text)
+
+    def test_lessons_follow_the_project(self):
+        text = self.run_hook(self.work / 'game')
+        self.assertIn('UNTAGGED-L', text)
+        self.assertIn('SHARED-L', text)
+        self.assertNotIn('OTHER-L', text)
+        home = self.run_hook(Path(self.tmp.name))
+        self.assertIn('UNTAGGED-L', home)
+        self.assertNotIn('SHARED-L', home)
+        self.assertIn('No project note matches this folder', home)
+
+    def test_budget_truncates_with_a_pointer(self):
+        (self.vault / 'projects' / 'other.md').write_text(
+            note([str(self.work / 'other')], 'other', '- ' + 'x' * 20000), encoding='utf-8')
+        text = self.run_hook(self.work / 'other', fmt='opencode')
+        self.assertIn('[truncated: read the rest in', text)
+        before_pane = text.split('FLEET WATCH PANE')[0]
+        self.assertLessEqual(len(before_pane.encode()), 6000 + 400)
+
+    def test_no_vault_keeps_the_old_sources(self):
+        decisions = Path(self.tmp.name) / 'decisions.md'
+        decisions.write_text('OLD-DECISIONS', encoding='utf-8')
+        env = {**self.env, 'FLEET_VAULT': str(Path(self.tmp.name) / 'missing'), 'HARNESS_DECISIONS': str(decisions),
+               'HARNESS_LESSONS': str(Path(self.tmp.name) / 'none.md')}
+        done = subprocess.run([sys.executable, '-I', str(HOOK), '--format', 'claude'], input='{}', capture_output=True,
+                              text=True, env=env, timeout=30, check=True)
+        self.assertIn('OLD-DECISIONS', done.stdout)
+
+    def test_lessons_write_keeps_a_symlinked_list(self):
+        import lessons
+        target = self.vault / 'lessons.md'
+        link = Path(self.tmp.name) / 'top-lessons.md'
+        link.symlink_to(target)
+        lessons.write(link, [[1, '2026-12-12', 'new lesson NEW-L']])
+        self.assertTrue(link.is_symlink())
+        self.assertIn('NEW-L', target.read_text(encoding='utf-8'))
+
+
+if __name__ == '__main__':
+    unittest.main()

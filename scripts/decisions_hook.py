@@ -201,8 +201,165 @@ def _game_preset(cwd: Path | None) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- vault mode
+
+INJECT_BUDGET = 6000  # bytes for header + global decisions + project notes + lessons
+LESSON_TAG_RE = re.compile(r"^\[([a-z0-9-]+)\]\s+")
+
+
+def _vault_root() -> Path | None:
+    try:
+        plugin_root = Path(__file__).resolve().parent.parent
+        if str(plugin_root) not in sys.path:
+            sys.path.insert(0, str(plugin_root))
+        from harness_runtime.core import vault_root  # noqa: E402
+        root = vault_root()
+    except Exception:
+        return None
+    return root if (root / "Home.md").is_file() else None
+
+
+def _frontmatter(text: str) -> tuple[dict, str]:
+    """Tiny YAML subset: `key: value` and `key:` followed by `  - item` lines."""
+    if not text.startswith("---\n"):
+        return {}, text
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return {}, text
+    meta: dict = {}
+    key = None
+    for line in text[4:end].splitlines():
+        if line.startswith("  - ") and key:
+            meta.setdefault(key, [])
+            if isinstance(meta[key], list):
+                meta[key].append(line[4:].strip())
+        elif ":" in line and not line.startswith(" "):
+            key, _, value = line.partition(":")
+            key, value = key.strip(), value.strip()
+            meta[key] = value if value else []
+    return meta, text[end + 5:]
+
+
+def _above_log(body: str) -> str:
+    cut = re.search(r"(?m)^## Log\s*$", body)
+    return (body[: cut.start()] if cut else body).strip()
+
+
+def _now_section(body: str) -> str:
+    match = re.search(r"(?ms)^## Now\s*\n(.*?)(?=^## |\Z)", body)
+    return match.group(1).strip() if match else ""
+
+
+def _matching_notes(vault: Path, cwd: Path | None) -> list[tuple[str, Path, dict, str]]:
+    if cwd is None:
+        return []
+    found = []
+    for note in sorted((vault / "projects").glob("*.md")):
+        try:
+            meta, body = _frontmatter(note.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        paths = meta.get("paths") if isinstance(meta.get("paths"), list) else []
+        best = -1
+        for raw in paths:
+            try:
+                root = Path(raw).expanduser().resolve()
+            except OSError:
+                continue
+            if cwd == root or cwd.is_relative_to(root):
+                best = max(best, len(str(root)))
+        if best >= 0:
+            found.append((best, -len(paths), meta.get("name") or note.stem, note, meta, body))
+    found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [(name, note, meta, body) for _, _, name, note, meta, body in found]
+
+
+def _vault_lessons(text: str, names: set[str], limit: int = 8) -> str:
+    keep = []
+    for line in text.splitlines():
+        match = REPEAT_RE.fullmatch(line.strip())
+        if not match:
+            continue
+        tag = LESSON_TAG_RE.match(match.group(2))
+        if tag and tag.group(1) not in names:
+            continue
+        keep.append(line.strip())
+        if len(keep) >= limit:
+            break
+    return "\n".join(keep)
+
+
+def _short(path: Path) -> str:
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home):] if text.startswith(home) else text
+
+
+def build_vault_context(vault: Path, payload: dict) -> str:
+    cwd = _extract_cwd(payload)
+    notes = _matching_notes(vault, cwd)
+    names = {name for name, *_ in notes}
+    head = f"VAULT (memory for every app): {_short(vault)}, start at Home.md."
+    if notes:
+        head += " Project notes for this folder: " + ", ".join(_short(n) for _, n, _, _ in notes) + "."
+    else:
+        head += " No project note matches this folder; before project work, read that project's note under projects/ (listed in Home.md)."
+    head += " Compound step: update the note's Status and Next, add new decisions in the user's words with the date, and put harness friction in inbox.md."
+    parts = [head]
+    try:
+        _, body = _frontmatter((vault / "decisions.md").read_text(encoding="utf-8"))
+        now = _now_section(body)
+        if now:
+            parts.append("GLOBAL DECISIONS (settled; act on them, never re-ask):\n" + now)
+    except OSError:
+        pass
+    budget = INJECT_BUDGET - sum(len(p.encode()) for p in parts)
+    for name, note, _, body in notes:
+        text = _above_log(body)
+        block = f"PROJECT NOTE {name} ({_short(note)}):\n{text}"
+        if len(block.encode()) > budget:
+            room = max(0, budget - 200)
+            block = block.encode()[:room].decode("utf-8", "ignore").rstrip() + f"\n[truncated: read the rest in {_short(note)}]"
+        parts.append(block)
+        budget -= len(block.encode())
+    lessons_path = vault / "lessons.md"
+    try:
+        lessons_text = lessons_path.read_text(encoding="utf-8")
+    except OSError:
+        lessons_text = ""
+    picked = _vault_lessons(lessons_text, names)
+    if picked and budget > 300:
+        block = "LESSONS (ranked; apply the ones that fit, and put them in worker briefs):\n" + picked
+        if len(block.encode()) > budget:
+            block = block.encode()[: budget - 60].decode("utf-8", "ignore").rsplit("\n", 1)[0] + f"\n[more in {_short(lessons_path)}]"
+        parts.append(block)
+    promo = _promote_notice(lessons_text) if lessons_text else None
+    if promo:
+        parts.append(promo)
+    recent = _recent_evolve_notice(_default_state_root())
+    if recent:
+        parts.append(recent)
+    for _, _, meta, _ in notes:
+        preset = meta.get("preset")
+        if isinstance(preset, str) and preset:
+            path = Path(preset).expanduser()
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+                parts.append(f"GAME PRODUCTION PRESET ({_short(path)}; overrides conflicting default and historical recalled art and game guidance):\n\n{text}")
+            except OSError:
+                parts.append(f"GAME PRESET MISSING: {_short(path)}. Do not generate or add game content until the preset is restored.")
+            break
+    if os.environ.get("HARNESS_SESSION_RECALL") == "1":
+        recalled = _recall_project_memory(cwd)
+        if recalled:
+            parts.append(recalled)
+    return "\n\n".join(parts)
+
 def build_context(payload: dict | None = None) -> str:
     payload = payload or {}
+    vault = _vault_root()
+    if vault is not None:
+        return build_vault_context(vault, payload)
     parts: list[str] = []
     lessons_text = ""
     for variable, name, head in SOURCES:
