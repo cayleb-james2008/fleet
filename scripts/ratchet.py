@@ -231,7 +231,7 @@ def log(verdict: dict, why: str, what: str) -> Path | None:
             + (f"; {'; '.join(verdict['reasons'])}" if verdict['reasons'] else '') + ')\n')
     text = path.read_text(encoding='utf-8')
     head, sep, rest = text.partition('\n- ')
-    path.write_text(head + '\n' + line + (('- ' + rest) if sep else ''), encoding='utf-8')
+    path.write_text(head.rstrip('\n') + '\n\n' + line + (('- ' + rest) if sep else ''), encoding='utf-8')
     return path
 
 

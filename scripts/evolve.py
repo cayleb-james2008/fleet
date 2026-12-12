@@ -25,7 +25,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 REPO = PLUGIN
 REL = ''
 sys.path.insert(0, str(PLUGIN))
-from harness_runtime.core import state_dir  # noqa: E402
+from harness_runtime.core import state_dir, vault_root  # noqa: E402
 
 CONFIG = json.loads((PLUGIN / 'evolve' / 'config.json').read_text(encoding='utf-8'))
 EDITABLE = re.compile(
@@ -258,12 +258,15 @@ def lessons():
     folder.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in folder.glob('*.md') if p.is_file() and not p.is_symlink())[:20]
     notes = [p.read_text(encoding='utf-8', errors='replace')[:1500] for p in files]
-    for extra, limit in (('top-lessons.md', 3000), ('proposals.md', 3000)):
-        path = base / extra
-        if path.is_file() and not path.is_symlink():
+    vault = vault_root()
+    for extra, limit in (('top-lessons.md', 3000), ('proposals.md', 3000), (vault / 'inbox.md', 4000), (vault / 'lessons.md', 3000)):
+        path = extra if isinstance(extra, Path) else base / extra
+        if isinstance(extra, Path) and not (vault / 'Home.md').is_file():
+            continue
+        if path.is_file() and (isinstance(extra, Path) or not path.is_symlink()):
             text = path.read_text(encoding='utf-8', errors='replace').strip()
             if text:
-                notes.append(f'## {extra}\n{text[:limit]}')
+                notes.append(f'## {path.name}\n{text[:limit]}')
     return files, notes
 
 
