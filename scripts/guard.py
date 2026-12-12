@@ -270,6 +270,23 @@ def check_claude_desktop():
             'detail': '; '.join(problems) or 'the fleet tool tells every chat to start at harness_context, which returns the rules and the vault' + seen}
 
 
+def stale_copies():
+    """App copies of the Fleet skills that no longer match the source, e.g. after a skill edit without `fleet setup`."""
+    h = home()
+    try:
+        version = json.loads((PLUGIN / 'plugin.json').read_text(encoding='utf-8'))['version']
+    except (OSError, ValueError, KeyError):
+        version = ''
+    codex = Path(os.environ.get('CODEX_HOME') or h / '.codex')
+    copies = {'antigravity': h / '.gemini' / 'config' / 'plugins' / 'fleet' / 'skills',
+              'codex': codex / 'plugins' / 'cache' / 'fleet-local' / 'fleet' / version / 'skills'}
+
+    def listing(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in Path(root).rglob('*.md') if p.is_file()}
+    source = listing(PLUGIN / 'skills')
+    return [app for app, path in copies.items() if path.is_dir() and listing(path) != source]
+
+
 def check_wiring():
     problems = []
     code, out, err = sh([sys.executable, str(PLUGIN / 'harness.py'), 'status'], timeout=300)
@@ -277,6 +294,7 @@ def check_wiring():
         match = re.match(r'^\s{2}(\w[\w-]*)\s+(MISSING|FAIL|STALE|OFF|DRIFT|BROKEN)\b\s*(.*)$', line)
         if match and match.group(1) != 'guard':  # the guard's own row reports the last run, not the wiring
             problems.append(f'{match.group(1)}: {match.group(3).strip()}')
+    problems += [f'{app}: its copy of the Fleet skills is out of date' for app in stale_copies()]
     code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'authority_check.py')], timeout=120)
     if code:
         problems.append('authority check: ' + ' '.join(l.strip() for l in out.splitlines() if l.strip().startswith('-'))[:300])

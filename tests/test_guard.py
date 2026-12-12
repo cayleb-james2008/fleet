@@ -262,5 +262,21 @@ class IntakeCheckTests(unittest.TestCase):
             self.assertIn('watches no channel', guard.run_intake()[1])
 
 
+class StaleCopyTests(unittest.TestCase):
+    def test_an_app_copy_that_drifted_from_the_source_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, plugin = Path(tmp) / 'home', Path(tmp) / 'plugin'
+            (plugin / 'skills' / 'x').mkdir(parents=True)
+            (plugin / 'plugin.json').write_text('{"version": "1.0.0"}', encoding='utf-8')
+            (plugin / 'skills' / 'x' / 'SKILL.md').write_text('new text\n', encoding='utf-8')
+            copy = home / '.gemini' / 'config' / 'plugins' / 'fleet' / 'skills' / 'x'
+            copy.mkdir(parents=True)
+            (copy / 'SKILL.md').write_text('new text\n', encoding='utf-8')
+            with mock.patch.dict(os.environ, {'HOME': str(home), 'CODEX_HOME': str(home / '.codex')}), \
+                    mock.patch.object(guard, 'PLUGIN', plugin):
+                self.assertEqual(guard.stale_copies(), [])
+                (copy / 'SKILL.md').write_text('old text\n', encoding='utf-8')
+                self.assertEqual(guard.stale_copies(), ['antigravity'])
+
 if __name__ == '__main__':
     unittest.main()
