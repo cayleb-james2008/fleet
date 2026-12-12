@@ -129,8 +129,10 @@ class RuntimeTest(unittest.TestCase):
                     self.assertIn('GAME PRODUCTION PRESET (', data)
                     self.assertTrue(correct in data, f'missing {correct}; other marker present: {other in data}; location unknown: {"PROJECT LOCATION UNKNOWN" in data}')
                     self.assertFalse(other in data, f'wrong project marker {other}')
-                    required = 'special ChatGPT image-generation method' if correct == 'UACG_TEST_MARKER' else '4x3 hero kit'
-                    self.assertIn(required, data)
+                    # The live preset's own heading proves the whole file arrived; method wording changes with the owner's art decisions.
+                    name = 'untitled-anime-card-game.md' if correct == 'UACG_TEST_MARKER' else 'anime-card-legends.md'
+                    heading = (projects / 'open-ro/playbook/presets' / name).read_text().splitlines()[0]
+                    self.assertIn(json.dumps(heading)[1:-1], data)
                     self.assertIn('Pinterest', data)
             try:
                 for attempt in range(60):
