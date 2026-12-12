@@ -48,7 +48,9 @@ TARGETS = [
 
 # Fleet's own code that injects text into sessions or decides keep-or-revert: new gate lines here need an origin too.
 FLEET = Path(__file__).resolve().parent.parent
-CODE_GATES = [FLEET / "CORE.md", FLEET / "scripts" / "decisions_hook.py", FLEET / "scripts" / "ratchet.py"]
+# owner(2026-12-12): "also cover 3 more of its own files. I'm fine with that." (stop_gate, evolve, install)
+CODE_GATES = [FLEET / "CORE.md", FLEET / "scripts" / "decisions_hook.py", FLEET / "scripts" / "ratchet.py",
+              FLEET / "scripts" / "stop_gate.py", FLEET / "scripts" / "evolve.py", FLEET / "scripts" / "install.py"]
 # Active adapter targets: (target, adapter source)
 ADAPTERS = [
     (HOME / "AGENTS.md", HOME / "Work/shared-workflows/unified-harness/adapters/home-agents.md"),
