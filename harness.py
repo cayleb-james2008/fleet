@@ -28,6 +28,11 @@ def parser():
     audit.add_argument('--json', action='store_true', help='Emit JSON report')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
+    skills = commands.add_parser('skills', help='Which skills a request needs (never named by the owner), and their updates')
+    skills.add_argument('request', nargs='*', help='The request to route, in quotes')
+    skills.add_argument('--check', action='store_true', help='Report catalog entries whose skill file is missing')
+    skills.add_argument('--refresh', nargs='+', metavar='SOURCE', help='Update these skill sources now')
+    skills.add_argument('--apply', nargs='+', metavar='SOURCE', help='Apply a held update after reading it')
     ref = commands.add_parser('ref', help='Save a video or link the owner sent, with his words, in the vault references/ folder')
     ref.add_argument('ref_args', nargs=argparse.REMAINDER, help='add URL --words TEXT [--meaning TEXT] | list')
     ratchet = commands.add_parser('ratchet', help='Measure the always-on budget, run the golden tasks, keep a harness change only if it scores better')
@@ -95,6 +100,9 @@ def main(argv=None):
             return subprocess.run(cmd).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
+        if args.command == 'skills':
+            extra = ['--check'] if args.check else ['--refresh', *args.refresh] if args.refresh else ['--apply', *args.apply] if args.apply else ['--route', ' '.join(args.request)]
+            return subprocess.run([sys.executable, '-I', str(here / 'scripts' / 'skill_router.py'), *extra]).returncode
         if args.command == 'ref':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'refs.py'), *(args.ref_args or ['list'])]).returncode
         if args.command == 'ratchet':

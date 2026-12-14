@@ -3,6 +3,14 @@
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
 Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
+## [3.4.0] - 2026-12-14
+
+### Highlights
+
+- **Skills load themselves.** A per-prompt hook (Claude Code, Codex, Antigravity, OpenCode) matches the request and the folder against `<vault>/skills.json` and names the SKILL.md files to read, once per session. Skills are named by path, so they do not need a place in any app's skill menu. `fleet skills "<request>"` does the same by hand.
+- **Skills stay current.** When a category is in play its upstream sources are checked at most every 12 hours. Plain text changes are applied and the old files kept; a new script, a risky instruction or a new web host is held and noted in the vault inbox. Offline keeps what is installed.
+- The kernel's list of skill names is one shorter line.
+
 ## [3.3.0] - 2026-12-12
 
 ### Highlights

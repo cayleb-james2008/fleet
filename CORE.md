@@ -17,7 +17,7 @@ Host safety and the user's direct words come first. The session header names the
 - Delegating: quote the ask word for word; verify proof first. A bare "done" is no proof; escalate a worker that stalls twice with notes.
 
 ## Skills
-Multi-step work: `build-and-verify`. Web UI: `modern-web-guidance`, then `house-frontend` (screens) or `ultra-design` (sites). Harness and lessons: `memory-and-improvement`. Others load by their description.
+Skills come to you, unasked. Read what the `SKILLS FOR THIS REQUEST` note lists before acting; no note on real work: run `fleet skills "<ask>"`.
 
 ## Hard lines
 

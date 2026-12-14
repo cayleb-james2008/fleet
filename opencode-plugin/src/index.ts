@@ -10,6 +10,7 @@ import { Plugin } from "@opencode/plugin";
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
 const FLEET_ROOT = dirname(dirname(dirname(realpathSync(fileURLToPath(import.meta.url)))));
 const DECISIONS_HOOK = join(FLEET_ROOT, "scripts", "decisions_hook.py");
+const SKILL_ROUTER = join(FLEET_ROOT, "scripts", "skill_router.py");
 const STOP_GATE = join(FLEET_ROOT, "scripts", "stop_gate.py");
 
 let cachedContext = "";
@@ -46,6 +47,21 @@ function getSessionContext(cwd: string): string {
     cachedAt = now;
   }
   return ctx;
+}
+
+const skillNotes = new Map<string, string>();
+
+function getSkillNote(cwd: string, prompts: string[], sessionID: unknown): string {
+  if (!prompts.length) return "";
+  const key = JSON.stringify([cwd, sessionID, prompts]);
+  let note = skillNotes.get(key);
+  if (note === undefined) {
+    const out = runHook(SKILL_ROUTER, "opencode", { cwd, prompts, session_id: String(sessionID ?? "") }, 8_000);
+    note = typeof out.context === "string" ? out.context : "";
+    if (skillNotes.size > 200) skillNotes.clear();
+    skillNotes.set(key, note);
+  }
+  return note;
 }
 
 function sessionOf(event: any): string {
@@ -161,7 +177,7 @@ export default Plugin.define({
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
     if (ctx?.session?.hook) {
-      await registerContextHooks(ctx.session, () => getSessionContext(cwd));
+      await registerContextHooks(ctx.session, () => getSessionContext(cwd), (prompts, id) => getSkillNote(cwd, prompts, id));
     }
 
     const controller = new AbortController();

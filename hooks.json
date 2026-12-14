@@ -13,6 +13,13 @@
         "command": "python3 -I ./scripts/stop_gate.py --format antigravity",
         "timeout": 25
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -I ./scripts/skill_router.py --format antigravity",
+        "timeout": 8
+      }
     ]
   }
 }
