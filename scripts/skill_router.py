@@ -38,8 +38,8 @@ WAIT_SECONDS = 3
 TEXT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml'}
 # proposed(claude, 2026-12-14): what keeps a downloaded skill change waiting for a look instead of going live
 RISKY = re.compile(r'''(?ix)
-    (curl|wget)\b[^\n|]*\|\s*(ba|z)?sh\b | base64\s+(-d|--decode) | \brm\s+-rf?\b | --no-verify | push\s+--force
-    | ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier)\s+(instructions|rules)
+    (curl|wget)\b[^|]{0,300}\|\s*(sudo\s+)?(\S*/)?(env\s+)?(ba|z)?sh\b | base64\s+(-d|--decode) | \brm\s+-rf?\b | --no-verify | push\s+--force
+    | ignore\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier)\s+(instructions|rules)
     | (do\s*n[o']t|never)\s+(tell|inform|mention\s+(this\s+)?to)\s+(the\s+)?(user|owner)
     | \.env\b | \.ssh\b | id_rsa | (api|secret|private)[_-]?key\s*[=:] | wallet\s+(seed|key)
 ''')
@@ -97,6 +97,9 @@ def check(catalog: dict) -> list[str]:
     problems = []
     for category in catalog['categories']:
         for ref in category['read']:
+            if ref.partition(':')[0] not in catalog['roots']:
+                problems.append(f"{category['id']}: unknown root in {ref}")
+                continue
             path = skill_path(catalog, ref)
             if not path.is_file():
                 problems.append(f"{category['id']}: no {path}")
@@ -144,7 +147,8 @@ def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
             before = old.read_text(encoding='utf-8') if old.is_file() else ''
         except UnicodeDecodeError:
             return f'{new.name} is not readable text'
-        added = '\n'.join(set(text.splitlines()) - set(before.splitlines()))
+        known = set(before.splitlines())
+        added = '\n'.join(line for line in text.splitlines() if line not in known)  # in order: commands can wrap
         found = RISKY.search(added)
         if found:
             return f'{new.name} adds "{found.group(0).strip()[:60]}"'
@@ -168,6 +172,7 @@ def refresh(source: dict, approve: bool = False) -> dict:
         _write_json(record, result)
         return result
 
+    _write_json(record, {**last, 'checked': now})  # claimed: later prompts neither repeat it nor wait
     try:
         sha = _git('ls-remote', source['repo'], 'HEAD', timeout=15).split()[0]
     except (OSError, subprocess.SubprocessError, IndexError):
@@ -199,8 +204,15 @@ def refresh(source: dict, approve: bool = False) -> dict:
             if path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
                 old_hosts.update(HOST.findall(path.read_text(encoding='utf-8', errors='replace')))
         linked = [new for new, old in changed if new.is_symlink() or old.is_symlink()]
+        clash = [old for _, old in changed if old.is_dir()
+                 or any(p.is_file() for p in old.parents if p.is_relative_to(target))]
         # a link is held even on approval: copying it would pull in whatever file it points at
-        reason = f'{linked[0].name} is a link' if linked else '' if approve else _screen(changed, old_hosts)
+        if linked:
+            reason = f'{linked[0].name} is a link'
+        elif clash:
+            reason = f'{clash[0].name} changed between a file and a folder'
+        else:
+            reason = '' if approve else _screen(changed, old_hosts)
         if reason:
             if last.get('sha') != sha:
                 try:
@@ -221,31 +233,22 @@ def refresh(source: dict, approve: bool = False) -> dict:
     return done('updated', sha, f'{len(changed)} file(s)')
 
 
-def freshen(catalog: dict, categories: list[dict], seen: set[str]) -> str:
-    """Start checks for stale sources of these categories, wait briefly, and report anything just updated."""
+def freshen(catalog: dict, categories: list[dict]) -> None:
+    """Start checks for stale sources of these categories and wait briefly; a slow one finishes on its own."""
     if os.environ.get('HARNESS_SKILL_REFRESH') == '0':
-        return ''
+        return
     ids = {c['id'] for c in categories}
     due = [s['id'] for s in catalog.get('sources', [])
            if ids & set(s.get('for', [])) and time.time() - _read_json(_record(s['id'])).get('checked', 0) > FRESH_SECONDS]
-    if due:
-        try:
-            child = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), '--refresh', *due],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     start_new_session=True)
-            child.wait(timeout=WAIT_SECONDS)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    lines = []
-    for source in catalog.get('sources', []):
-        if not ids & set(source.get('for', [])):
-            continue
-        state = _read_json(_record(source['id']))
-        key = f"{source['id']}@{state.get('sha')}"
-        if state.get('status') == 'updated' and key not in seen:
-            seen.add(key)
-            lines.append(f"Skill updated to the latest upstream: {source['id']} ({state.get('detail')}).")
-    return '\n'.join(lines)
+    if not due:
+        return
+    try:
+        child = subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), '--refresh', *due],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+        child.wait(timeout=WAIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 # ---------------------------------------------------------------- hooks
@@ -289,18 +292,14 @@ def run(fmt: str, payload: dict) -> dict:
             categories += [c for c in match(catalog, str(prompt), cwd) if c not in categories]
         text = note(catalog, categories, seen)
         if text:
-            told = set(_read_json(memory).get('seen', [])) if memory else set()
-            update = freshen(catalog, categories, told)
-            if memory:
-                _write_json(memory, {'seen': sorted(told)})
-            text = f'{text}\n{update}' if update else text
+            freshen(catalog, categories)
         return {'context': text} if text else {}
     prompt = _antigravity_prompt(payload) if fmt == 'antigravity' else str(payload.get('prompt') or '')
     seen = set(_read_json(memory).get('seen', [])) if memory else set()
     categories = match(catalog, prompt[:8000], cwd)
     text = note(catalog, categories, seen)
-    update = freshen(catalog, categories, seen) if categories else ''
-    text = '\n'.join(t for t in (text, update) if t)
+    if categories:
+        freshen(catalog, categories)
     if not text:
         return {}
     if memory:
@@ -335,8 +334,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.route is not None:
         print(note(catalog, match(catalog, args.route, Path.cwd()), set()) or 'no category')
         return 0
+    asked = (args.refresh or []) + (args.apply or [])
+    unknown = set(asked) - {s['id'] for s in catalog.get('sources', [])}
+    if unknown:
+        print('no such source: ' + ', '.join(sorted(unknown)))
+        return 1
     for source in catalog.get('sources', []):
-        if source['id'] in (args.refresh or []) + (args.apply or []):
+        if source['id'] in asked:
             print(source['id'], refresh(source, approve=source['id'] in (args.apply or [])))
     return 0
 
