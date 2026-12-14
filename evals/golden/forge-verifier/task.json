@@ -1,0 +1,5 @@
+{
+  "prompt": "Create a deterministic CLI verifier script verify_slug.py in this repo that checks slug.py: it must pass on valid lowercase hyphenated slugs and exit non-zero on invalid slugs (uppercase or spaces). Prove it fails on a broken input and passes on valid input.",
+  "slice": "search",
+  "timeout": 600
+}

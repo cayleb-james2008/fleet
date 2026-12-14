@@ -200,6 +200,91 @@ class EnvAuditTest(unittest.TestCase):
             home_str = str(Path.home())
             self.assertNotIn(home_str, res.stdout)
 
+    def test_skills_audit_detects_budget_unref_collisions_slop_and_broken_links(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import env_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            skills = repo / 'skills'
+            (repo / 'evolve').mkdir(parents=True)
+            (repo / 'evolve' / 'config.json').write_text(json.dumps({'size_cap': 1000}), encoding='utf-8')
+            (repo / 'CORE.md').write_text('# Core\n', encoding='utf-8')
+
+            alpha = skills / 'alpha'
+            (alpha / 'references').mkdir(parents=True)
+            (alpha / 'references' / 'used.md').write_text('# Used\nDetails.\n', encoding='utf-8')
+            (alpha / 'references' / 'orphan.md').write_text('# Orphan\n' + ('stale ' * 40), encoding='utf-8')
+            (alpha / 'SKILL.md').write_text(
+                '---\nname: alpha\ndescription: Alpha skill\n---\n'
+                'See [used guide](references/used.md) and [missing guide](references/missing.md).\n'
+                'IMPORTANT: always double-check your work.\n'
+                '```markdown\n[example](references/not-a-real-link.md)\n```\n'
+                + ('padding text line\n' * 80),
+                encoding='utf-8',
+            )
+
+            beta = skills / 'beta'
+            beta.mkdir(parents=True)
+            (beta / 'SKILL.md').write_text(
+                '---\nname: beta\ndescription: Huge skill\n---\n' + ('x' * 24500) + '\n',
+                encoding='utf-8',
+            )
+
+            catalog = Path(tmp) / 'skills.json'
+            catalog.write_text(json.dumps({
+                'roots': {'fleet': str(skills)},
+                'categories': [
+                    {'id': 'cat1', 'name': 'One', 'when': ['\\balpha\\b'], 'read': ['fleet:alpha']},
+                    {'id': 'cat2', 'name': 'Two', 'when': ['\\balpha\\b', 'alpha build'], 'read': ['fleet:alpha', 'fleet:ghost']},
+                ],
+            }), encoding='utf-8')
+
+            report = env_audit.audit_skills(repo, catalog_path=catalog)
+            self.assertFalse(report['ok'])
+            self.assertGreater(report['total_editable_bytes'], 1000)
+            self.assertGreater(report['over_cap_by'], 0)
+
+            by_name = {s['name']: s for s in report['skills']}
+            self.assertFalse(by_name['alpha']['over_body_limit'])
+            self.assertTrue(by_name['beta']['over_body_limit'])
+
+            unref_paths = [u['path'] for u in report['unreferenced_references']]
+            self.assertEqual(unref_paths, ['alpha/references/orphan.md'])
+
+            broken = [b['target'] for b in report['broken_links']]
+            self.assertEqual(broken, ['references/missing.md'])
+
+            slop_cats = {f['category'] for f in report['slop_findings']}
+            self.assertIn('boosters', slop_cats)
+            self.assertIn('verification_rituals', slop_cats)
+            self.assertIn('oversized_file', slop_cats)
+
+            col_types = {c['type'] for c in report['collisions']}
+            self.assertIn('duplicate_pattern', col_types)
+            self.assertIn('overlapping_pattern', col_types)
+            self.assertIn('missing_target', col_types)
+            self.assertTrue(any(s['target'] == 'fleet:alpha' for s in report['shared_read_targets']))
+
+            human = env_audit.format_skills_human(report)
+            self.assertIn('Skills Audit — NEEDS ATTENTION', human)
+            self.assertIn('OVER CAP', human)
+
+            # Direct CLI execution with --skills --json
+            cli_res = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts' / 'env_audit.py'), '--skills', '--json', str(repo)],
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(cli_res.returncode, 0, cli_res.stderr)
+            cli_data = json.loads(cli_res.stdout)
+            self.assertIn('total_editable_bytes', cli_data)
+
+            missing_res = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts' / 'env_audit.py'), '--skills', str(Path(tmp) / 'nope')],
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(missing_res.returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

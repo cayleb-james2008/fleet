@@ -110,7 +110,7 @@ def _git(work: Path, *args):
                         'GIT_COMMITTER_NAME': 'ratchet', 'GIT_COMMITTER_EMAIL': 'ratchet@localhost'})
 
 
-def _snapshot_vault(run: Path, real: Path | None = None) -> Path | None:
+def _snapshot_vault(run: Path, real: Path | None = None, skills_override: Path | None = None) -> Path | None:
     """A copy of the vault's settled notes for one golden run, proposed(mahoraga, 2026-12-12) after an eval agent read
     the real inbox: the agent reads and writes the copy, never the real vault, and never sees the harness's own eval
     notes (inbox, changelog, methods)."""
@@ -125,6 +125,16 @@ def _snapshot_vault(run: Path, real: Path | None = None) -> Path | None:
     for folder in ('rules', 'projects'):
         if (real / folder).is_dir():
             shutil.copytree(real / folder, snap / folder, dirs_exist_ok=True)
+    if (real / 'skills.json').is_file():
+        shutil.copyfile(real / 'skills.json', snap / 'skills.json')
+        if skills_override is not None:
+            try:
+                catalog = json.loads((snap / 'skills.json').read_text(encoding='utf-8'))
+                if isinstance(catalog, dict):
+                    catalog.setdefault('roots', {})['fleet'] = str(skills_override)
+                    (snap / 'skills.json').write_text(json.dumps(catalog, indent=2) + '\n', encoding='utf-8')
+            except (OSError, ValueError):
+                pass
     (snap / 'inbox.md').write_text('---\ntype: inbox\n---\n# Inbox\n\n', encoding='utf-8')
     return snap
 
@@ -144,13 +154,16 @@ GOLDEN_TOOLS_OFF = {name: False for name in ('execute', 'automation_*', 'machine
                                              'cd', 'classify', 'cancel')}
 
 
-def _run_config(run: Path, snap: Path | None, real: Path | None = None) -> dict:
+def _run_config(run: Path, snap: Path | None, real: Path | None = None, skills_dir: Path | None = None) -> dict:
     real = real or vault_root()
     # proposed(mahoraga, 2026-12-12): a golden task stays inside its own throwaway folder and its vault copy
     rules = [{'action': 'external_directory', 'resource': '*', 'effect': 'deny'}]
     if snap:
         rules += [{'action': 'external_directory', 'resource': str(snap), 'effect': 'allow'},
                   {'action': 'external_directory', 'resource': str(snap) + '/*', 'effect': 'allow'}]
+    if skills_dir:
+        rules += [{'action': 'external_directory', 'resource': str(skills_dir), 'effect': 'allow'},
+                  {'action': 'external_directory', 'resource': str(skills_dir) + '/*', 'effect': 'allow'}]
     # proposed(mahoraga, 2026-12-12): nor can its shell reach the real vault, the old stores or the live kernel
     rules += [{'action': 'shell', 'resource': pattern, 'effect': 'deny'} for pattern in _private_patterns(real)]
     return {'$schema': 'https://opencode.ai/config.json',
@@ -176,6 +189,7 @@ def _context(mode: str, work: Path, old_sources: Path | None, snap: Path | None 
 
 def _parse(events_path: Path) -> dict:
     text, tokens, cost, steps, tools = [], 0, 0.0, 0, 0
+    cache_read, cache_write = 0, 0
     for line in events_path.read_text(encoding='utf-8', errors='replace').splitlines():
         try:
             event = json.loads(line)
@@ -190,11 +204,16 @@ def _parse(events_path: Path) -> dict:
             steps += 1
             t = part.get('tokens') or {}
             tokens += int(t.get('input') or 0) + int(t.get('output') or 0) + int(t.get('reasoning') or 0)
+            cache = t.get('cache') if isinstance(t.get('cache'), dict) else {}
+            cache_read += int(cache.get('read') or 0)
+            cache_write += int(cache.get('write') or 0)
             cost += float(part.get('cost') or 0)
-    return {'reply': text[-1] if text else '', 'tokens': tokens, 'cost': cost, 'steps': steps, 'tools': tools}
+    return {'reply': text[-1] if text else '', 'tokens': tokens, 'cache_read': cache_read, 'cache_write': cache_write,
+            'cost': cost, 'steps': steps, 'tools': tools}
 
 
-def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: str, old_sources: Path | None) -> dict:
+def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: str, old_sources: Path | None,
+             skills_dir: Path | None = None) -> dict:
     spec = json.loads((task / 'task.json').read_text(encoding='utf-8'))
     run = out / f'{task.name}-{trial}'
     shutil.rmtree(run, ignore_errors=True)
@@ -206,15 +225,30 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     _git(work, 'add', '-A')
     _git(work, 'commit', '-qm', 'fixture')
     cfg.mkdir(parents=True)
+    trial_skills: Path | None = None
+    if skills_dir is not None:
+        cand_skills = Path(skills_dir).expanduser().resolve()
+        if not cand_skills.is_dir():
+            raise ValueError(f'skills_dir is not a directory: {skills_dir}')
+        trial_skills = run / 'skills'
+        shutil.copytree(cand_skills, trial_skills)
+        oc_skills = cfg / 'skills'
+        try:
+            oc_skills.symlink_to(trial_skills)
+        except OSError:
+            shutil.copytree(trial_skills, oc_skills)
     (run / 'kernel.md').write_text(kernel.read_text(encoding='utf-8'), encoding='utf-8')
-    snap = _snapshot_vault(run) if mode == 'vault' and not (work / 'vault' / 'Home.md').is_file() else None
+    snap = (_snapshot_vault(run, skills_override=trial_skills)
+            if mode == 'vault' and not (work / 'vault' / 'Home.md').is_file() else None)
     (run / 'context.md').write_text(_context(mode, work, old_sources, snap) or '(no injected context)', encoding='utf-8')
-    (cfg / 'opencode.jsonc').write_text(json.dumps(_run_config(run, snap), indent=1), encoding='utf-8')
+    (cfg / 'opencode.jsonc').write_text(json.dumps(_run_config(run, snap, skills_dir=trial_skills), indent=1), encoding='utf-8')
     events = run / 'events.jsonl'
     started = time.monotonic()
     # fleet commands the agent runs (fleet ref, lessons) write to the run's own vault, never the real one
     env = {**os.environ, 'XDG_CONFIG_HOME': str(run / 'cfg'), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
            'FLEET_VAULT': str(snap or work / 'vault')}
+    if trial_skills is not None:
+        env['FLEET_SKILLS_DIR'] = str(trial_skills)
     try:
         with events.open('w', encoding='utf-8') as sink:
             done = subprocess.run(['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json',
@@ -231,15 +265,19 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
                            timeout=300, env={**os.environ, 'RATCHET_REPLY': str(run / 'reply.txt'), 'RATCHET_EVENTS': str(events),
                                              'RATCHET_FIXTURE': str(task / 'fixture')})
     return {'task': task.name, 'slice': spec.get('slice', 'search'), 'trial': trial, 'pass': check.returncode == 0,
-            'why': (check.stdout + check.stderr).strip()[-300:], 'exit': exit_code, 'seconds': seconds, **{k: stats[k] for k in ('tokens', 'cost', 'steps', 'tools')}}
+            'why': (check.stdout + check.stderr).strip()[-300:], 'exit': exit_code, 'seconds': seconds,
+            **{k: stats[k] for k in ('tokens', 'cache_read', 'cache_write', 'cost', 'steps', 'tools')}}
 
 
-def run_suite(kernel: Path, mode: str, out: Path, trials=1, model=MODEL, names=None, workers=3, old_sources=None) -> dict:
+def run_suite(kernel: Path, mode: str, out: Path, trials=1, model=MODEL, names=None, workers=3, old_sources=None,
+              skills_dir: Path | None = None) -> dict:
+    if skills_dir is not None and not Path(skills_dir).expanduser().is_dir():
+        raise ValueError(f'skills_dir is not a directory: {skills_dir}')
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(t, n) for t in tasks(names) for n in range(trials)]
     results = []
     with futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        pending = [pool.submit(run_task, t, kernel, mode, out, n, model, old_sources) for t, n in jobs]
+        pending = [pool.submit(run_task, t, kernel, mode, out, n, model, old_sources, skills_dir) for t, n in jobs]
         for job in futures.as_completed(pending):
             results.append(job.result())
     results.sort(key=lambda r: (r['task'], r['trial']))
@@ -380,8 +418,67 @@ def _feed(channel_id: str, fetcher=None) -> list[dict]:
     return videos
 
 
+def _fmt_chapter_time(seconds) -> str:
+    try:
+        total = max(0, int(float(seconds)))
+    except (TypeError, ValueError):
+        return '?'
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f'{hours}:{minutes:02d}:{secs:02d}' if hours else f'{minutes}:{secs:02d}'
+
+
+def _metadata_fallback(video_id: str, folder: Path) -> str:
+    try:
+        done = subprocess.run(
+            ['yt-dlp', '--skip-download', '--dump-json', f'https://www.youtube.com/watch?v={video_id}'],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    if done.returncode != 0 or not done.stdout.strip():
+        return ''
+    meta = None
+    for candidate in (done.stdout.strip(), *(l.strip() for l in done.stdout.splitlines() if l.strip())):
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                meta = parsed
+                break
+        except ValueError:
+            continue
+    if not isinstance(meta, dict):
+        return ''
+    (folder / f'{video_id}.meta.json').write_text(json.dumps(meta, indent=1) + '\n', encoding='utf-8')
+    parts = ['[metadata-fallback: captions unavailable]']
+    title = str(meta.get('title') or '').strip()
+    channel = str(meta.get('channel') or meta.get('uploader') or '').strip()
+    duration = meta.get('duration')
+    if title:
+        parts.append(f'Title: {title}')
+    if channel:
+        parts.append(f'Channel: {channel}')
+    if duration is not None:
+        parts.append(f'Duration: {duration}s')
+    chapters = meta.get('chapters')
+    if isinstance(chapters, list) and chapters:
+        parts.append('Chapters:')
+        for ch in chapters:
+            if not isinstance(ch, dict):
+                continue
+            ctitle = str(ch.get('title') or '').strip()
+            parts.append(f"- [{_fmt_chapter_time(ch.get('start_time'))}..{_fmt_chapter_time(ch.get('end_time'))}] {ctitle}")
+    desc = str(meta.get('description') or '').strip()[:3000]
+    if desc:
+        parts.append('Description:\n' + desc)
+    text = '\n'.join(parts).strip()
+    if text:
+        (folder / f'{video_id}.txt').write_text(text, encoding='utf-8')
+    return text
+
+
 def _transcript(video_id: str, folder: Path) -> str:
-    """Best effort: the English captions as plain text through yt-dlp; empty when YouTube sends none."""
+    """Best effort: English captions via yt-dlp, falling back to metadata/chapters/description JSON."""
     if not shutil.which('yt-dlp'):
         return ''
     folder.mkdir(parents=True, exist_ok=True)
@@ -390,7 +487,7 @@ def _transcript(video_id: str, folder: Path) -> str:
                         '--sub-format', 'vtt', '-o', str(folder / '%(id)s.%(ext)s'),
                         f'https://www.youtube.com/watch?v={video_id}'], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
-        return ''
+        pass
     lines: list[str] = []
     for vtt in sorted(folder.glob(f'{video_id}*.vtt')):
         if not lines:
@@ -404,7 +501,8 @@ def _transcript(video_id: str, folder: Path) -> str:
     text = ' '.join(lines)
     if text:
         (folder / f'{video_id}.txt').write_text(text, encoding='utf-8')
-    return text
+        return text
+    return _metadata_fallback(video_id, folder)
 
 
 def intake(vault: Path | None = None, fetcher=None, now=None, transcripts=True) -> dict:
@@ -702,6 +800,7 @@ def main(argv=None) -> int:
     r.add_argument('--tasks')
     r.add_argument('--model', default=MODEL)
     r.add_argument('--workers', type=int, default=3)
+    r.add_argument('--skills-dir', type=Path, default=None)
     c = sub.add_parser('compare')
     c.add_argument('base', type=Path)
     c.add_argument('cand', type=Path)
@@ -714,6 +813,7 @@ def main(argv=None) -> int:
     t.add_argument('--why', required=True)
     t.add_argument('--trials', type=int, default=2)
     t.add_argument('--model', default=MODEL)
+    t.add_argument('--skills-dir', type=Path, default=None)
     args = parser.parse_args(argv)
 
     if args.cmd == 'measure':
@@ -731,7 +831,8 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == 'run':
         names = set(args.tasks.split(',')) if args.tasks else None
-        summary = run_suite(args.kernel, args.context, args.out, args.trials, args.model, names, args.workers, args.old_sources)
+        summary = run_suite(args.kernel, args.context, args.out, args.trials, args.model, names, args.workers, args.old_sources,
+                            skills_dir=args.skills_dir)
         print(json.dumps({r['task'] + f"#{r['trial']}": r['pass'] for r in summary['results']}))
         return 0
     if args.cmd == 'compare':
@@ -743,15 +844,18 @@ def main(argv=None) -> int:
         print(json.dumps(verdict, indent=1))
         return 0 if verdict['keep'] else 1
     if args.cmd == 'try':
+        if args.skills_dir is not None and not args.skills_dir.expanduser().is_dir():
+            raise SystemExit(f'skills-dir is not a directory: {args.skills_dir}')
         stamp = time.strftime('%Y%m%d-%H%M%S')
         out = state_dir() / 'ratchet' / stamp
         out.mkdir(parents=True, exist_ok=True)
         cand_kernel = out / 'candidate.md'
         cand_kernel.write_text(build_kernel(args.core, args.owner), encoding='utf-8')
         base = run_suite(KERNEL, 'vault', out / 'base', args.trials, args.model)
-        cand = run_suite(cand_kernel, 'vault', out / 'cand', args.trials, args.model)
+        cand = run_suite(cand_kernel, 'vault', out / 'cand', args.trials, args.model, skills_dir=args.skills_dir)
         verdict = compare(base, cand)
-        log(verdict, args.why, f'{args.core.name} + {args.owner.name}')
+        what = f'{args.core.name} + {args.owner.name}' + (f' + skills={args.skills_dir.name}' if args.skills_dir else '')
+        log(verdict, args.why, what)
         print(json.dumps(verdict, indent=1))
         if verdict['keep']:
             print('KEEP: copy the candidate sources into place and run `fleet setup` to rebuild the kernel.')

@@ -48,6 +48,15 @@ TOOLS = [
     tool('harness_context', "Start every conversation here: the owner's harness rules (the same rule file every app loads), standing decisions, the project's vault note, ranked lessons and recent self-improvement updates.", {'project': STR}),
     tool('lessons_list', 'Return the ranked list of active Fleet lessons and promotion status.', {}),
     tool('lessons_record', 'Record a new or repeated one-line trigger-and-action lesson in the shared Fleet lessons list.', {'text': STR}, ('text',)),
+    tool('forge_search', 'Search promoted local tools/verifiers by capability, domain, or keyword.', {'query': STR, 'kind': {'type': 'string', 'enum': ['tool', 'verifier']}, 'domain': STR, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50}}, ('query',)),
+    tool('forge_list', 'List forged tools and drafts with versions and action tiers.', {'kind': {'type': 'string', 'enum': ['tool', 'verifier']}, 'include_drafts': {'type': 'boolean'}}),
+    tool('forge_scaffold', 'Scaffold a new forged tool or verifier from a template.', {'name': STR, 'template': {'type': 'string', 'enum': ['tool-cli', 'verifier-contract', 'verifier-visual-bar', 'verifier-ast-lint']}, 'description': STR, 'domain': STR, 'action_tier': {'type': 'string', 'enum': ['read', 'reversible', 'irreversible']}, 'allow_network': {'type': 'boolean'}}, ('name', 'description')),
+    tool('forge_verify', 'Run safety scan, CLI contract checks, and positive+negative tests in isolation.', {'name': STR}, ('name',)),
+    tool('forge_run', 'Run a promoted forged tool and record telemetry.', {'name': STR, 'args': {'type': 'array', 'items': STR}, 'stdin_data': STR}, ('name',)),
+    tool('forge_feedback', 'Append a positive or negative regression case to a forged tool.', {'name': STR, 'note': STR, 'kind': {'type': 'string', 'enum': ['positive', 'negative']}, 'args': {'type': 'array', 'items': STR}, 'expect_exit': {'type': 'integer'}}, ('name', 'note')),
+    tool('forge_stats', 'Return invocation counts, pass/fail rates, and avg latency for forged tools.', {'name': STR}),
+    tool('feedback_record', 'Record friction, user correction, missed skill, or tool failure and auto-route up the Trust Pyramid.', {'kind': {'type': 'string', 'enum': ['correction', 'friction', 'tool_failure', 'missed_skill', 'regression']}, 'area': STR, 'summary': STR, 'evidence': STR, 'tool_name': STR}, ('kind', 'area', 'summary')),
+    tool('feedback_summary', 'Summarize open and routed feedback trends over the last N days.', {'days': {'type': 'integer', 'minimum': 1, 'maximum': 365}}),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
@@ -63,12 +72,30 @@ def call_tool(root, name, args):
         raise ValueError('missing or unrecognized arguments')
     for key, value in args.items():
         field = schema['properties'][key]
-        if field['type'] == 'string' and (not isinstance(value, str) or not 0 < len(value) <= 4096):
+        ftype = field['type']
+        if ftype == 'string' and (not isinstance(value, str) or not 0 < len(value) <= 4096):
             raise ValueError(f'{key} must be nonempty text of at most 4096 characters')
+        if ftype == 'boolean' and not isinstance(value, bool):
+            raise ValueError(f'{key} must be a boolean')
+        if ftype == 'integer':
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f'{key} must be an integer')
+            if 'minimum' in field and value < field['minimum']:
+                raise ValueError(f'{key} must be >= {field["minimum"]}')
+            if 'maximum' in field and value > field['maximum']:
+                raise ValueError(f'{key} must be <= {field["maximum"]}')
+        if ftype == 'array':
+            if not isinstance(value, list):
+                raise ValueError(f'{key} must be an array')
+            items = field.get('items') or {}
+            if items.get('type') == 'string':
+                min_len = items.get('minLength', 0)
+                max_len = items.get('maxLength', 4096)
+                for item in value:
+                    if not isinstance(item, str) or len(item) < min_len or len(item) > max_len:
+                        raise ValueError(f'{key} items must be strings of length {min_len}..{max_len}')
         if 'enum' in field and value not in field['enum']:
             raise ValueError(f'{key} is not an allowed value')
-        if field['type'] == 'boolean' and not isinstance(value, bool):
-            raise ValueError(f'{key} must be a boolean')
     if name.startswith('library_'):
         store = registry(root)
         if name == 'library_list': return store.list_revisions(args.get('kind'), args.get('name'))
@@ -171,6 +198,32 @@ def call_tool(root, name, args):
             'vault': str(vault) if vault is not None else '',
             'project_note': project_note,
         }
+    if name.startswith('forge_'):
+        from . import forge
+        base = Path(root)
+        if name == 'forge_search':
+            return forge.search_tools(args['query'], kind=args.get('kind'), domain=args.get('domain'), limit=args.get('limit', 10), state_root=base)
+        if name == 'forge_list':
+            return forge.list_tools(kind=args.get('kind'), include_drafts=args.get('include_drafts', True), state_root=base)
+        if name == 'forge_scaffold':
+            return forge.scaffold(args['name'], template=args.get('template', 'tool-cli'), description=args['description'], domain=args.get('domain', 'general'), action_tier=args.get('action_tier', 'read'), allow_network=args.get('allow_network', False), state_root=base)
+        if name == 'forge_verify':
+            return forge.verify(args['name'], state_root=base)
+        if name == 'forge_run':
+            return forge.run_tool(args['name'], args.get('args'), stdin_data=args.get('stdin_data'), state_root=base)
+        if name == 'forge_feedback':
+            return forge.add_feedback(args['name'], {'kind': args.get('kind', 'negative'), 'note': args['note'], 'args': args.get('args', []), 'expect_exit': args.get('expect_exit', 0)}, state_root=base)
+        if name == 'forge_stats':
+            return forge.tool_stats(args.get('name'), state_root=base)
+    if name in ('feedback_record', 'feedback_summary'):
+        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import feedback as feedback_mod  # noqa: E402
+        base = Path(root)
+        if name == 'feedback_record':
+            return feedback_mod.record_feedback(args['kind'], args['area'], args['summary'], evidence=args.get('evidence', ''), tool_name=args.get('tool_name', ''), state_root=base)
+        return feedback_mod.feedback_summary(days=args.get('days', 30), feedback_path=base / 'feedback' / 'feedback.jsonl')
     raise ValueError('unknown tool')
 
 
@@ -197,7 +250,7 @@ def handle(root, message):
         try:
             output = call_tool(root, params.get('name'), params.get('arguments', {}))
             result = {'content': [{'type': 'text', 'text': json.dumps(output, ensure_ascii=False)}], 'isError': False}
-        except (ValueError, OSError, HindsightError, ResearchBusy) as exc:
+        except (ValueError, OSError, KeyError, HindsightError, ResearchBusy) as exc:
             result = {'content': [{'type': 'text', 'text': str(exc)}], 'isError': True}
         except Exception:
             # Never leak credentials or request details through unexpected exceptions.

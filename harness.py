@@ -25,7 +25,12 @@ def parser():
     sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
     audit = commands.add_parser('audit', help='Read-only Trust Pyramid environment audit for a repository')
     audit.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
+    audit.add_argument('--skills', action='store_true', help='Audit Fleet skills for bloat, collisions, and anti-slop')
     audit.add_argument('--json', action='store_true', help='Emit JSON report')
+    forge_p = commands.add_parser('forge', help='Search, scaffold, verify, run, and improve forged local tools and verifiers')
+    forge_p.add_argument('forge_args', nargs=argparse.REMAINDER, help='search | list | scaffold | verify | promote | run | feedback | improve | rollback | stats | describe')
+    fb_p = commands.add_parser('feedback', help='Record, route, and summarize corrections, friction, and tool failures')
+    fb_p.add_argument('feedback_args', nargs=argparse.REMAINDER, help='record | summary | list | resolve | mine-sessions')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
     skills = commands.add_parser('skills', help='Which skills a request needs (never named by the owner), and their updates')
@@ -94,10 +99,16 @@ def main(argv=None):
             return 0
         if args.command == 'audit':
             cmd = [sys.executable, str(here / 'scripts' / 'env_audit.py')]
+            if args.skills:
+                cmd.append('--skills')
             if args.json:
                 cmd.append('--json')
             cmd.extend(['--', args.path])
             return subprocess.run(cmd).returncode
+        if args.command == 'forge':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'forge.py'), '--state', str(root), *(args.forge_args or ['list'])]).returncode
+        if args.command == 'feedback':
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'feedback.py'), '--state', str(root), *(args.feedback_args or ['summary'])]).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
         if args.command == 'skills':

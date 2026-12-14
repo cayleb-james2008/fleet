@@ -52,6 +52,9 @@ def load_catalog() -> dict:
 
 def skill_path(catalog: dict, ref: str) -> Path:
     root, _, rest = ref.partition(':')
+    override = os.environ.get('FLEET_SKILLS_DIR')
+    if root == 'fleet' and override:
+        return Path(override).expanduser() / rest / 'SKILL.md'
     return Path(catalog['roots'][root]).expanduser() / rest / 'SKILL.md'
 
 
@@ -90,6 +93,54 @@ def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
     return ('SKILLS FOR THIS REQUEST (he never names them). Before you act, read each file below in full and follow it; '
             'his rules win where they differ. If one does not fit the request, skip it and say so in a line.\n'
             + '\n'.join(lines))
+
+
+_TOOL_STOPWORDS = frozenset({
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'have',
+    'are', 'was', 'were', 'been', 'will', 'can', 'use', 'run', 'get', 'set',
+    'make', 'add', 'all', 'any', 'not', 'but', 'you', 'our', 'out', 'one',
+    'two', 'new', 'how', 'why', 'what', 'when', 'where', 'which', 'who',
+})
+
+
+def forged_tools_note(prompt: str, seen_tools: set[str], limit: int = 3) -> str:
+    """Return a concise note naming promoted forged tools relevant to prompt, or ''."""
+    tokens = [t for t in re.findall(r'[a-z0-9_-]{3,}', (prompt or '').lower()) if t not in _TOOL_STOPWORDS]
+    if not tokens:
+        return ''
+    try:
+        from harness_runtime import forge
+        matches = forge.search_tools(prompt, limit=limit, include_drafts=False)
+    except Exception:
+        return ''
+    if not isinstance(matches, list):
+        return ''
+    lines = []
+    for tool in matches:
+        if not isinstance(tool, dict):
+            continue
+        name = str(tool.get('name') or '').strip()
+        if not name or name in seen_tools:
+            continue
+        score = tool.get('score')
+        if score is not None:
+            if not isinstance(score, (int, float)) or score <= 0:
+                continue
+        else:
+            triggers = ' '.join(str(x) for x in (tool.get('triggers') or []))
+            haystack = ' '.join((name, triggers, str(tool.get('domain') or ''), str(tool.get('description') or ''))).lower()
+            if not any(tok in haystack for tok in tokens):
+                continue
+        seen_tools.add(name)
+        kind = tool.get('kind') or 'tool'
+        tier = tool.get('action_tier') or 'read'
+        desc = str(tool.get('description') or '').strip()
+        lines.append(f'- {name} ({kind}, {tier}): {desc} -> `fleet forge run {name} -- --json`')
+        if len(lines) >= limit:
+            break
+    if not lines:
+        return ''
+    return 'FORGED TOOLS FOR THIS REQUEST (promoted local tools; prefer reusing over one-off scripts):\n' + '\n'.join(lines)
 
 
 def check(catalog: dict) -> list[str]:
@@ -287,26 +338,33 @@ def run(fmt: str, payload: dict) -> dict:
         return {}
     if fmt == 'opencode':
         # The OpenCode hook rebuilds its system text on every request: the same prompts must give the same text.
-        seen, categories = set(), []
-        for prompt in payload.get('prompts') or [str(payload.get('prompt') or '')]:
-            categories += [c for c in match(catalog, str(prompt), cwd) if c not in categories]
+        seen, seen_tools, categories = set(), set(), []
+        prompts = [str(p) for p in (payload.get('prompts') or [str(payload.get('prompt') or '')])]
+        for prompt in prompts:
+            categories += [c for c in match(catalog, prompt, cwd) if c not in categories]
         text = note(catalog, categories, seen)
         if text:
             freshen(catalog, categories)
-        return {'context': text} if text else {}
+        tools_text = forged_tools_note(' '.join(prompts)[:8000], seen_tools)
+        combined = '\n\n'.join(part for part in (text, tools_text) if part)
+        return {'context': combined} if combined else {}
     prompt = _antigravity_prompt(payload) if fmt == 'antigravity' else str(payload.get('prompt') or '')
-    seen = set(_read_json(memory).get('seen', [])) if memory else set()
+    state_data = _read_json(memory) if memory else {}
+    seen = set(state_data.get('seen', []))
+    seen_tools = set(state_data.get('seen_tools', []))
     categories = match(catalog, prompt[:8000], cwd)
     text = note(catalog, categories, seen)
+    tools_text = forged_tools_note(prompt[:8000], seen_tools)
     if categories:
         freshen(catalog, categories)
-    if not text:
+    combined = '\n\n'.join(part for part in (text, tools_text) if part)
+    if not combined:
         return {}
     if memory:
-        _write_json(memory, {'seen': sorted(seen)})
+        _write_json(memory, {'seen': sorted(seen), 'seen_tools': sorted(seen_tools)})
     if fmt == 'antigravity':
-        return {'injectSteps': [{'systemMessage': {'systemMessage': text}}]}
-    return {'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': text}}
+        return {'injectSteps': [{'systemMessage': {'systemMessage': combined}}]}
+    return {'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': combined}}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -332,7 +390,9 @@ def main(argv: list[str] | None = None) -> int:
         print('\n'.join(problems) or f"ok: {len(catalog['categories'])} categories")
         return 1 if problems else 0
     if args.route is not None:
-        print(note(catalog, match(catalog, args.route, Path.cwd()), set()) or 'no category')
+        skills_out = note(catalog, match(catalog, args.route, Path.cwd()), set())
+        tools_out = forged_tools_note(args.route, set())
+        print('\n\n'.join(part for part in (skills_out, tools_out) if part) or 'no category')
         return 0
     asked = (args.refresh or []) + (args.apply or [])
     unknown = set(asked) - {s['id'] for s in catalog.get('sources', [])}

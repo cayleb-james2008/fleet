@@ -98,6 +98,50 @@ class Routing(Sandbox):
                               capture_output=True, text=True, timeout=20)
         self.assertEqual((done.returncode, done.stdout.strip()), (0, ''))
 
+    def test_fleet_skills_dir_env_overrides_fleet_root(self):
+        override = self.root / 'candidate-skills'
+        (override / 'tool-forge').mkdir(parents=True)
+        (override / 'tool-forge' / 'SKILL.md').write_text('# candidate\n')
+        catalog = {'roots': {'fleet': str(self.root / 'lib')}, 'categories': []}
+        with mock.patch.dict(os.environ, {'FLEET_SKILLS_DIR': str(override)}):
+            path = router.skill_path(catalog, 'fleet:tool-forge')
+        self.assertEqual(path, override / 'tool-forge' / 'SKILL.md')
+
+    def test_forged_tools_note_surfaces_promoted_tools_once_per_session(self):
+        fake_forge = mock.MagicMock()
+        fake_forge.search_tools.return_value = [
+            {'name': 'slug-check', 'kind': 'verifier', 'action_tier': 'read',
+             'description': 'Check slug formatting', 'triggers': ['slug'], 'domain': 'code', 'score': 3},
+            {'name': 'zero-match', 'kind': 'tool', 'action_tier': 'read',
+             'description': 'Unrelated tool', 'triggers': ['other'], 'domain': 'general', 'score': 0},
+        ]
+        with mock.patch.dict(sys.modules, {'harness_runtime.forge': fake_forge}):
+            with mock.patch('harness_runtime.forge', fake_forge, create=True):
+                payload = {'prompt': 'validate slug formatting', 'cwd': str(self.root / 'work'), 'session_id': 's_tools'}
+                first = router.run('claude', payload)
+                ctx = first['hookSpecificOutput']['additionalContext']
+                self.assertIn('FORGED TOOLS FOR THIS REQUEST', ctx)
+                self.assertIn('slug-check (verifier, read): Check slug formatting -> `fleet forge run slug-check -- --json`', ctx)
+                self.assertNotIn('zero-match', ctx)
+                # Second call in same session does not repeat slug-check
+                self.assertEqual(router.run('claude', payload), {})
+                # SessionStart clears seen_tools
+                router.run('claude', {'hook_event_name': 'SessionStart', 'session_id': 's_tools'})
+                third = router.run('claude', payload)
+                self.assertIn('slug-check', third['hookSpecificOutput']['additionalContext'])
+                # OpenCode stays deterministic across calls
+                oc1 = router.run('opencode', {'prompts': ['validate slug formatting'], 'cwd': str(self.root / 'work')})
+                oc2 = router.run('opencode', {'prompts': ['validate slug formatting'], 'cwd': str(self.root / 'work')})
+                self.assertEqual(oc1, oc2)
+                self.assertIn('slug-check', oc1['context'])
+
+    def test_forged_tools_note_stays_silent_on_error_or_stopwords(self):
+        fake_forge = mock.MagicMock()
+        fake_forge.search_tools.side_effect = RuntimeError('broken index')
+        with mock.patch('harness_runtime.forge', fake_forge, create=True):
+            self.assertEqual(router.forged_tools_note('check slug tool', set()), '')
+        self.assertEqual(router.forged_tools_note('the and for', set()), '')
+
 
 class Refresh(Sandbox):
     def setUp(self):

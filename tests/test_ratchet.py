@@ -220,5 +220,142 @@ class EvalIsolationTest(unittest.TestCase):
             self.assertFalse(any(fnmatch.fnmatch(f'cat {snap}/inbox.md', p) for p in denied), 'the copy stays readable')
             self.assertIsNone(ratchet._snapshot_vault(Path(tmp) / 'run2', Path(tmp) / 'no-vault'))
 
+
+class RatchetV4UpgradesTest(unittest.TestCase):
+    def test_snapshot_vault_rewrites_skills_json_fleet_root_when_overridden(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / 'vault'
+            (real / 'methods').mkdir(parents=True)
+            (real / 'Home.md').write_text('# Home\n', encoding='utf-8')
+            (real / 'inbox.md').write_text('- private\n', encoding='utf-8')
+            (real / 'skills.json').write_text(
+                json.dumps({'roots': {'fleet': '~/old/skills', 'shared': '~/.agents/skills'}, 'categories': []}),
+                encoding='utf-8',
+            )
+            run = Path(tmp) / 'run'
+            override = run / 'skills'
+            snap = ratchet._snapshot_vault(run, real, skills_override=override)
+            self.assertFalse((snap / 'methods').exists())
+            catalog = json.loads((snap / 'skills.json').read_text(encoding='utf-8'))
+            self.assertEqual(catalog['roots']['fleet'], str(override))
+            self.assertEqual(catalog['roots']['shared'], '~/.agents/skills')
+
+    def test_parse_extracts_cache_read_and_cache_write(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp) / 'events.jsonl'
+            lines = [
+                json.dumps({'type': 'step_finish', 'part': {'tokens': {'input': 100, 'output': 20, 'cache': {'read': 80, 'write': 15}}, 'cost': 0.01}}),
+                json.dumps({'type': 'step_finish', 'part': {'tokens': {'input': 50, 'output': 10}, 'cost': 0.005}}),
+                json.dumps({'type': 'text', 'part': {'text': 'final reply'}}),
+            ]
+            events.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            stats = ratchet._parse(events)
+            self.assertEqual(stats['tokens'], 180)
+            self.assertEqual(stats['cache_read'], 80)
+            self.assertEqual(stats['cache_write'], 15)
+            self.assertEqual(stats['reply'], 'final reply')
+
+    def test_run_task_mounts_skills_dir_and_passes_env_and_cache_read(self):
+        import json
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            task = base / 'task'
+            (task / 'fixture').mkdir(parents=True)
+            (task / 'fixture' / 'a.txt').write_text('hi\n', encoding='utf-8')
+            (task / 'task.json').write_text(json.dumps({'prompt': 'do it', 'slice': 'search', 'timeout': 30}), encoding='utf-8')
+            (task / 'check.py').write_text('import sys; print("ok"); sys.exit(0)\n', encoding='utf-8')
+            kernel = base / 'kernel.md'
+            kernel.write_text('# K\n', encoding='utf-8')
+            cand_skills = base / 'cand_skills'
+            (cand_skills / 'demo').mkdir(parents=True)
+            (cand_skills / 'demo' / 'SKILL.md').write_text('---\nname: demo\ndescription: x\n---\nBody\n', encoding='utf-8')
+            real_vault = base / 'real_vault'
+            real_vault.mkdir()
+            (real_vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
+            (real_vault / 'skills.json').write_text(json.dumps({'roots': {'fleet': '~/orig'}, 'categories': []}), encoding='utf-8')
+            out = base / 'out'
+            seen_env = {}
+
+            def fake_subproc_run(cmd, **kwargs):
+                if cmd and cmd[0] == 'opencode':
+                    seen_env.update(kwargs.get('env') or {})
+                    sink = kwargs.get('stdout')
+                    sink.write(json.dumps({'type': 'step_finish', 'part': {'tokens': {'input': 10, 'output': 5, 'cache': {'read': 42, 'write': 7}}}}) + '\n')
+                    sink.write(json.dumps({'type': 'text', 'part': {'text': 'done'}}) + '\n')
+                    return mock.Mock(returncode=0)
+                if len(cmd) > 1 and cmd[1] == '-I':
+                    return mock.Mock(returncode=0, stdout='pass\n', stderr='')
+                return mock.Mock(returncode=0, stdout='', stderr='')
+
+            with mock.patch.object(ratchet, 'vault_root', lambda: real_vault), \
+                    mock.patch.object(ratchet.subprocess, 'run', side_effect=fake_subproc_run):
+                res = ratchet.run_task(task, kernel, 'vault', out, 0, 'fake-model', None, skills_dir=cand_skills)
+
+            run_dir = out / 'task-0'
+            self.assertEqual(seen_env.get('FLEET_SKILLS_DIR'), str(run_dir / 'skills'))
+            self.assertTrue((run_dir / 'skills' / 'demo' / 'SKILL.md').is_file())
+            self.assertTrue((run_dir / 'cfg' / 'opencode' / 'skills' / 'demo' / 'SKILL.md').is_file())
+            snap_cat = json.loads((run_dir / 'vault' / 'skills.json').read_text(encoding='utf-8'))
+            self.assertEqual(snap_cat['roots']['fleet'], str(run_dir / 'skills'))
+            self.assertEqual(res['cache_read'], 42)
+            self.assertEqual(res['cache_write'], 7)
+            self.assertTrue(res['pass'])
+
+            with self.assertRaises(ValueError):
+                ratchet.run_suite(kernel, 'vault', base / 'out2', skills_dir=base / 'missing-skills')
+
+    def test_transcript_falls_back_to_dump_json_when_captions_fail(self):
+        import json
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'transcripts'
+            meta = {
+                'id': 'vid12345678',
+                'title': 'Agent Harnesses Deep Dive',
+                'channel': 'AI Engineer',
+                'duration': 905,
+                'chapters': [
+                    {'start_time': 0, 'end_time': 65, 'title': 'Intro'},
+                    {'start_time': 65, 'end_time': 300, 'title': 'Tool Forge'},
+                ],
+                'description': 'Talk description ' + ('x' * 3500),
+            }
+
+            def fake_run(cmd, **kwargs):
+                if '--dump-json' in cmd:
+                    return mock.Mock(returncode=0, stdout=json.dumps(meta), stderr='')
+                return mock.Mock(returncode=1, stdout='', stderr='HTTP Error 429')
+
+            with mock.patch.object(ratchet.shutil, 'which', lambda name: '/usr/bin/yt-dlp'), \
+                    mock.patch.object(ratchet.subprocess, 'run', side_effect=fake_run):
+                text = ratchet._transcript('vid12345678', folder)
+
+            self.assertTrue(text.startswith('[metadata-fallback: captions unavailable]'))
+            self.assertIn('Agent Harnesses Deep Dive', text)
+            self.assertIn('AI Engineer', text)
+            self.assertIn('[0:00..1:05] Intro', text)
+            self.assertIn('[1:05..5:00] Tool Forge', text)
+            self.assertTrue((folder / 'vid12345678.meta.json').is_file())
+            self.assertEqual((folder / 'vid12345678.txt').read_text(encoding='utf-8'), text)
+            self.assertLess(len(text), 3500)
+
+            # Complete failure / invalid JSON returns empty string cleanly
+            def bad_run(cmd, **kwargs):
+                if '--dump-json' in cmd:
+                    return mock.Mock(returncode=0, stdout='not-json', stderr='')
+                return mock.Mock(returncode=1, stdout='', stderr='429')
+
+            with mock.patch.object(ratchet.shutil, 'which', lambda name: '/usr/bin/yt-dlp'), \
+                    mock.patch.object(ratchet.subprocess, 'run', side_effect=bad_run):
+                self.assertEqual(ratchet._transcript('badvid00001', folder), '')
+
+
 if __name__ == '__main__':
     unittest.main()

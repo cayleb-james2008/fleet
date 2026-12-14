@@ -4,8 +4,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ('agent-product', 'agent-security', 'build-and-verify', 'fleet', 'house-frontend', 'media-production',
-          'memory-and-improvement', 'repository-stewardship', 'ultra-design')
+SKILLS = ('agent-product', 'agent-security', 'app-test-harness', 'build-and-verify', 'fleet', 'house-frontend', 'media-production',
+          'memory-and-improvement', 'repository-stewardship', 'tool-forge', 'ultra-design')
 # Antigravity loads only the first 24000 bytes of a skill body.
 BODY_LIMIT = 24000
 SKIP_PARTS = {'.git', 'node_modules', 'test', 'tests', 'dist', 'dist-live-web', '.out'}

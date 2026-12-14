@@ -11,6 +11,7 @@ bottom (most fragile), plus an advisory harness-structure scan:
 
 Usage:
   fleet audit [PATH] [--json]
+  fleet audit --skills [PATH] [--json]
 """
 from __future__ import annotations
 
@@ -101,6 +102,13 @@ HARNESS_PATTERNS: dict[str, list[re.Pattern[str]]] = {
 }
 
 ROOT_PROSE_NAMES = {'AGENTS.md', 'CLAUDE.md', 'CORE.md', 'GEMINI.md'}
+DEFAULT_SIZE_CAP = 545000
+SKILL_BODY_LIMIT = 24000
+OVERSIZED_SKILL_FILE_BYTES = 20000
+EDITABLE_RE = re.compile(
+    r'^(CORE\.md|agents/[a-z0-9-]+\.md|skills/[a-z0-9-]+/(SKILL\.md|references/[A-Za-z0-9_./-]+\.md))$'
+)
+MD_LINK_RE = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
 
 
 def is_sensitive_name(name: str) -> bool:
@@ -541,18 +549,424 @@ def format_human(report: dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
+def _strip_frontmatter(text: str) -> str:
+    return re.sub(r'\A---\n.*?\n---\n', '', text, flags=re.S)
+
+
+def _strip_code_spans(text: str) -> str:
+    cleaned = re.sub(r'(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)', '', text)
+    return re.sub(r'`[^`]*`', '', cleaned)
+
+
+def _read_size_cap(config_path: Path | None) -> int:
+    if config_path is None or not config_path.is_file():
+        return DEFAULT_SIZE_CAP
+    try:
+        doc = json.loads(config_path.read_text(encoding='utf-8'))
+        raw = doc.get('size_cap') if isinstance(doc, dict) else None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and int(raw) > 0:
+            return int(raw)
+    except (OSError, ValueError, TypeError):
+        pass
+    return DEFAULT_SIZE_CAP
+
+
+def _resolve_catalog_path(catalog_path: Path | None) -> Path | None:
+    if catalog_path is not None:
+        return Path(catalog_path).expanduser().resolve()
+    try:
+        plugin_root = Path(__file__).resolve().parent.parent
+        if str(plugin_root) not in sys.path:
+            sys.path.insert(0, str(plugin_root))
+        from harness_runtime.core import vault_root
+        cand = vault_root() / 'skills.json'
+        return cand if cand.is_file() else None
+    except Exception:
+        return None
+
+
+def _simple_regex_literals(pattern: str) -> list[str]:
+    stripped = re.sub(r'\\b|\^|\$', '', pattern).strip()
+    if re.fullmatch(r'[A-Za-z0-9 _-]+', stripped) and len(stripped) >= 3:
+        return [stripped.lower()]
+    return []
+
+
+def _audit_catalog(catalog_path: Path | None, resolved_skills: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if catalog_path is None or not catalog_path.is_file():
+        return [], []
+    try:
+        catalog = json.loads(catalog_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return [{'type': 'invalid_catalog', 'detail': f'unreadable JSON: {_scrub_home(str(catalog_path))}'}], []
+    if not isinstance(catalog, dict):
+        return [{'type': 'invalid_catalog', 'detail': 'catalog root must be an object'}], []
+
+    roots = catalog.get('roots') if isinstance(catalog.get('roots'), dict) else {}
+    categories = catalog.get('categories') if isinstance(catalog.get('categories'), list) else []
+
+    collisions: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    read_owners: dict[str, list[str]] = {}
+    pattern_owners: dict[str, list[str]] = {}
+
+    for cat in categories:
+        if not isinstance(cat, dict):
+            continue
+        cid = str(cat.get('id') or '')
+        if cid in seen_ids:
+            collisions.append({'type': 'duplicate_category_id', 'category': cid, 'detail': f'duplicate category id {cid}'})
+        seen_ids.add(cid)
+
+        reads = cat.get('read') if isinstance(cat.get('read'), list) else []
+        seen_in_cat: set[str] = set()
+        for ref in reads:
+            if ref in seen_in_cat:
+                collisions.append({'type': 'duplicate_read', 'category': cid, 'ref': ref, 'detail': f'{cid} lists {ref} twice'})
+            seen_in_cat.add(ref)
+            read_owners.setdefault(ref, []).append(cid)
+
+            rname, _, rest = str(ref).partition(':')
+            if rname == 'fleet':
+                target = resolved_skills / rest / 'SKILL.md'
+            elif rname in roots:
+                target = Path(str(roots[rname])).expanduser() / rest / 'SKILL.md'
+            else:
+                collisions.append({'type': 'missing_target', 'category': cid, 'ref': ref, 'detail': f'unknown root {rname!r}'})
+                continue
+            if not target.is_file():
+                collisions.append({
+                    'type': 'missing_target',
+                    'category': cid,
+                    'ref': ref,
+                    'detail': f'missing {_scrub_home(str(target))}',
+                })
+
+        for pat in cat.get('when', []):
+            if not isinstance(pat, str):
+                continue
+            norm = ' '.join(pat.strip().lower().split())
+            pattern_owners.setdefault(norm, []).append(cid)
+
+    for norm, owners in sorted(pattern_owners.items()):
+        if len(owners) > 1:
+            collisions.append({
+                'type': 'duplicate_pattern',
+                'pattern': norm,
+                'categories': owners,
+                'detail': f'identical when pattern {norm!r} in {", ".join(owners)}',
+            })
+
+    # Detect subsumed / overlapping literal patterns across different categories
+    seen_overlaps: set[tuple[str, str, str]] = set()
+    for c1 in categories:
+        if not isinstance(c1, dict):
+            continue
+        c1_id = str(c1.get('id') or '')
+        for pat1 in c1.get('when', []):
+            if not isinstance(pat1, str):
+                continue
+            for tok in _simple_regex_literals(pat1):
+                for c2 in categories:
+                    if not isinstance(c2, dict):
+                        continue
+                    c2_id = str(c2.get('id') or '')
+                    if c1_id == c2_id:
+                        continue
+                    nots = [p for p in c2.get('not', []) if isinstance(p, str)]
+                    if any(re.search(np, tok, re.I) for np in nots):
+                        continue
+                    for pat2 in c2.get('when', []):
+                        if not isinstance(pat2, str) or pat1.strip().lower() == pat2.strip().lower():
+                            continue
+                        try:
+                            if re.search(pat2, tok, re.I):
+                                key = (min(c1_id, c2_id), max(c1_id, c2_id), tok)
+                                if key not in seen_overlaps:
+                                    seen_overlaps.add(key)
+                                    collisions.append({
+                                        'type': 'overlapping_pattern',
+                                        'categories': [c1_id, c2_id],
+                                        'token': tok,
+                                        'detail': f'{c1_id} ({pat1!r}) overlaps {c2_id} ({pat2!r}) on {tok!r}',
+                                    })
+                        except re.error:
+                            continue
+
+    shared_read_targets = [
+        {'target': target, 'categories': owners}
+        for target, owners in sorted(read_owners.items())
+        if len(owners) > 1
+    ]
+    return collisions, shared_read_targets
+
+
+def audit_skills(
+    skills_root: Path,
+    catalog_path: Path | None = None,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
+    target = Path(skills_root).expanduser().resolve()
+    if not target.exists():
+        raise ValueError(f'path does not exist: {_scrub_home(str(skills_root))}')
+    if not target.is_dir():
+        raise ValueError(f'path is not a directory: {_scrub_home(str(skills_root))}')
+
+    if (target / 'skills').is_dir():
+        resolved_skills = target / 'skills'
+        repo_root = target
+    else:
+        resolved_skills = target
+        repo_root = target.parent if target.name == 'skills' else target
+
+    if config_path is None:
+        cand_cfg = repo_root / 'evolve' / 'config.json'
+        if not cand_cfg.is_file():
+            cand_cfg = Path(__file__).resolve().parent.parent / 'evolve' / 'config.json'
+        resolved_cfg = cand_cfg if cand_cfg.is_file() else None
+    else:
+        resolved_cfg = Path(config_path).expanduser().resolve()
+
+    size_cap = _read_size_cap(resolved_cfg)
+    resolved_cat = _resolve_catalog_path(catalog_path)
+
+    # Total EDITABLE bytes matching evolve.py / doctor.py
+    total_editable_bytes = 0
+    is_repo_layout = (repo_root / 'CORE.md').is_file() or (repo_root / 'agents').is_dir() or (repo_root / 'skills').is_dir()
+    if is_repo_layout:
+        for p in repo_root.rglob('*.md'):
+            if p.is_symlink() or not p.is_file():
+                continue
+            rel_posix = p.relative_to(repo_root).as_posix()
+            if EDITABLE_RE.match(rel_posix):
+                try:
+                    total_editable_bytes += p.stat().st_size
+                except OSError:
+                    continue
+
+    skills_report: list[dict[str, Any]] = []
+    unreferenced_references: list[dict[str, Any]] = []
+    slop_findings: list[dict[str, Any]] = []
+    broken_links: list[dict[str, Any]] = []
+    skills_only_bytes = 0
+
+    for sdir in sorted(resolved_skills.iterdir()):
+        if not sdir.is_dir() or sdir.is_symlink() or sdir.name.startswith('.'):
+            continue
+        skill_name = sdir.name
+        skill_md = sdir / 'SKILL.md'
+        md_texts: dict[Path, str] = {}
+
+        skill_md_bytes = 0
+        skill_md_lines = 0
+        body_bytes = 0
+        over_body_limit = False
+
+        if _is_local_file(skill_md, sdir):
+            text = _read_local_text(skill_md, sdir)
+            if text is not None:
+                md_texts[skill_md] = text
+                skill_md_bytes = skill_md.stat().st_size
+                skill_md_lines = len(text.splitlines())
+                body_bytes = len(_strip_frontmatter(text).encode('utf-8'))
+                over_body_limit = body_bytes > SKILL_BODY_LIMIT
+
+        ref_files: list[Path] = []
+        refs_dir = sdir / 'references'
+        if _no_symlink_components(refs_dir, sdir) and refs_dir.is_dir():
+            for rp in sorted(refs_dir.rglob('*.md')):
+                if _is_local_file(rp, sdir):
+                    rtext = _read_local_text(rp, sdir)
+                    if rtext is not None:
+                        md_texts[rp] = rtext
+                        ref_files.append(rp)
+
+        ref_bytes = sum(rp.stat().st_size for rp in ref_files)
+        skill_total_bytes = skill_md_bytes + ref_bytes
+        skills_only_bytes += skill_total_bytes
+
+        # Unreferenced references check
+        for rp in ref_files:
+            rel_from_skill = rp.relative_to(sdir).as_posix()
+            basename = rp.name
+            mentioned = any(
+                (basename in txt or rel_from_skill in txt)
+                for other_p, txt in md_texts.items()
+                if other_p != rp
+            )
+            if not mentioned:
+                unreferenced_references.append({
+                    'skill': skill_name,
+                    'path': f'{skill_name}/{rel_from_skill}',
+                    'bytes': rp.stat().st_size,
+                })
+
+        # Anti-slop, oversized files (>1000 lines or >20000 bytes), and broken markdown links
+        for md_path, txt in sorted(md_texts.items()):
+            rel_posix = f'{skill_name}/{md_path.relative_to(sdir).as_posix()}'
+            fbytes = md_path.stat().st_size
+            lines = txt.splitlines()
+            if len(lines) > OVERSIZED_FILE_LINES or fbytes > OVERSIZED_SKILL_FILE_BYTES:
+                slop_findings.append({
+                    'skill': skill_name,
+                    'file': rel_posix,
+                    'line': 0,
+                    'category': 'oversized_file',
+                    'sample': f'{len(lines)} lines, {fbytes} bytes',
+                })
+            for lineno, line in enumerate(lines, 1):
+                if HARNESS_ORIGIN_RE.search(line):
+                    continue
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                for pat_name, patterns in HARNESS_PATTERNS.items():
+                    if any(pat.search(stripped) for pat in patterns):
+                        slop_findings.append({
+                            'skill': skill_name,
+                            'file': rel_posix,
+                            'line': lineno,
+                            'category': pat_name,
+                            'sample': stripped[:120],
+                        })
+            if md_path.name == 'SKILL.md':
+                link_scan_text = _strip_code_spans(txt)
+                for m in MD_LINK_RE.finditer(link_scan_text):
+                    raw_target = m.group(1).strip()
+                    target_part = raw_target.split('#', 1)[0].split('?', 1)[0].strip()
+                    if (not target_part or '://' in target_part
+                            or target_part.startswith(('mailto:', '/', '~'))):
+                        continue
+                    resolved_link = md_path.parent / target_part
+                    if not (_no_symlink_components(resolved_link, sdir) and resolved_link.exists()):
+                        broken_links.append({
+                            'skill': skill_name,
+                            'file': rel_posix,
+                            'target': raw_target,
+                        })
+
+        skills_report.append({
+            'name': skill_name,
+            'has_skill_md': skill_md.is_file(),
+            'skill_md_bytes': skill_md_bytes,
+            'skill_md_lines': skill_md_lines,
+            'body_bytes': body_bytes,
+            'over_body_limit': over_body_limit,
+            'reference_count': len(ref_files),
+            'reference_bytes': ref_bytes,
+            'total_bytes': skill_total_bytes,
+        })
+
+    if not is_repo_layout:
+        total_editable_bytes = skills_only_bytes
+
+    over_cap_by = max(0, total_editable_bytes - size_cap)
+    collisions, shared_read_targets = _audit_catalog(resolved_cat, resolved_skills)
+
+    recommendations: list[dict[str, str]] = []
+    if over_cap_by > 0:
+        recommendations.append({
+            'layer': '4-prose',
+            'action': f'Prune {over_cap_by} bytes of skill/reference prose to bring total editable bytes ({total_editable_bytes}) under {size_cap}.',
+        })
+    over_body = [s['name'] for s in skills_report if s['over_body_limit']]
+    if over_body:
+        recommendations.append({
+            'layer': '4-prose',
+            'action': f'Shrink SKILL.md body under {SKILL_BODY_LIMIT} bytes for: {", ".join(over_body)}.',
+        })
+    if unreferenced_references:
+        top_unref = sorted(unreferenced_references, key=lambda x: x['bytes'], reverse=True)[:3]
+        names = ', '.join(f"{u['path']} ({u['bytes']}B)" for u in top_unref)
+        recommendations.append({
+            'layer': '4-prose',
+            'action': f'Review {len(unreferenced_references)} unreferenced reference file(s) (largest: {names}) for linking or pruning.',
+        })
+    if collisions:
+        recommendations.append({
+            'layer': '2-static',
+            'action': f'Fix {len(collisions)} skills.json catalog collision(s) / missing target(s).',
+        })
+    if broken_links:
+        recommendations.append({
+            'layer': '2-static',
+            'action': f'Repair {len(broken_links)} broken relative markdown link(s) in SKILL.md.',
+        })
+    if slop_findings:
+        recommendations.append({
+            'layer': '5-harness',
+            'action': f'Address {len(slop_findings)} anti-slop / oversized-file finding(s) across skills prose.',
+        })
+
+    ok = (
+        over_cap_by == 0
+        and not over_body
+        and not collisions
+        and not broken_links
+    )
+
+    return {
+        'ok': ok,
+        'skills_root': _scrub_home(str(resolved_skills)),
+        'total_editable_bytes': total_editable_bytes,
+        'size_cap': size_cap,
+        'over_cap_by': over_cap_by,
+        'skills': skills_report,
+        'unreferenced_references': unreferenced_references,
+        'collisions': collisions,
+        'shared_read_targets': shared_read_targets,
+        'slop_findings': slop_findings,
+        'broken_links': broken_links,
+        'recommendations': recommendations,
+    }
+
+
+def format_skills_human(report: dict[str, Any]) -> str:
+    status = 'OK' if report['ok'] else 'NEEDS ATTENTION'
+    cap_delta = (
+        f"OVER CAP by {report['over_cap_by']}B"
+        if report['over_cap_by'] > 0
+        else f"{report['size_cap'] - report['total_editable_bytes']}B headroom"
+    )
+    lines = [
+        f"Skills Audit — {status} ({len(report['skills'])} skills)",
+        f"  Editable budget: {report['total_editable_bytes']} / {report['size_cap']} bytes ({cap_delta})",
+        f"  Unreferenced refs: {len(report['unreferenced_references'])}, "
+        f"Collisions: {len(report['collisions'])}, "
+        f"Broken links: {len(report['broken_links'])}, "
+        f"Slop/size findings: {len(report['slop_findings'])}",
+    ]
+    for sk in sorted(report['skills'], key=lambda s: s['total_bytes'], reverse=True)[:8]:
+        flag = ' [OVER 24KB]' if sk['over_body_limit'] else ''
+        lines.append(
+            f"    - {sk['name']}: {sk['total_bytes']}B total "
+            f"(SKILL.md={sk['skill_md_bytes']}B, {sk['reference_count']} refs={sk['reference_bytes']}B){flag}"
+        )
+    if report['recommendations']:
+        lines.append('  Recommendations:')
+        for rec in report['recommendations']:
+            lines.append(f"    [{rec['layer']}] {rec['action']}")
+    return '\n'.join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description='Read-only Trust Pyramid environment audit for a repository')
     ap.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
     ap.add_argument('--json', action='store_true', help='Emit JSON report')
+    ap.add_argument('--skills', action='store_true', help='Audit Fleet skills for bloat, collisions, and anti-slop')
     args = ap.parse_args(argv)
     try:
-        report = audit_repo(Path(args.path))
+        if args.skills:
+            report = audit_skills(Path(args.path))
+        else:
+            report = audit_repo(Path(args.path))
     except ValueError as exc:
         print(f'Error: {exc}', file=sys.stderr)
         return 1
     if args.json:
         print(json.dumps(report, indent=2))
+    elif args.skills:
+        print(format_skills_human(report))
     else:
         print(format_human(report))
     return 0
