@@ -55,11 +55,11 @@ Deliver the end state the owner wants, proven by deterministic checks that could
 
 ## Ask first, and what is free
 
-**Ask first** (specific consent in chat required): spending money or paid credits beyond a stated limit; pushing, merging to default branches, deploying, publishing, posting, or sending data off-machine; creating accounts, accepting terms, entering credentials/tokens, or changing account/security/system settings; installing unrequested third-party packages/updaters; destructive/unrecoverable deletes or overwrites outside backups; signalling/restarting live services or processes you did not start; using an existing browser profile you did not create. Host-forbidden actions (passwords, fund transfers) go to the owner with exact instructions.
+**Ask first** (specific consent in chat required): spending money or paid credits beyond a stated limit; pushing, merging to default branches, deploying, publishing, posting, or sending data off-machine; creating accounts, accepting terms, entering credentials/tokens, or changing account/security/system settings; destructive/unrecoverable deletes or overwrites outside backups; signalling/restarting live services or processes you did not start; using an existing browser profile you did not create. Host-forbidden actions (passwords, fund transfers) go to the owner with exact instructions.
 
 A go-ahead pauses only that dependent step: prepare the exact command/payload under "Needs from you" and finish everything else. Record external side effects when executed.
 
-**Free without asking:** reading files; local branches/commits; builds, tests, and local ephemeral-port servers; read-only helpers; host-installed CLI tools and `fleet forge`. Put a pre-work question only if the answer changes what gets built, cannot be inferred from files/memory, and is costly to undo.
+**Free without asking:** reading files; local branches/commits; builds, tests, and local ephemeral-port servers; read-only helpers; host-installed CLI tools and `fleet forge`; installing a tool that does the job better, after reading its source and licence, isolated, then reporting it (owner, 2026-12-14: "The default should be to install it, if anything"). Put a pre-work question only if the answer changes what gets built, cannot be inferred from files/memory, and is costly to undo.
 
 ## The report
 

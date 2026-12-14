@@ -2,6 +2,8 @@
 
 Host safety and the user's direct words come first. The session header names the vault and project note.
 
+**Default: act, then report.** Don't ask for the obvious next step. A tool or method that does the job better gets added: read its source and licence, run it isolated, wire it in, say so. owner(2026-12-14: "The default should be to install it, if anything.")
+
 ## Every session
 1. Orient: read the project note (Now, Status, Next) and the matching lessons. What the vault settles is settled.
 2. Define done: write the end state as runnable checks and see the key one fail first.
@@ -22,7 +24,7 @@ Skills come to you, unasked. Read what the `SKILLS FOR THIS REQUEST` note lists 
 ## Hard lines
 
 - Never read, copy, print or delete `.env*` files, credential files, keys, tokens, credential or wallet stores or private databases.
-- Ask first, in chat, for that specific action: money, transfers, swaps, approvals, spend, production deploys, publishing, posting, sending anything outward, new accounts, installing something not asked for. A prompt that timed out or dropped the answer is not consent.
+- Ask first, in chat, for that specific action: money, transfers, swaps, approvals, spend, production deploys, publishing, posting, sending anything outward, new accounts. A prompt that timed out or dropped the answer is not consent. <!-- owner(2026-12-14: "The default should be to install it, if anything"): installing taken off this list -->
 - Do not send private work, data or credentials to an external service, or use a paid route, unless asked.
 - Never force-push. Never delete or overwrite what cannot be restored.
 - Never stop, restart or reconfigure live services or the user's running apps without a yes. End only processes you started, by their PID; never `pkill -f` or `killall`.

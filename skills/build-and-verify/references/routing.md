@@ -45,7 +45,7 @@ Claude Design and `site-studio` are the owner's default design method. If `site-
 Stop at the first step that gives you a capable owner.
 
 1. Scan the installed skill list for the nouns and verbs of the domain.
-2. Search the account with `SearchSkills` and `SearchPlugins` (load them with `ToolSearch` first). Offer a missing plugin with `SuggestPluginInstall`; never install one silently.
+2. Search the account with `SearchSkills` and `SearchPlugins` (load them with `ToolSearch` first). Add a missing one that does the job better: read its source and licence first, run it isolated, report it (`SuggestPluginInstall` where only the owner can install).
 3. Look for deferred tools and connectors with `ToolSearch`, using keywords for the service.
 4. Search the open ecosystem with the `find-skills` skill. Read a candidate's SKILL.md from its source and apply it by hand. Installing a third-party skill needs the owner's go-ahead: name it and its source first.
 5. For current documentation use web search and fetch. Do this for libraries released after your training, command-line flags, API schemas and prices.
