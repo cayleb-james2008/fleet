@@ -10,6 +10,7 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 - **Skills load themselves.** A per-prompt hook (Claude Code, Codex, Antigravity, OpenCode) matches the request and the folder against `<vault>/skills.json` and names the SKILL.md files to read, once per session. Skills are named by path, so they do not need a place in any app's skill menu. `fleet skills "<request>"` does the same by hand.
 - **Skills stay current.** When a category is in play its upstream sources are checked at most every 12 hours. Plain text changes are applied and the old files kept; a new script, a risky instruction or a new web host is held and noted in the vault inbox. Offline keeps what is installed.
 - The kernel's list of skill names is one shorter line.
+- Security: the OpenCode plugin's lock file pins `tar` 8.1.5, `glob` 14.0.8 and `minimatch` 11.0.10. The plugin loads none of them; they arrive under `@opencode/util`'s npm installer, which still expects `tar` 7 and cannot extract archives from this folder's copy. Remove the `overrides` once `pacote` supports `tar` 8.
 
 ## [3.3.0] - 2026-12-12
 

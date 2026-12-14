@@ -19,5 +19,10 @@
     "solid-js": "^1.9.7",
     "vite": "^6.3.5",
     "vite-plugin-solid": "^2.11.8"
+  },
+  "overrides": {
+    "tar": "8.1.5",
+    "glob": "14.0.8",
+    "minimatch": "11.0.10"
   }
 }
