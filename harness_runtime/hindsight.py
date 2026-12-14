@@ -128,7 +128,7 @@ class HindsightClient:
 
     def retain(self, content: str, *, context: str | None = None, metadata: dict[str, str] | None = None,
                api_key: str | None = None) -> dict[str, Any]:
-        """Submit one explicitly selected memory and return the server response."""
+        """Queue one explicitly selected memory; the server processes it after replying."""
         item: dict[str, Any] = {"content": _nonempty(content, "content")}
         if context is not None:
             item["context"] = _nonempty(context, "context")
@@ -136,7 +136,8 @@ class HindsightClient:
             if not isinstance(metadata, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in metadata.items()):
                 raise ValueError("metadata must map text keys to text values")
             item["metadata"] = metadata
-        return self._post("memories", {"items": [item]}, api_key)
+        # async: fact extraction takes 15-30 s and the server cancels a write whose caller disconnects.
+        return self._post("memories", {"items": [item], "async": True}, api_key)
 
     def recall(self, query: str, *, budget: str = "low", max_tokens: int = 1024,
                api_key: str | None = None) -> dict[str, Any]:

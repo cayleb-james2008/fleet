@@ -63,7 +63,8 @@ class HindsightTests(unittest.TestCase):
         path, headers, payload = self.server.received[0]
         self.assertEqual(path, "/service/v1/default/banks/private-employee-1/memories")
         self.assertEqual(headers["Authorization"], "Bearer test-token")
-        self.assertEqual(payload, {"items": [{"content": "A fictional decision", "context": "project note", "metadata": {"source": "task-1"}}]})
+        # async: extraction takes 15-30 s and the server drops a write whose caller gives up first
+        self.assertEqual(payload, {"items": [{"content": "A fictional decision", "context": "project note", "metadata": {"source": "task-1"}}], "async": True})
         self.assertNotIn("test-token", vars(self.client).values())
 
     def test_recall_and_reflect_preserve_response_and_limit_requested_work(self):
