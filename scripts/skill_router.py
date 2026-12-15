@@ -58,6 +58,68 @@ def skill_path(catalog: dict, ref: str) -> Path:
     return Path(catalog['roots'][root]).expanduser() / rest / 'SKILL.md'
 
 
+_EXPLICIT_SKILL_PATH = re.compile(
+    r'''(?:^|[\s(\['"`])(?:~|/home/[^/\s]+)?/[^\s)\]'"]*/skills/([A-Za-z0-9._-]+)(?:/(?:SKILL\.md)?)?(?:[\s)\]'"]|$)'''
+)
+_URL_RE = re.compile(r'https?://\S+')
+_FILE_PATH_RE = re.compile(r'(?:~|/home/[^/\s]+|/usr|/etc|/var|/tmp)/[^\s)\]\'"]+')
+_CLAUSE_SPLIT_RE = re.compile(r'(?:[.!?\n]+|(?:\s+--\s+))')
+
+
+def _installed_skill_slugs(catalog: dict) -> list[str]:
+    """Return installed skill directory slugs under configured roots."""
+    slugs: set[str] = set()
+    for root_key, root_val in (catalog.get('roots') or {}).items():
+        if root_key == 'fleet' and os.environ.get('FLEET_SKILLS_DIR'):
+            root_dir = Path(os.environ['FLEET_SKILLS_DIR']).expanduser()
+        else:
+            root_dir = Path(root_val).expanduser()
+        if not root_dir.is_dir():
+            continue
+        try:
+            for entry in root_dir.iterdir():
+                if entry.is_dir() and (entry / 'SKILL.md').is_file():
+                    slugs.add(entry.name)
+        except OSError:
+            continue
+    return sorted(slugs)
+
+
+def _has_explicit_skill(catalog: dict, prompt: str) -> bool:
+    """True when the prompt already names a skill path or slash-skill command."""
+    if _EXPLICIT_SKILL_PATH.search(prompt):
+        return True
+    stripped = prompt.lstrip()
+    if stripped.startswith('/'):
+        first = stripped[1:].split(None, 1)[0].rstrip(',.:;)')
+        if first and first in set(_installed_skill_slugs(catalog)):
+            return True
+    return False
+
+
+def _sanitize_prompt(prompt: str) -> str:
+    """Strip URLs and filesystem paths so path segments cannot trigger keyword regexes."""
+    cleaned = _URL_RE.sub(' ', prompt)
+    return _FILE_PATH_RE.sub(' ', cleaned)
+
+
+def _in_scope(category: dict, raw_prompt: str, cwd: Path) -> bool:
+    """Check optional workspace/mention scope constraints on a category."""
+    markers = category.get('scope_markers') or []
+    paths = category.get('scope_paths') or []
+    when = category.get('scope_when') or []
+    if not markers and not paths and not when:
+        return True
+    if any((cwd / name).is_file() for name in markers):
+        return True
+    cwd_str = str(cwd).lower()
+    if any(seg.lower() in cwd_str for seg in paths):
+        return True
+    if any(re.search(p, raw_prompt, re.I) for p in when):
+        return True
+    return False
+
+
 def _in_folder(category: dict, cwd: Path) -> bool:
     if any((cwd / name).is_file() for name in category.get('markers', [])):
         return True
@@ -66,17 +128,53 @@ def _in_folder(category: dict, cwd: Path) -> bool:
 
 def match(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
     """Categories for one request, strongest first, capped. A folder marker counts as one hit; `files` only break ties."""
+    raw_prompt = prompt or ''
+    if _has_explicit_skill(catalog, raw_prompt):
+        return []
+    cleaned = _sanitize_prompt(raw_prompt)
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c.strip()]
+    if not clauses:
+        clauses = [cleaned]
+
     scored = []
     for order, category in enumerate(catalog['categories']):
-        if any(re.search(p, prompt, re.I) for p in category.get('not', [])):
+        if any(re.search(p, raw_prompt, re.I) for p in category.get('not', [])):
             continue
-        hits = sum(bool(re.search(p, prompt, re.I)) for p in category.get('when', []))
+        if not _in_scope(category, raw_prompt, cwd):
+            continue
+        hits = sum(any(re.search(p, clause, re.I) for clause in clauses) for p in category.get('when', []))
         if _in_folder(category, cwd):
             hits += 1
         if hits:
             here = any(next(cwd.glob(p), None) is not None for p in category.get('files', []))
             scored.append((-hits, not here, order, category))
-    return [item[-1] for item in sorted(scored, key=lambda item: item[:3])][:catalog.get('max_categories', 3)]
+    max_cats = catalog.get('max_categories', 3)
+    matched = [item[-1] for item in sorted(scored, key=lambda item: item[:3])][:max_cats]
+
+    # Lightweight fallback discovery for installed shared skills whose exact slug appears in prose
+    shared_root_raw = (catalog.get('roots') or {}).get('shared')
+    if len(matched) < max_cats and shared_root_raw:
+        shared_root = Path(shared_root_raw).expanduser()
+        if shared_root.is_dir():
+            already_read = {ref for cat in matched for ref in cat.get('read', [])}
+            try:
+                entries = sorted(shared_root.iterdir(), key=lambda p: p.name)
+            except OSError:
+                entries = []
+            for entry in entries:
+                if len(matched) >= max_cats:
+                    break
+                if not entry.is_dir() or not (entry / 'SKILL.md').is_file():
+                    continue
+                slug = entry.name
+                ref = f'shared:{slug}'
+                if ref in already_read:
+                    continue
+                slug_rx = r'\b' + re.escape(slug).replace(r'\-', r'[- ]') + r'\b'
+                if any(re.search(slug_rx, clause, re.I) for clause in clauses):
+                    matched.append({'id': f'auto:{slug}', 'name': slug, 'read': [ref]})
+                    already_read.add(ref)
+    return matched
 
 
 def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
@@ -90,8 +188,8 @@ def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
             lines.append(f"- {category['name']}: " + ', '.join(str(p).replace(home, '~', 1) for p in paths))
     if not lines:
         return ''
-    return ('SKILLS FOR THIS REQUEST (he never names them). Before you act, read each file below in full and follow it; '
-            'his rules win where they differ. If one does not fit the request, skip it and say so in a line.\n'
+    return ('SKILLS FOR THIS REQUEST (auto-matched candidates — read only what clearly fits; ignore false hits; '
+            'owner rules always win):\n'
             + '\n'.join(lines))
 
 
@@ -154,7 +252,7 @@ def check(catalog: dict) -> list[str]:
             path = skill_path(catalog, ref)
             if not path.is_file():
                 problems.append(f"{category['id']}: no {path}")
-        for pattern in category.get('when', []) + category.get('not', []):
+        for pattern in category.get('when', []) + category.get('not', []) + category.get('scope_when', []):
             try:
                 re.compile(pattern)
             except re.error as exc:

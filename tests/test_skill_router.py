@@ -142,6 +142,55 @@ class Routing(Sandbox):
             self.assertEqual(router.forged_tools_note('check slug tool', set()), '')
         self.assertEqual(router.forged_tools_note('the and for', set()), '')
 
+    def test_explicit_skill_path_or_slash_short_circuits(self):
+        prompt = '(/home/cayleb/.agents/skills/kling-anime-fight/) fix this bug and wrong layout'
+        self.assertEqual(self.ids(prompt), [])
+        self.assertEqual(self.ids('/debugging please fix this'), [])
+
+    def test_clause_isolation_and_path_stripping(self):
+        cat = {
+            'max_categories': 2,
+            'roots': {'lib': str(self.root / 'lib')},
+            'categories': [
+                {'id': 'img', 'name': 'Img', 'when': [r'\bcreate\b(?:\W+\w+){0,4}\W+\bpictures?\b'], 'read': ['lib:web']},
+                {'id': 'rblx', 'name': 'Rblx', 'when': [r'\banime\b(?:\W+\w+){0,4}\W+\bcharacters?\b'], 'read': ['lib:game']},
+            ],
+        }
+        # Words across different sentences or inside paths must not trigger
+        prompt = 'Check /tmp/anime/fight/SKILL.md. I want to create a collage. Show three pictures.'
+        self.assertEqual([c['id'] for c in router.match(cat, prompt, self.root / 'work')], [])
+
+    def test_workspace_and_mention_scope_gates(self):
+        cat = {
+            'max_categories': 2,
+            'roots': {'lib': str(self.root / 'lib')},
+            'categories': [
+                {
+                    'id': 'rblx-art',
+                    'name': 'Roblox art',
+                    'scope_markers': ['default.project.json'],
+                    'scope_paths': ['anime-card-legends'],
+                    'scope_when': [r'\broblox\b'],
+                    'when': [r'\bthumbnail\b'],
+                    'read': ['lib:game'],
+                },
+            ],
+        }
+        # Out of scope in generic folder with no mention
+        self.assertEqual([c['id'] for c in router.match(cat, 'fix thumbnail', self.root / 'work')], [])
+        # In scope when mention matches
+        self.assertEqual([c['id'] for c in router.match(cat, 'fix roblox thumbnail', self.root / 'work')], ['rblx-art'])
+        # In scope when workspace marker matches
+        (self.root / 'work' / 'default.project.json').write_text('{}')
+        self.assertEqual([c['id'] for c in router.match(cat, 'fix thumbnail', self.root / 'work')], ['rblx-art'])
+
+    def test_shared_skill_slug_auto_discovery_fallback(self):
+        (self.root / 'shared' / 'kling-anime-fight').mkdir(parents=True)
+        (self.root / 'shared' / 'kling-anime-fight' / 'SKILL.md').write_text('# kling\n')
+        cat = {'max_categories': 2, 'roots': {'lib': str(self.root / 'lib'), 'shared': str(self.root / 'shared')}, 'categories': []}
+        matched = router.match(cat, 'make a kling anime fight prompt', self.root / 'work')
+        self.assertEqual([c['read'] for c in matched], [['shared:kling-anime-fight']])
+
 
 class Refresh(Sandbox):
     def setUp(self):
