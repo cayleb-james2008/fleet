@@ -2,7 +2,7 @@
 
 **One shared harness across Antigravity, Claude Desktop, OpenCode, and Codex: synced skills, hooks, memory, dynamic agent swarms, and recursive self-improvement.**
 
-[docs](https://cayleb-james2008.github.io/projects/fleet.html) &nbsp;·&nbsp; 9 core skills &nbsp;·&nbsp; 4 harnesses &nbsp;·&nbsp; [install guide](INSTALL.md) &nbsp;·&nbsp; [releases](https://github.com/cayleb-james2008/fleet/releases) &nbsp;·&nbsp; MIT
+9 core skills &nbsp;·&nbsp; 4 harnesses &nbsp;·&nbsp; [install guide](INSTALL.md) &nbsp;·&nbsp; [releases](https://github.com/cayleb-james2008/fleet/releases) &nbsp;·&nbsp; MIT
 
 <p align="center">
   <picture>
