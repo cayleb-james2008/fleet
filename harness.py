@@ -37,6 +37,8 @@ def parser():
     id_p.add_argument('ideate_args', nargs=argparse.REMAINDER, help='challenge | propose')
     rb_p = commands.add_parser('review-bench', add_help=False, help='Run the frozen SHA-256 review incident-replay benchmark')
     rb_p.add_argument('review_bench_args', nargs=argparse.REMAINDER, help='Arguments forwarded to scripts/review_bench.py')
+    oc_p = commands.add_parser('opencode-agent', add_help=False, help='List or run OpenCode Fleet agents (architect, verifier, mahoraga, grader, general, explore)')
+    oc_p.add_argument('opencode_agent_args', nargs=argparse.REMAINDER, help='list | run ... forwarded to scripts/opencode_agent.py')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
     skills = commands.add_parser('skills', help='Which skills a request needs (never named by the owner), and their updates')
@@ -92,7 +94,7 @@ def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     p = parser()
     args, unknown = p.parse_known_args(raw_argv)
-    if unknown and args.command not in ('signals', 'ideate', 'review-bench'):
+    if unknown and args.command not in ('signals', 'ideate', 'review-bench', 'opencode-agent'):
         args = p.parse_args(raw_argv)
     here = Path(__file__).resolve().parent
     root = (args.state or state_dir()).expanduser().resolve()
@@ -128,6 +130,9 @@ def main(argv=None):
         if args.command == 'review-bench':
             tail = raw_argv[raw_argv.index('review-bench') + 1:]
             return subprocess.run([sys.executable, str(here / 'scripts' / 'review_bench.py'), *tail]).returncode
+        if args.command == 'opencode-agent':
+            tail = raw_argv[raw_argv.index('opencode-agent') + 1:]
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'opencode_agent.py'), *(tail or ['list'])]).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
         if args.command == 'skills':

@@ -42,9 +42,9 @@ Evaluate candidates on representative tasks using primary sources, release dates
 
 ## Self-improvement run
 
-`fleet ratchet` is the gauge: golden tasks (`evals/golden/`) run on a free model, and changes stay only with zero regressions, more wins than losses (or equal with fewer bytes), cache/token telemetry intact, and budgets respected. Use `fleet ratchet try --skills-dir <candidate-dir>` to score skill edits directly against the golden suite (including `forge-verifier`) before landing. Verdicts log to `harness/changelog.md`; friction lands in `inbox.md`. A new failure class becomes a golden task or forged verifier before changing prose rules.
+`fleet ratchet` is the gauge: golden tasks (`evals/golden/`) run on the active session model (or `--model`), and changes stay only with zero regressions, more wins than losses (or equal with fewer bytes), cache/token telemetry intact, and budgets respected. Use `fleet ratchet try --skills-dir <candidate-dir>` to score skill edits directly against the golden suite (including `forge-verifier`) before landing. Verdicts log to `harness/changelog.md`; friction lands in `inbox.md`. A new failure class becomes a golden task or forged verifier before changing prose rules.
 
-`scripts/evolve.py` runs on a timer: scout, offline editor, code gate, tests, ratchet, evals, two-model cold review, then ship or discard. On major model upgrades, re-test removing rules or scaffolding the model handles natively and track turns/tokens/cache/cost per solved task. `fleet evolve status` inspects runs; `fleet evolve rollback` reverts. Current method picks: `references/methods.md`. Change the loop itself only when the owner asks.
+`scripts/evolve.py` runs on a timer: scout, offline editor, code gate, tests, ratchet, evals, cold review (multi-family when multiple reviewer models are configured), then ship or discard. On major model upgrades, re-test removing rules or scaffolding the model handles natively and track turns/tokens/cache/cost per solved task. `fleet evolve status` inspects runs; `fleet evolve rollback` reverts. Current method picks: `references/methods.md`. Change the loop itself only when the owner asks.
 
 ## Shared capability library & Tool Forge
 

@@ -115,9 +115,40 @@ class IdeateTests(unittest.TestCase):
         inbox = sig_rt.rank_inbox(top_k=10, state_root=self.state)
         self.assertTrue(any(r["kind"] == "proactive_proposal" for r in inbox))
 
-    def test_live_mode_uses_free_proposer_and_claude_agent_critic_never_paid_anthropic(self):
+    def test_live_mode_defaults_to_session_model_and_supports_explicit_overrides(self):
         with self.assertRaises(ValueError):
             ideate._opencode_json_call("anthropic/claude-sonnet-4", "hi", {})
+
+        seen_cmds = []
+
+        def fake_default_run(cmd, **kwargs):
+            seen_cmds.append(cmd)
+            if len(seen_cmds) == 1:
+                payload = {
+                    "blind_spots": ["Missing follow-up verification"],
+                    "mutations": [
+                        {
+                            "strategy": "architectural_10x",
+                            "title": "Closed loop",
+                            "thesis": "Auto loop",
+                            "approach": "Wire signal to follow-up check with frozen eval.",
+                            "scores": {"impact": 9, "leverage_per_effort": 8, "verifiability": 9, "novelty": 8, "risk_adjusted": 8},
+                            "nlspec": {"goal": "Automate check loop"},
+                        }
+                    ],
+                }
+            else:
+                payload = {"adjustments": {"architectural_10x": {"delta": 0.4, "notes": ["Strong holdout alignment"]}}}
+            line = json.dumps({"type": "text", "part": {"text": "```json\n" + json.dumps(payload) + "\n```"}})
+            return mock.Mock(returncode=0, stdout=line + "\n", stderr="")
+
+        with mock.patch.object(ideate.shutil, "which", return_value="/usr/bin/opencode"), \
+             mock.patch.object(ideate.subprocess, "run", side_effect=fake_default_run):
+            res_default = ideate.challenge_idea("Improve evolve loop", domain="fleet", live=True, state_root=self.state, vault_path=self.vault)
+
+        self.assertEqual(res_default["mode"], "live")
+        self.assertTrue(all("-m" not in cmd for cmd in seen_cmds))
+        self.assertEqual(res_default["models"], {"proposer": "session-default", "critic": "session-default"})
 
         seen_models = []
 
@@ -125,9 +156,9 @@ class IdeateTests(unittest.TestCase):
             m_idx = cmd.index("-m") + 1
             model = cmd[m_idx]
             seen_models.append(model)
-            if model == "opencode-go/deepseek-v4.1-flash":
+            if model == "vendor/model-a":
                 return mock.Mock(returncode=1, stdout="", stderr="429 quota limit reached")
-            if model == "opencode-go/hy4-flash":
+            if model == "vendor/model-b":
                 payload = {
                     "blind_spots": ["Missing follow-up verification"],
                     "mutations": [
@@ -152,12 +183,20 @@ class IdeateTests(unittest.TestCase):
 
         with mock.patch.object(ideate.shutil, "which", return_value="/usr/bin/opencode"), \
              mock.patch.object(ideate.subprocess, "run", side_effect=fake_run):
-            res = ideate.challenge_idea("Improve evolve loop", domain="fleet", live=True, state_root=self.state, vault_path=self.vault)
+            res = ideate.challenge_idea(
+                "Improve evolve loop",
+                domain="fleet",
+                live=True,
+                state_root=self.state,
+                vault_path=self.vault,
+                models=["vendor/model-a", "vendor/model-b"],
+                critic_model="vendor/critic",
+            )
 
         self.assertEqual(res["mode"], "live")
-        self.assertEqual(seen_models, ["opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash", "claude-agent/sonnet"])
-        self.assertEqual(res["models"]["proposer"], "opencode-go/hy4-flash")
-        self.assertEqual(res["models"]["critic"], "claude-agent/sonnet")
+        self.assertEqual(seen_models, ["vendor/model-a", "vendor/model-b", "vendor/critic"])
+        self.assertEqual(res["models"]["proposer"], "vendor/model-b")
+        self.assertEqual(res["models"]["critic"], "vendor/critic")
 
     def test_cli_smoke(self):
         self.assertEqual(ideate.main(["--state", str(self.state), "challenge", "Harden verify", "--domain", "fleet", "--vault", str(self.vault), "--json"]), 0)

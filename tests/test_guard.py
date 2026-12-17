@@ -334,5 +334,38 @@ class DailyShortlistTests(unittest.TestCase):
             self.assertFalse((vault / 'harness' / 'daily-shortlist.md').exists())
 
 
+class GuardModelDefaultTests(unittest.TestCase):
+    def test_probes_omit_model_flags_unless_explicitly_set(self):
+        seen_attempts = []
+
+        def fake_live(app, attempts, reader):
+            seen_attempts.append((app, attempts))
+            return {'app': app, 'ok': True, 'detail': 'ok'}
+
+        with mock.patch.object(guard, 'PROBE_MODELS', ()), \
+             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/opencode'), \
+             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
+            guard.probe_opencode()
+
+        self.assertEqual(seen_attempts[0][0], 'opencode')
+        self.assertTrue(all('-m' not in cmd for cmd in seen_attempts[0][1]))
+
+        seen_attempts.clear()
+        with mock.patch.object(guard, 'PROBE_MODELS', ('vendor/session-x',)), \
+             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/opencode'), \
+             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
+            guard.probe_opencode()
+        self.assertTrue(all('-m' in cmd and cmd[cmd.index('-m') + 1] == 'vendor/session-x' for cmd in seen_attempts[0][1]))
+
+        seen_attempts.clear()
+        with mock.patch.dict(os.environ, {}, clear=False), \
+             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/claude'), \
+             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
+            os.environ.pop('FLEET_GUARD_CLAUDE_MODEL', None)
+            guard.probe_claude()
+        self.assertEqual(seen_attempts[0][0], 'claude-live')
+        self.assertNotIn('--model', seen_attempts[0][1][0])
+
+
 if __name__ == '__main__':
     unittest.main()

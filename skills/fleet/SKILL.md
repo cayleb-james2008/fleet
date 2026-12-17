@@ -41,12 +41,13 @@ Size the swarm to the job—never ceremony for a 1-file fix. Keep it flat: one t
 
 | Host | Native orchestration & isolation | Context & memory channel |
 |---|---|---|
-| **Antigravity** | `invoke_subagent`, `run_workflow`, or `/swarm` + Fleet sidecar (`sidecar://fleet/fleet_pane/` or `fleet ui`) | `SessionStart` + `Stop` plugin hooks, Hindsight / `fleet` MCP |
+| **Antigravity** | `invoke_subagent`, `run_workflow`, `/swarm`, or **OpenCode Fleet agents** (`opencode_agent_run`/`opencode_agent_list` MCP or `fleet opencode-agent run --agent <architect\|verifier\|mahoraga\|grader\|general\|explore>`) + Fleet sidecar (`sidecar://fleet/fleet_pane/` or `fleet ui`) | `SessionStart` + `Stop` plugin hooks, Hindsight / `fleet` MCP |
 | **Claude Desktop (Code) / Claude Code** | `Agent` tool (`isolation: "worktree"`) + Fleet `architect` / `verifier` agents | Fleet plugin `SessionStart` + `Stop` hooks + `fleet` MCP |
 | **Claude Desktop (Chat / Cowork)** | Structured plan, draft review, or handoff to Code/Antigravity | `fleet` MCP (`harness_context`, `forge_*`, `feedback_*`, `lessons_*`, `memory_*`, `library_*`) |
 | **OpenCode** | `subagent({ agent })` with synced `architect` / `verifier` + `~/Work/scratch/` git worktrees | Fleet OpenCode plugin (`plugins/fleet.ts`) + `fleet` MCP |
 
 Every worker brief quotes the ask, names owned files/worktree, uses sparse context pointers, cites `fleet lessons`, and requires real proof before `[done]`.
+- **Model policy**: Fleet configures no default subagent models — leave model unset so subagents inherit the active session model unless the user specifies models per session.
 
 ## Closed-loop tools, feedback & self-improvement
 
@@ -54,7 +55,7 @@ Every worker brief quotes the ask, names owned files/worktree, uses sparse conte
 - **Feedback & Trust Pyramid (`fleet feedback`)**: Record corrections, friction, missed skills, and tool failures via `fleet feedback record` or `feedback_record` MCP. Repeats auto-route: forged tool failures -> `cases.json` regression cases; `2x` -> `lessons.py`; `3x` -> Trust Pyramid proposal + inbox.
 - **Session start**: `decisions_hook.py` (and `harness_context` MCP) loads global decisions, folder project note, and lessons under 6 KB.
 - **Measured changes**: `fleet ratchet` keeps harness or skill edits (`--skills-dir`) only when golden tasks score better inside the byte budget. `fleet audit --skills` enforces skill byte caps, trigger uniqueness, and anti-slop.
-- **Autonomous loops**: `harness-evolve.timer` runs `fleet evolve` every 3 days on free models; `fleet-guard.timer` checks live sessions, skill drift, and `fleet ratchet scout` daily.
+- **Autonomous loops**: `harness-evolve.timer` runs `fleet evolve` every 3 days using the active session model unless overridden; `fleet-guard.timer` checks live sessions, skill drift, and `fleet ratchet scout` daily.
 
 ## Sidecar UI & Non-Negotiables
 

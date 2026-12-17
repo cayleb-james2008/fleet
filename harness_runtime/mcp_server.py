@@ -32,6 +32,7 @@ def tool(name, description, properties, required=()):
     return {'name': name, 'description': description, 'inputSchema': {'type': 'object', 'properties': properties, 'required': list(required), 'additionalProperties': False}}
 
 STR = {'type': 'string', 'minLength': 1, 'maxLength': 4096}
+PROMPT_STR = {'type': 'string', 'minLength': 1, 'maxLength': 32768}
 TOOLS = [
     tool('library_list', 'List published capabilities and revisions in the trusted local library.', {'kind': STR, 'name': STR}),
     tool('library_get', 'Inspect a published capability and its file hashes.', {'kind': STR, 'name': STR, 'version': STR}, ('kind', 'name')),
@@ -61,6 +62,8 @@ TOOLS = [
     tool('signals_ingest', 'Ingest a signal into the Fleet Signal Factory and cluster it into reports.', {'kind': STR, 'area': STR, 'title': STR, 'brief': STR, 'severity': {'type': 'integer', 'minimum': 1, 'maximum': 4}, 'feasibility': {'type': 'number', 'minimum': 0.1, 'maximum': 1.0}, 'source': STR}, ('kind', 'area', 'title')),
     tool('signals_check_due', 'Run pending post-ship follow-up checks whose due_at has passed; failed checks emit regression signals.', {}),
     tool('signals_ideate', 'Challenge an idea or mine proactive NLSpec proposals offline against vault context and inbox signals.', {'action': {'type': 'string', 'enum': ['challenge', 'propose']}, 'idea': STR, 'domain': STR, 'project': STR, 'top': {'type': 'integer', 'minimum': 1, 'maximum': 10}, 'to_inbox': {'type': 'boolean'}}, ('action',)),
+    tool('opencode_agent_list', 'List installed OpenCode Fleet agents (architect, verifier, mahoraga, grader, general, explore) available alongside native subagents.', {}),
+    tool('opencode_agent_run', 'Run an OpenCode Fleet agent via opencode run; omit model to inherit the active session model.', {'agent': STR, 'prompt': PROMPT_STR, 'cwd': STR, 'model': STR, 'worktree': STR, 'session_id': STR, 'title': STR, 'auto': {'type': 'boolean'}, 'archived': {'type': 'boolean'}, 'standalone': {'type': 'boolean'}, 'timeout': {'type': 'integer', 'minimum': 10, 'maximum': 3600}}, ('agent', 'prompt')),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
@@ -77,8 +80,10 @@ def call_tool(root, name, args):
     for key, value in args.items():
         field = schema['properties'][key]
         ftype = field['type']
-        if ftype == 'string' and (not isinstance(value, str) or not 0 < len(value) <= 4096):
-            raise ValueError(f'{key} must be nonempty text of at most 4096 characters')
+        max_len = field.get('maxLength', 4096)
+        min_len = field.get('minLength', 1)
+        if ftype == 'string' and (not isinstance(value, str) or not min_len <= len(value) <= max_len):
+            raise ValueError(f'{key} must be nonempty text of at most {max_len} characters')
         if ftype == 'boolean' and not isinstance(value, bool):
             raise ValueError(f'{key} must be a boolean')
         if ftype == 'integer':
@@ -263,6 +268,30 @@ def call_tool(root, name, args):
                 raise ValueError('idea is required when action is challenge')
             return ideate_mod.challenge_idea(args['idea'], domain=args.get('domain', 'fleet'), live=False, state_root=base)
         return ideate_mod.propose_specs(project=args.get('project', 'fleet'), top=args.get('top', 3), to_inbox=args.get('to_inbox', False), live=False, state_root=base)
+    if name in ('opencode_agent_list', 'opencode_agent_run'):
+        import subprocess as _subproc
+        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import opencode_agent as oc_agent  # noqa: E402
+        if name == 'opencode_agent_list':
+            return oc_agent.list_agents()
+        try:
+            return oc_agent.run_agent(
+                args['agent'],
+                args['prompt'],
+                cwd=args.get('cwd'),
+                model=args.get('model'),
+                worktree=args.get('worktree'),
+                session_id=args.get('session_id'),
+                title=args.get('title'),
+                auto=args.get('auto', False),
+                archived=args.get('archived', False),
+                standalone=args.get('standalone', False),
+                timeout=args.get('timeout', 600),
+            )
+        except (RuntimeError, _subproc.TimeoutExpired) as exc:
+            raise OSError(str(exc)) from exc
     raise ValueError('unknown tool')
 
 

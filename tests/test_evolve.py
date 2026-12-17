@@ -376,7 +376,7 @@ class RunHelperTests(unittest.TestCase):
         self.assertNotEqual(cwd, work)
         self.assertEqual(command[:3], ['opencode', 'run', '--standalone'])
         self.assertIn('--archived', command)
-        self.assertEqual(command[command.index('-m') + 1], evolve.CONFIG['models']['editor'][0])
+        self.assertNotIn('-m', command)
         self.assertNotIn('claude', ' '.join(command))
         rules = config['permissions']
         self.assertEqual(rules[0], {'action': '*', 'resource': '*', 'effect': 'deny'})
@@ -406,16 +406,19 @@ class RunHelperTests(unittest.TestCase):
 
     def test_a_used_up_model_hands_the_call_to_the_next(self):
         models = []
+        cfg = {**evolve.CONFIG, 'models': {**evolve.CONFIG['models'], 'scout': ['vendor/s1', 'vendor/s2']}}
 
         def fake(command, cwd=None, timeout=None, stdin=None, check=True, env=None):
             models.append(command[command.index('-m') + 1])
             if len(models) == 1:
                 return subprocess.CompletedProcess(command, 1, '', 'Error: key is out of allowance for this window')
             return subprocess.CompletedProcess(command, 0, self._events('ok'), '')
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(evolve, 'run', fake), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(evolve.CONFIG, cfg), \
+                mock.patch.object(evolve, 'run', fake), \
                 mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'):
             self.assertEqual(evolve.agent('p', tmp, role='scout'), 'ok')
-        self.assertEqual(models, evolve.CONFIG['models']['scout'][:2])
+        self.assertEqual(models, ['vendor/s1', 'vendor/s2'])
 
     def test_structured_replies_are_parsed_checked_and_retried_once(self):
         replies = iter(['no json here', 'Here: ```json\n{"verdict": "approve", "reasons": ["fine"]}\n```'])
@@ -446,12 +449,14 @@ class RunHelperTests(unittest.TestCase):
             return evolve.review('.', []), asked
 
     def test_two_reviewer_models_must_both_approve(self):
-        first, second = evolve.CONFIG['models']['reviewer'][:2]
-        self.assertEqual(self._review({first: 'approve', second: 'approve'})[0], [first, second])
-        with self.assertRaisesRegex(evolve.Rejected, f'reviewer {second} rejected'):
-            self._review({first: 'approve', second: 'reject'})
-        with self.assertRaisesRegex(evolve.Rejected, 'two reviewer models'):
-            self._review({first: 'approve', second: 'used up'})
+        first, second = 'vendor/r1', 'vendor/r2'
+        cfg = {**evolve.CONFIG, 'models': {**evolve.CONFIG['models'], 'reviewer': [first, second]}}
+        with mock.patch.dict(evolve.CONFIG, cfg):
+            self.assertEqual(self._review({first: 'approve', second: 'approve'})[0], [first, second])
+            with self.assertRaisesRegex(evolve.Rejected, f'reviewer {second} rejected'):
+                self._review({first: 'approve', second: 'reject'})
+            with self.assertRaisesRegex(evolve.Rejected, r'approval from 2 reviewer\(s\)'):
+                self._review({first: 'approve', second: 'used up'})
 
 
 class SavedChangeIntegrationTests(unittest.TestCase):
@@ -500,24 +505,67 @@ class SavedChangeIntegrationTests(unittest.TestCase):
 
 
 class V5EvolutionUpgradeTests(unittest.TestCase):
-    def test_cross_family_review_isolation_excludes_editor_model(self):
-        candidates = evolve.reviewer_models('opencode-go/hy4-flash')
-        self.assertNotIn('opencode-go/hy4-flash', candidates)
-        self.assertIn('claude-agent/sonnet', candidates)
-        self.assertIn('opencode-go/deepseek-v4.1-flash', candidates)
-        self.assertEqual(candidates[0], 'claude-agent/sonnet')
+    def test_shipped_config_has_no_default_models_and_omits_m_flag(self):
+        self.assertEqual(evolve.CONFIG.get('models'), {'scout': [], 'editor': [], 'reviewer': []})
+        self.assertEqual(evolve.CONFIG.get('cross_family_reviewer'), [])
+        self.assertEqual(evolve._role_models('scout'), [None])
+        self.assertEqual(evolve.reviewer_models(), [None])
 
-        asked = []
+        cmds = []
+
+        def fake_run(command, **kwargs):
+            if command and command[0] == 'opencode':
+                cmds.append(command)
+                out = json.dumps({'type': 'text', 'sessionID': 's1', 'part': {'text': '{"verdict": "approve", "reasons": ["ok"]}'}}) + '\n'
+                return mock.Mock(returncode=0, stdout=out, stderr='')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'repo'
+            work.mkdir()
+            (work / 'CORE.md').write_text('# Core\n', encoding='utf-8')
+            with mock.patch.object(evolve, 'scratch', lambda: Path(tmp) / 'scratch'), \
+                 mock.patch.object(evolve, 'run', side_effect=fake_run):
+                verdict = evolve._agent_once('review diff', work, role='reviewer', model=None, schema=evolve.VERDICT_SCHEMA, refusals=None)
+        self.assertEqual(verdict['verdict'], 'approve')
+        self.assertEqual(len(cmds), 1)
+        self.assertNotIn('-m', cmds[0])
+
+        asked_args = []
 
         def fake_once(message, cwd, *, role, model, schema, refusals):
-            asked.append(model)
+            asked_args.append((role, model))
             return {'verdict': 'approve', 'reasons': ['ok']}
 
         with mock.patch.multiple(evolve, _agent_once=fake_once, git=lambda repo, *a, **k: 'diff --git a/x b/x\n'):
-            approvals = evolve.review('.', [], editor_model='opencode-go/muse-ember-1.1-free')
-        self.assertEqual(len(approvals), 2)
-        self.assertNotIn('opencode-go/muse-ember-1.1-free', approvals)
-        self.assertEqual(asked, ['claude-agent/sonnet', 'opencode-go/deepseek-v4.1-flash'])
+            approvals = evolve.review('.', [], editor_model='')
+        self.assertEqual(asked_args, [('reviewer', None)])
+        self.assertEqual(approvals, ['session-default'])
+
+    def test_cross_family_review_isolation_excludes_editor_model(self):
+        cfg = {
+            **evolve.CONFIG,
+            'models': {'scout': ['family-a/m1'], 'editor': ['family-a/m1'], 'reviewer': ['family-a/m1', 'family-b/m2']},
+            'cross_family_reviewer': ['family-c/m3'],
+        }
+        with mock.patch.dict(evolve.CONFIG, cfg):
+            candidates = evolve.reviewer_models('family-a/m1')
+            self.assertNotIn('family-a/m1', candidates)
+            self.assertIn('family-c/m3', candidates)
+            self.assertIn('family-b/m2', candidates)
+            self.assertEqual(candidates[0], 'family-c/m3')
+
+            asked = []
+
+            def fake_once(message, cwd, *, role, model, schema, refusals):
+                asked.append(model)
+                return {'verdict': 'approve', 'reasons': ['ok']}
+
+            with mock.patch.multiple(evolve, _agent_once=fake_once, git=lambda repo, *a, **k: 'diff --git a/x b/x\n'):
+                approvals = evolve.review('.', [], editor_model='family-a/m4')
+            self.assertEqual(len(approvals), 2)
+            self.assertNotIn('family-a/m4', approvals)
+            self.assertEqual(asked, ['family-c/m3', 'family-b/m2'])
 
     def test_archive_records_and_blocks_duplicate_rejected_diff(self):
         with tempfile.TemporaryDirectory() as tmp:

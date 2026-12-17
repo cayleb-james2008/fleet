@@ -15,22 +15,11 @@
     "swarm-parity"
   ],
   "models": {
-    "scout": [
-      "opencode-go/deepseek-v4.1-flash",
-      "opencode-go/hy4-flash"
-    ],
-    "editor": [
-      "opencode-go/deepseek-v4.1-flash",
-      "opencode-go/hy4-flash"
-    ],
-    "reviewer": [
-      "opencode-go/deepseek-v4.1-flash",
-      "opencode-go/hy4-flash"
-    ]
+    "scout": [],
+    "editor": [],
+    "reviewer": []
   },
-  "cross_family_reviewer": [
-    "claude-agent/sonnet"
-  ],
+  "cross_family_reviewer": [],
   "timeouts": {
     "scout": 1800,
     "editor": 2400,

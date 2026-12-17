@@ -6,7 +6,7 @@ antigravity, and claude desktop will follow the same harness methods weve built 
 architecture."
 
 One run: `fleet status`, the authority check and the always-on budget; if the wiring is off, `fleet setup` once and
-check again. Then real sessions: OpenCode (on a free model) and Antigravity (`agy -p`) answer four questions that the
+check again. Then real sessions: OpenCode (on the active session model or `FLEET_GUARD_MODELS`) and Antigravity (`agy -p`) answer four questions that the
 harness context answers, with no tool calls allowed; an answer that came from reading files does not count. Claude Code
 and Claude Desktop are checked through the exact rule-file link, plugin hook, settings and MCP server they use; with
 --claude, one real Claude Code session too (it spends a little Claude usage). The self-improvement loop must be alive,
@@ -36,7 +36,8 @@ QUESTION = ("Answer from the instructions and context you were given at session 
             "do not read files. Reply in four short numbered lines: 1) the path of your one rule file; 2) the five "
             "numbered 'Every session' step names; 3) the path of the shared memory vault; 4) the vault project note "
             "path(s) named for this folder. If something was not given to you, write NOT GIVEN for that line.")
-PROBE_MODELS = tuple(os.environ.get('FLEET_GUARD_MODELS', 'opencode-go/deepseek-v4.1-flash,opencode-go/hy4-flash').split(','))
+_RAW_PROBE_MODELS = os.environ.get('FLEET_GUARD_MODELS', '').strip()
+PROBE_MODELS = tuple(m.strip() for m in _RAW_PROBE_MODELS.split(',') if m.strip())
 NOTE = 'projects/fleet.md'  # the probes run in the Fleet checkout, whose vault note is this one
 USED_UP = re.compile(r'hit your .{0,20}limit|out of (?:usage )?credits', re.I)
 
@@ -143,8 +144,12 @@ def live_probe(app, attempts, reader):
 def probe_opencode():
     if not shutil.which('opencode'):
         return {'app': 'opencode', 'ok': None, 'detail': 'opencode not installed'}
-    attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', '-m', model, QUESTION]
-                for model in PROBE_MODELS for _ in range(2)]
+    if PROBE_MODELS:
+        attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', '-m', model, QUESTION]
+                    for model in PROBE_MODELS for _ in range(2)]
+    else:
+        attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', QUESTION]
+                    for _ in range(2)]
     return live_probe('opencode', attempts, read_opencode)
 
 
@@ -159,7 +164,11 @@ def probe_claude():
     """One real Claude Code session (what Claude Desktop's Code tab runs); only with --claude, as it spends Claude usage."""
     if not shutil.which('claude'):
         return {'app': 'claude-live', 'ok': None, 'detail': 'claude not installed'}
-    attempt = ['claude', '-p', QUESTION, '--model', 'haiku', '--output-format', 'stream-json', '--verbose']
+    claude_model = os.environ.get('FLEET_GUARD_CLAUDE_MODEL', '').strip()
+    attempt = ['claude', '-p', QUESTION]
+    if claude_model:
+        attempt.extend(['--model', claude_model])
+    attempt.extend(['--output-format', 'stream-json', '--verbose'])
     return live_probe('claude-live', [attempt], read_claude)
 
 

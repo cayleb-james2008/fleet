@@ -472,6 +472,46 @@ class RatchetV5HardeningTest(unittest.TestCase):
                 self.assertIn('owner ', buf.getvalue())
                 self.assertIn('within budget', buf.getvalue())
 
+    def test_default_model_empty_and_omits_m_flag(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        if 'RATCHET_MODEL' not in os.environ:
+            self.assertEqual(ratchet.MODEL, '')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            task = base / 'task-one'
+            (task / 'fixture').mkdir(parents=True)
+            (task / 'fixture' / 'a.txt').write_text('hi\n', encoding='utf-8')
+            (task / 'task.json').write_text(json.dumps({'prompt': 'say ok', 'slice': 'search'}), encoding='utf-8')
+            (task / 'check.py').write_text('import sys; sys.exit(0)\n', encoding='utf-8')
+            kernel = base / 'kernel.md'
+            kernel.write_text('# K\n', encoding='utf-8')
+
+            cmds = []
+
+            def fake_subproc_run(cmd, **kwargs):
+                cmds.append(cmd)
+                if cmd and cmd[0] == 'opencode':
+                    sink = kwargs.get('stdout')
+                    sink.write(json.dumps({'type': 'text', 'part': {'text': 'done'}}) + '\n')
+                    return mock.Mock(returncode=0)
+                return mock.Mock(returncode=0, stdout='', stderr='')
+
+            with mock.patch.object(ratchet, 'vault_root', lambda: base / 'missing-vault'), \
+                 mock.patch.object(ratchet.subprocess, 'run', side_effect=fake_subproc_run):
+                summary = ratchet.run_suite(kernel, 'vault', base / 'out', trials=1, model='', names=None, holdout_dir=None)
+                self.assertFalse(any(cmd[0] == 'opencode' and '-m' in cmd for cmd in cmds))
+                self.assertEqual(summary['model'], 'session-default')
+
+                cmds.clear()
+                summary_over = ratchet.run_suite(kernel, 'vault', base / 'out2', trials=1, model='vendor/custom', names=None, holdout_dir=None)
+                oc_cmds = [c for c in cmds if c and c[0] == 'opencode']
+                self.assertTrue(oc_cmds and all('-m' in c and c[c.index('-m') + 1] == 'vendor/custom' for c in oc_cmds))
+                self.assertEqual(summary_over['model'], 'vendor/custom')
+
 
 if __name__ == '__main__':
     unittest.main()

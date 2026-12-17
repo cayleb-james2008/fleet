@@ -4,9 +4,10 @@
 One run: collect public signals and agents' lessons, let a web scout report findings, let an
 offline editor change a candidate copy in its own worktree, then keep the change only if a code
 gate, the tests, the golden tasks (for kernel and agent edits) and a cold reviewer all pass.
-Anything else is discarded. The workers run headless in OpenCode on the owner's subagent models;
-Claude is not used. Workers start with no tools beyond their role's and a plain copy of the folder with no
-git, so OpenCode's host tools cannot reach anything. Two reviewer models must approve. A busy Fleet checkout
+Anything else is discarded. The workers run headless in OpenCode on the active session model (unless
+overridden per session). Workers start with no tools beyond their role's and a plain copy of the folder with no
+git, so OpenCode's host tools cannot reach anything. Cold review approves (multi-family when multiple reviewer
+models are configured). A busy Fleet checkout
 does not stop a run: a passing change is saved, and the next run with a clean checkout judges it
 again, in full, on the newest main before it lands.
 
@@ -389,8 +390,10 @@ def _agent_once(prompt, cwd, *, role, model, schema, refusals):
         (config / 'opencode.jsonc').write_text(json.dumps(worker_config(role)), encoding='utf-8')
         where = mirror(cwd, tmp)
         env = {'XDG_CONFIG_HOME': tmp, 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
-        command = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', model,
-                   '--title', f'evolve {role}']
+        command = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json']
+        if model:
+            command.extend(['-m', model])
+        command.extend(['--title', f'evolve {role}'])
         reply = _opencode(command, prompt + (SCHEMA_ASK.format(schema=json.dumps(schema)) if schema else ''), where, env, role)
         if refusals is not None:
             refusals.extend(reply['refusals'])
@@ -418,21 +421,39 @@ def _agent_once(prompt, cwd, *, role, model, schema, refusals):
 _LAST_MODEL: dict[str, str] = {}
 
 
-def agent(prompt, cwd, *, role, schema=None, refusals=None):
-    """One locked-down headless OpenCode call (no user config, plugins, MCP or shell) on the role's models, in order.
+_RUNTIME_MODEL_OVERRIDE: str | None = None
+_RUNTIME_REVIEWER_OVERRIDE: str | None = None
 
-    owner(2026-12-11): "Keep subagent models to hy4flash, and muse ember 1.1 free". A model whose plan is used up
-    hands the call to the next one in `models` in evolve/config.json.
+
+def _role_models(role: str) -> list[str | None]:
+    """Return configured models for role, or [None] to inherit the active session model."""
+    if _RUNTIME_MODEL_OVERRIDE:
+        return [_RUNTIME_MODEL_OVERRIDE]
+    env_val = os.environ.get(f'FLEET_EVOLVE_{role.upper()}_MODELS') or os.environ.get('FLEET_EVOLVE_MODELS') or ''
+    if env_val.strip():
+        parsed = [m.strip() for m in env_val.split(',') if m.strip()]
+        if parsed:
+            return parsed
+    raw = (CONFIG.get('models') or {}).get(role) or []
+    models = [m.strip() for m in ([raw] if isinstance(raw, str) else raw) if isinstance(m, str) and m.strip()]
+    return models or [None]
+
+
+def agent(prompt, cwd, *, role, schema=None, refusals=None):
+    """One locked-down headless OpenCode call (no user config, plugins, MCP or shell).
+
+    owner(2026-12-17): No hardcoded default harness models; omit `-m` to inherit the active session
+    model unless per-session/config models are supplied.
     """
-    models = CONFIG['models'][role]
+    models = _role_models(role)
     tried = []
-    for model in [models] if isinstance(models, str) else models:
+    for model in models:
         try:
             result = _agent_once(prompt, cwd, role=role, model=model, schema=schema, refusals=refusals)
-            _LAST_MODEL[role] = model
+            _LAST_MODEL[role] = model or ''
             return result
         except OutOfAllowance as error:
-            tried.append(f'{model}: {error}')
+            tried.append(f'{model or "session-default"}: {error}')
     raise RuntimeError(f'every model for the {role} is out of allowance: ' + '; '.join(tried)[:600])
 
 def prompt(name):
@@ -523,14 +544,24 @@ def run_tests(repo):
             raise Rejected('gitleaks found something that looks like a secret')
 
 
-def reviewer_models(editor_model: str | None = None) -> list[str]:
-    """Return reviewer models; when editor_model is known, prioritize cross-family models and exclude editor_model."""
-    configured = CONFIG['models']['reviewer']
-    base = [configured] if isinstance(configured, str) else list(configured)
-    if not editor_model:
-        return base
+def reviewer_models(editor_model: str | None = None) -> list[str | None]:
+    """Return reviewer models; defaults to [None] (session default) unless explicit models are configured."""
+    if _RUNTIME_REVIEWER_OVERRIDE:
+        return [_RUNTIME_REVIEWER_OVERRIDE]
+    if _RUNTIME_MODEL_OVERRIDE:
+        return [_RUNTIME_MODEL_OVERRIDE]
+    env_val = os.environ.get('FLEET_EVOLVE_REVIEWER_MODELS') or os.environ.get('FLEET_EVOLVE_MODELS') or ''
+    if env_val.strip():
+        base = [m.strip() for m in env_val.split(',') if m.strip()]
+    else:
+        configured = (CONFIG.get('models') or {}).get('reviewer') or []
+        base = [m.strip() for m in ([configured] if isinstance(configured, str) else configured) if isinstance(m, str) and m.strip()]
     cross = CONFIG.get('cross_family_reviewer') or []
-    cross_list = [cross] if isinstance(cross, str) else list(cross)
+    cross_list = [m.strip() for m in ([cross] if isinstance(cross, str) else cross) if isinstance(m, str) and m.strip()]
+    if not base and not cross_list:
+        return [None]
+    if not editor_model:
+        return base or cross_list
     pool: list[str] = []
     for model in [*cross_list, *base]:
         if model and model not in pool:
@@ -545,7 +576,7 @@ def reviewer_models(editor_model: str | None = None) -> list[str]:
 
 
 def review(repo, findings, editor_model=None):
-    """Every reviewer model in evolve/config.json must approve in turn, so two model families judge each change."""
+    """Run cold review across configured reviewer models (or session default when none are set)."""
     git(repo, 'add', '-A', '-N')
     diff = git(repo, 'diff', 'HEAD')
     if len(diff) > 120000:
@@ -556,18 +587,19 @@ def review(repo, findings, editor_model=None):
     needed = min(2, len(models))
     approvals, missing = [], []
     for model in models:
+        label = model or 'session-default'
         try:
             verdict = _agent_once(message, plugin_root(repo), role='reviewer', model=model, schema=VERDICT_SCHEMA, refusals=None)
         except OutOfAllowance:
-            missing.append(model)
+            missing.append(label)
             continue
         if verdict.get('verdict') != 'approve':
-            raise Rejected(f'reviewer {model} rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
-        approvals.append(model)
+            raise Rejected(f'reviewer {label} rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
+        approvals.append(label)
         if len(approvals) >= needed:
             break
     if len(approvals) < needed:
-        raise Rejected('a change needs approval from two reviewer models; out of allowance: ' + ', '.join(missing))
+        raise Rejected(f'a change needs approval from {needed} reviewer(s); out of allowance: ' + ', '.join(missing))
     return approvals
 
 
@@ -1044,6 +1076,8 @@ def main(argv=None):
     runner = commands.add_parser('run', help='One improvement run')
     runner.add_argument('--candidate', help='Judge this patch instead of asking the scout and editor')
     runner.add_argument('--why', help='With --candidate: the evidence for it, shown to the reviewer')
+    runner.add_argument('--model', default=None, help='Optional OpenCode model override for this run (omit to use active session model)')
+    runner.add_argument('--reviewer-model', default=None, help='Optional OpenCode reviewer model override for this run')
     commands.add_parser('status', help='Show recent runs')
     commands.add_parser('rollback', help='Undo the last shipped change')
     timer = commands.add_parser('install-timer', help='Run every three days from systemd')
@@ -1051,7 +1085,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     home = state_dir() / 'evolve'
     if args.command == 'run':
-        return evolve(args.candidate, args.why)
+        global _RUNTIME_MODEL_OVERRIDE, _RUNTIME_REVIEWER_OVERRIDE
+        prev_model, prev_rev = _RUNTIME_MODEL_OVERRIDE, _RUNTIME_REVIEWER_OVERRIDE
+        _RUNTIME_MODEL_OVERRIDE = (args.model or '').strip() or None
+        _RUNTIME_REVIEWER_OVERRIDE = (args.reviewer_model or '').strip() or None
+        try:
+            return evolve(args.candidate, args.why)
+        finally:
+            _RUNTIME_MODEL_OVERRIDE, _RUNTIME_REVIEWER_OVERRIDE = prev_model, prev_rev
     if args.command == 'install-timer':
         return install_timer(args.dry_run)
     if args.command == 'status':

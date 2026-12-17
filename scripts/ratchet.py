@@ -3,7 +3,7 @@
 
   measure                  always-on bytes and lines against the budget (exit 1 over budget)
   scout                    check the repos and YouTube channels the vault methods notes watch; news goes to the inbox
-  run --kernel F --context old|vault --out DIR   run the golden tasks headless on a free model
+  run --kernel F --context old|vault --out DIR   run the golden tasks headless on the active session model or --model
   compare BASE.json CAND.json                     apply the keep rule, print the verdict
   try --core F | --owner F --why TEXT             build a candidate kernel, run both arms, keep or revert, log it
 
@@ -35,7 +35,7 @@ sys.path.insert(0, str(PLUGIN / 'scripts'))
 from harness_runtime.core import state_dir, vault_root  # noqa: E402
 
 GOLDEN = PLUGIN / 'evals' / 'golden'
-MODEL = os.environ.get('RATCHET_MODEL', 'opencode-go/deepseek-v4.1-flash')
+MODEL = os.environ.get('RATCHET_MODEL', '').strip()
 # owner(2026-12-17): "Lets 100% go ahead with all of those" — enforce core_bytes separately from owner_bytes so owner rules growth never breaks guard/ratchet
 BUDGET = {'core_bytes': 3500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_core_bytes': 9500}
 KERNEL = Path.home() / '.agents' / 'AGENTS.md'
@@ -322,9 +322,12 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     if trial_skills is not None:
         env['FLEET_SKILLS_DIR'] = str(trial_skills)
     try:
+        cmd = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json']
+        if model:
+            cmd.extend(['-m', model])
+        cmd.append(spec['prompt'])
         with events.open('w', encoding='utf-8') as sink:
-            done = subprocess.run(['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json',
-                                   '-m', model, spec['prompt']], cwd=work, env=env, stdout=sink,
+            done = subprocess.run(cmd, cwd=work, env=env, stdout=sink,
                                   stderr=subprocess.PIPE, text=True, timeout=int(spec.get('timeout', 900)))
         exit_code = done.returncode
     except subprocess.TimeoutExpired:
@@ -359,7 +362,7 @@ def run_suite(kernel: Path, mode: str, out: Path, trials=1, model=MODEL, names=N
     manifest = eval_manifest(GOLDEN, holdout_dir=holdout)
     summary = {'kernel': str(kernel), 'kernel_bytes': _bytes(kernel_text), 'kernel_text': kernel_text,
                'core_bytes': _bytes(_extract_core_text(kernel_text)), 'context': mode,
-               'model': model, 'trials': trials, 'eval_manifest_sha256': manifest['sha256'], 'results': results}
+               'model': model or 'session-default', 'trials': trials, 'eval_manifest_sha256': manifest['sha256'], 'results': results}
     (out / 'result.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
     return summary
 

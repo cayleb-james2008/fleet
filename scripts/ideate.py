@@ -25,11 +25,9 @@ if str(PLUGIN) not in sys.path:
 
 from harness_runtime import signals as sig_rt  # noqa: E402
 
-PROPOSER_MODELS = (
-    "opencode-go/deepseek-v4.1-flash",
-    "opencode-go/hy4-flash",
-)
-CRITIC_MODEL = "claude-agent/sonnet"
+_RAW_PROPOSER = os.environ.get("FLEET_IDEATE_MODELS", "").strip()
+PROPOSER_MODELS = tuple(m.strip() for m in _RAW_PROPOSER.split(",") if m.strip())
+CRITIC_MODEL = os.environ.get("FLEET_IDEATE_CRITIC_MODEL", "").strip() or None
 MUTATION_STRATEGIES = ("subtraction_simplifier", "architectural_10x", "contrarian_sota")
 RUBRIC_AXES = ("impact", "leverage_per_effort", "verifiability", "novelty", "risk_adjusted")
 
@@ -445,12 +443,14 @@ def _offline_challenge(idea: str, domain: str, context: dict[str, Any]) -> dict[
     }
 
 
-def _opencode_json_call(model: str, prompt_text: str, schema: dict[str, Any], *, timeout: int = 180) -> dict[str, Any]:
+def _opencode_json_call(model: str | None, prompt_text: str, schema: dict[str, Any], *, timeout: int = 180) -> dict[str, Any]:
+    cleaned_model = (model or "").strip() or None
     # proposed(antigravity, 2026-12-17): never route live ideation to paid anthropic API models
-    if model.startswith("anthropic/"):
-        raise ValueError(f"disallowed paid model for ideate --live: {model}")
+    if cleaned_model and cleaned_model.startswith("anthropic/"):
+        raise ValueError(f"disallowed paid model for ideate --live: {cleaned_model}")
     if not shutil.which("opencode"):
         raise RuntimeError("opencode CLI is not installed for --live ideation")
+    label = cleaned_model or "session-default"
 
     with tempfile.TemporaryDirectory(prefix="fleet-ideate-") as tmp:
         cfg_dir = Path(tmp) / "opencode"
@@ -471,8 +471,12 @@ def _opencode_json_call(model: str, prompt_text: str, schema: dict[str, Any], *,
             + "\n\nReply with ONLY one JSON object inside a ```json fence matching this schema:\n"
             + json.dumps(schema)
         )
+        cmd = ["opencode", "run", "--standalone", "--auto", "--archived", "--format", "json"]
+        if cleaned_model:
+            cmd.extend(["-m", cleaned_model])
+        cmd.extend(["--title", "fleet ideate"])
         proc = subprocess.run(
-            ["opencode", "run", "--standalone", "--auto", "--archived", "--format", "json", "-m", model, "--title", "fleet ideate"],
+            cmd,
             input=full_prompt,
             capture_output=True,
             text=True,
@@ -494,7 +498,7 @@ def _opencode_json_call(model: str, prompt_text: str, schema: dict[str, Any], *,
                 errors.append(json.dumps(ev.get("error") or ev)[:300])
         joined_err = (" ".join(errors) + " " + proc.stderr[-1000:]).strip()
         if proc.returncode != 0 or not texts:
-            raise RuntimeError(f"opencode {model} failed (exit {proc.returncode}): {joined_err[:300]}")
+            raise RuntimeError(f"opencode {label} failed (exit {proc.returncode}): {joined_err[:300]}")
         raw_reply = texts[-1]
         fences = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", raw_reply, re.S)
         candidates = fences[::-1] + ([raw_reply[raw_reply.find("{"):raw_reply.rfind("}") + 1]] if "{" in raw_reply else [])
@@ -505,10 +509,17 @@ def _opencode_json_call(model: str, prompt_text: str, schema: dict[str, Any], *,
                     return obj
             except ValueError:
                 continue
-        raise RuntimeError(f"opencode {model} returned no valid JSON object")
+        raise RuntimeError(f"opencode {label} returned no valid JSON object")
 
 
-def _live_challenge(idea: str, domain: str, context: dict[str, Any]) -> dict[str, Any]:
+def _live_challenge(
+    idea: str,
+    domain: str,
+    context: dict[str, Any],
+    *,
+    proposer_models: list[str] | tuple[str, ...] | None = None,
+    critic_model: str | None = None,
+) -> dict[str, Any]:
     proposer_schema = {
         "type": "object",
         "required": ["blind_spots", "mutations"],
@@ -527,20 +538,23 @@ def _live_challenge(idea: str, domain: str, context: dict[str, Any]) -> dict[str
         "each with title, thesis, approach, scores ({impact, leverage_per_effort, verifiability, novelty, risk_adjusted} 0..10), "
         "and nlspec ({goal, non_goals, target_paths, holdout_checks, followup_check})."
     )
+    proposers = tuple(m.strip() for m in (proposer_models if proposer_models is not None else PROPOSER_MODELS) if isinstance(m, str) and m.strip()) or (None,)
+    critic = (critic_model.strip() or None) if isinstance(critic_model, str) else CRITIC_MODEL
+
     proposed = None
     failures: list[str] = []
     used_proposer = ""
-    for model in PROPOSER_MODELS:
+    for model in proposers:
         try:
             proposed = _opencode_json_call(model, proposer_prompt, proposer_schema)
-            used_proposer = model
+            used_proposer = model or "session-default"
             break
         except RuntimeError as exc:
-            failures.append(f"{model}: {exc}")
+            failures.append(f"{model or 'session-default'}: {exc}")
             if not ALLOWANCE_RE.search(str(exc)):
                 continue
     if proposed is None:
-        raise RuntimeError("live proposer failed across all configured free models: " + "; ".join(failures)[:500])
+        raise RuntimeError("live proposer failed across configured models: " + "; ".join(failures)[:500])
 
     critic_schema = {
         "type": "object",
@@ -553,7 +567,7 @@ def _live_challenge(idea: str, domain: str, context: dict[str, Any]) -> dict[str
         f"{json.dumps(proposed, ensure_ascii=False)[:6000]}\n"
         "Return JSON: {\"adjustments\": {\"<strategy>\": {\"delta\": float_between_-2_and_1, \"notes\": [\"...\"]}}}"
     )
-    critic_out = _opencode_json_call(CRITIC_MODEL, critic_prompt, critic_schema)
+    critic_out = _opencode_json_call(critic, critic_prompt, critic_schema)
 
     # Normalize & score safely using offline baseline structure if any field is sparse
     baseline = _offline_challenge(idea, domain, context)
@@ -614,7 +628,7 @@ def _live_challenge(idea: str, domain: str, context: dict[str, Any]) -> dict[str
         "idea": baseline["idea"],
         "domain": domain,
         "mode": "live",
-        "models": {"proposer": used_proposer, "critic": CRITIC_MODEL},
+        "models": {"proposer": used_proposer or "session-default", "critic": critic or "session-default"},
         "context_used": baseline["context_used"],
         "blind_spots": spots,
         "mutations": merged,
@@ -634,11 +648,13 @@ def challenge_idea(
     live: bool = False,
     state_root: Path | str | None = None,
     vault_path: Path | str | None = None,
+    models: list[str] | tuple[str, ...] | None = None,
+    critic_model: str | None = None,
 ) -> dict[str, Any]:
     """Challenge an idea with blind-spot critique, 3 mutations, rubric + critic scoring, and winning NLSpec."""
     context = load_context(domain, state_root=state_root, vault_path=vault_path)
     if live:
-        return _live_challenge(idea, context["domain"], context)
+        return _live_challenge(idea, context["domain"], context, proposer_models=models, critic_model=critic_model)
     return _offline_challenge(idea, context["domain"], context)
 
 
@@ -670,6 +686,8 @@ def propose_specs(
     live: bool = False,
     state_root: Path | str | None = None,
     vault_path: Path | str | None = None,
+    models: list[str] | tuple[str, ...] | None = None,
+    critic_model: str | None = None,
 ) -> dict[str, Any]:
     """Mine signals, feedback, forge stats, and project Next items to propose top NLSpecs."""
     resolved_state = sig_rt._resolve_state_root(state_root)
@@ -760,6 +778,8 @@ def propose_specs(
             live=live,
             state_root=resolved_state,
             vault_path=vault_path,
+            models=models,
+            critic_model=critic_model,
         )
         proposals.append({
             "title": cand["title"],
@@ -816,18 +836,22 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("idea", help="Idea or proposal to challenge")
     ch.add_argument("--domain", default="fleet", help="Target domain or vault project name")
     ch.add_argument("--vault", type=Path, default=None, help="Optional vault root override")
+    ch.add_argument("--model", action="append", default=None, help="Optional OpenCode model(s) for --live proposer (omit for active session model)")
+    ch.add_argument("--critic-model", default=None, help="Optional OpenCode model for --live critic (omit for active session model)")
     mode_g = ch.add_mutually_exclusive_group()
     mode_g.add_argument("--offline", action="store_true", help="Deterministic offline mode (default)")
-    mode_g.add_argument("--live", action="store_true", help="Run headless OpenCode proposer + cross-family critic")
+    mode_g.add_argument("--live", action="store_true", help="Run headless OpenCode proposer + critic")
 
     pr = sub.add_parser("propose", parents=[sub_common], help="Mine signals/feedback/Next to propose top NLSpecs")
     pr.add_argument("--project", default="fleet", help="Vault project name (default: fleet)")
     pr.add_argument("--top", type=int, default=3, help="Number of proposals to emit (default: 3)")
     pr.add_argument("--to-inbox", action="store_true", help="Ingest proposals into signals inbox")
     pr.add_argument("--vault", type=Path, default=None, help="Optional vault root override")
+    pr.add_argument("--model", action="append", default=None, help="Optional OpenCode model(s) for --live proposer (omit for active session model)")
+    pr.add_argument("--critic-model", default=None, help="Optional OpenCode model for --live critic (omit for active session model)")
     pmode_g = pr.add_mutually_exclusive_group()
     pmode_g.add_argument("--offline", action="store_true", help="Deterministic offline mode (default)")
-    pmode_g.add_argument("--live", action="store_true", help="Run headless OpenCode proposer + cross-family critic")
+    pmode_g.add_argument("--live", action="store_true", help="Run headless OpenCode proposer + critic")
 
     return p
 
@@ -844,6 +868,8 @@ def main(argv: list[str] | None = None) -> int:
                 live=bool(args.live),
                 state_root=state_root,
                 vault_path=args.vault,
+                models=args.model,
+                critic_model=args.critic_model,
             )
             if args.json:
                 print(json.dumps(out, indent=2, ensure_ascii=False))
@@ -861,6 +887,8 @@ def main(argv: list[str] | None = None) -> int:
                 live=bool(args.live),
                 state_root=state_root,
                 vault_path=args.vault,
+                models=args.model,
+                critic_model=args.critic_model,
             )
             if args.json:
                 print(json.dumps(out, indent=2, ensure_ascii=False))
