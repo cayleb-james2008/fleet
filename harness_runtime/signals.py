@@ -31,6 +31,13 @@ SIGNALS_SUBDIR = "signals"
 SCOUT_MEMORY_MAX_BYTES = 8 * 1024
 REPORT_STATUSES = ("open", "acked", "resolved", "dismissed", "regressed")
 CHECK_KINDS = ("command", "metric_threshold")
+RETRO_LAYER_PRIORITY = {"checks": 1, "standards": 2, "environment": 3}
+MECHANICAL_CORRECTION_RE = re.compile(
+    r"\b(?:lint|type|tsc|selene|ruff|mypy|pyright|syntax|import|path|/home/|/tmp|secret|regex|"
+    r"line\s+cap|file\s+cap|format|schema|json|null|missing\s+(?:file|flag|test|check)|hook|permission|shell)\b",
+    re.I,
+)
+NOOP_SIGNAL_RE = re.compile(r"\b(?:no[- ]?op|bloat|unused|stale|dead\s+shim|redundant|noisy)\b", re.I)
 
 MAX_TITLE = 160
 MAX_BRIEF = 800
@@ -1440,38 +1447,72 @@ def retro_loop(
     upgrades: list[dict[str, Any]] = []
     for theme in themes[:8]:
         area, kind = theme["area"], theme["kind"]
-        if theme["dismissed"] > theme["resolved"] and theme["dismissed"] >= 2:
-            upgrades.append({
-                "layer": "environment",
-                "area": area,
-                "title": f"Suppress noisy '{area}/{kind}' signal source",
-                "action": f"Tighten harvester filter or add ignore rule for repeatedly dismissed {area}/{kind} signals.",
-                "evidence": theme["examples"],
-            })
-        elif kind in ("tool_failure", "regression", "evolve_failure") or theme["regressed"] > 0:
+        examples_text = " ".join(theme["examples"])
+        is_noop = (
+            (theme["dismissed"] > theme["resolved"] and theme["dismissed"] >= 2)
+            or kind in ("noop", "bloat")
+            or bool(NOOP_SIGNAL_RE.search(examples_text))
+        )
+        is_mechanical = bool(MECHANICAL_CORRECTION_RE.search(examples_text))
+
+        # Priority: 1. deterministic checks > 2. CODING_STANDARDS.md judgement calls > 3. delete no-ops
+        if kind in ("tool_failure", "regression", "evolve_failure") or theme["regressed"] > 0:
             upgrades.append({
                 "layer": "checks",
+                "tier": "deterministic_check",
+                "priority": RETRO_LAYER_PRIORITY["checks"],
+                "hits": theme["hits"],
                 "area": area,
                 "title": f"Promote '{area}/{kind}' into frozen regression + follow-up check",
                 "action": f"Add a planted-failure test and attach a 24h follow-up check when resolving {area} items.",
                 "evidence": theme["examples"],
             })
+        elif is_noop:
+            upgrades.append({
+                "layer": "environment",
+                "tier": "delete_noops",
+                "priority": RETRO_LAYER_PRIORITY["environment"],
+                "hits": theme["hits"],
+                "area": area,
+                "title": f"Delete no-op / noisy '{area}/{kind}' signal or prose",
+                "action": f"Remove stale/no-op rule or tighten harvester filter for {area}/{kind}.",
+                "evidence": theme["examples"],
+            })
+        elif kind in ("correction", "missed_skill") and is_mechanical:
+            upgrades.append({
+                "layer": "checks",
+                "tier": "deterministic_check",
+                "priority": RETRO_LAYER_PRIORITY["checks"],
+                "hits": theme["hits"],
+                "area": area,
+                "title": f"Convert mechanical '{area}/{kind}' rule into a deterministic check",
+                "action": f"Enforce {area} check in lint/typecheck/hook/verifier instead of prose ({theme['hits']} hits).",
+                "evidence": theme["examples"],
+            })
         elif kind in ("correction", "missed_skill"):
             upgrades.append({
                 "layer": "standards",
+                "tier": "coding_standards",
+                "priority": RETRO_LAYER_PRIORITY["standards"],
+                "hits": theme["hits"],
                 "area": area,
-                "title": f"Codify '{area}' standard so the review comment never repeats",
-                "action": f"Promote recurring {area} correction ({theme['hits']} hits) into a static lint rule or skill checklist.",
+                "title": f"Codify '{area}' judgement standard in CODING_STANDARDS.md",
+                "action": f"Promote recurring {area} judgement call ({theme['hits']} hits) into CODING_STANDARDS.md.",
                 "evidence": theme["examples"],
             })
         else:
             upgrades.append({
                 "layer": "checks",
+                "tier": "deterministic_check",
+                "priority": RETRO_LAYER_PRIORITY["checks"],
+                "hits": theme["hits"],
                 "area": area,
                 "title": f"Automate verification for '{area}/{kind}'",
                 "action": f"Forge a read-only verifier or preflight check covering {area} ({theme['hits']} hits).",
                 "evidence": theme["examples"],
             })
+
+    upgrades.sort(key=lambda u: (u["priority"], -u["hits"], u["area"]))
 
     return {
         "days": int(days),

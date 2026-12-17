@@ -81,7 +81,21 @@ FINDINGS_SCHEMA = {'type': 'object', 'required': ['findings'], 'properties': {'f
         'commit': {'type': 'string', 'maxLength': 40}, 'license': {'type': 'string', 'maxLength': 40}}}}}}
 VERDICT_SCHEMA = {'type': 'object', 'required': ['verdict', 'reasons'], 'properties': {
     'verdict': {'enum': ['approve', 'reject']},
-    'reasons': {'type': 'array', 'maxItems': 10, 'items': {'type': 'string', 'maxLength': 400}}}}
+    'reasons': {'type': 'array', 'maxItems': 10, 'items': {'type': 'string', 'maxLength': 400}},
+    'merge_danger': {'type': 'object', 'properties': {
+        'door_type': {'enum': ['1-way', '2-way']},
+        'blast_radius': {'enum': ['small', 'medium', 'large']},
+    }},
+    'axes': {'type': 'object', 'properties': {
+        'spec': {'enum': ['pass', 'fail', 'skip']},
+        'standards': {'enum': ['pass', 'fail', 'skip']},
+        'security': {'enum': ['pass', 'fail', 'skip']},
+    }},
+}}
+_HIGH_STAKES_SECURITY_RE = re.compile(
+    r'\b(?:agent-security|auth|secret|token|credential|password|permissions|sandbox|denylist|guard\.py|install\.py|mcp_server\.py|registry|shell\s*=\s*True)\b',
+    re.I,
+)
 
 
 class Rejected(Exception):
@@ -462,6 +476,29 @@ def prompt(name):
 
 # ---------------------------------------------------------------- inputs
 
+def _read_talk_transcript(path: Path) -> str:
+    """Read a talk transcript in full (cleaning VTT tags/duplicates without raw [:1800] truncation)."""
+    if not path.is_file():
+        return ''
+    raw = path.read_text(encoding='utf-8', errors='replace')
+    if path.suffix.lower() != '.vtt':
+        return raw
+    out, cur_ts, seen = [], None, set()
+    for line in raw.splitlines():
+        m = re.match(r'^(\d{2}:\d{2}:\d{2})\.\d+ -->', line)
+        if m:
+            cur_ts = m.group(1)
+            continue
+        if line.startswith(('WEBVTT', 'Kind:', 'Language:')) or not line.strip():
+            continue
+        clean = re.sub(r'<[^>]+>', '', line).replace('&nbsp;', ' ').strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(f'[{cur_ts}] {clean}' if cur_ts else clean)
+            cur_ts = None
+    return '\n'.join(out)
+
+
 def collect(state):
     """Public signals only. Lessons are handled separately and never reach the web scout."""
     signals = {'releases': [], 'trending': [], 'swarm_upstream': {}, 'talks': []}
@@ -498,10 +535,12 @@ def collect(state):
             if not isinstance(video, dict) or video.get('area') != 'harness' or str(video.get('seen', '')) < cutoff:
                 continue
             transcript = Path(str(video.get('transcript') or ''))
-            excerpt = transcript.read_text(encoding='utf-8', errors='replace')[:1800] if video.get('transcript') and transcript.is_file() else ''
+            excerpt = _read_talk_transcript(transcript) if video.get('transcript') and transcript.is_file() else ''
             signals['talks'].append({'channel': str(video.get('channel'))[:80], 'title': str(video.get('title'))[:200],
                                      'url': str(video.get('url'))[:80], 'published': str(video.get('published'))[:10],
-                                     'description': str(video.get('description', ''))[:400], 'transcript_excerpt': excerpt})
+                                     'description': str(video.get('description', ''))[:400],
+                                     'transcript_path': str(transcript) if video.get('transcript') else '',
+                                     'transcript_excerpt': excerpt})
         signals['talks'] = signals['talks'][-8:]
     return signals
 
@@ -575,13 +614,27 @@ def reviewer_models(editor_model: str | None = None) -> list[str | None]:
     return other_family + same_family
 
 
+def classify_merge_danger(diff_text: str) -> dict:
+    """Classify diff Merge Danger (1-way vs 2-way door, blast radius, review depth) reusing review_bench."""
+    scripts_dir = str(PLUGIN / 'scripts')
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import review_bench  # noqa: E402
+    return review_bench.classify_merge_danger(diff_text)
+
+
 def review(repo, findings, editor_model=None):
-    """Run cold review across configured reviewer models (or session default when none are set)."""
+    """Run cold 2-axis (+ conditional security) review across configured reviewer models."""
     git(repo, 'add', '-A', '-N')
     diff = git(repo, 'diff', 'HEAD')
     if len(diff) > 120000:
         raise Rejected('change is too large to review in one pass')
-    message = (prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
+    danger = classify_merge_danger(diff)
+    needs_security = danger.get('door_type') == '1-way' or bool(_HIGH_STAKES_SECURITY_RE.search(diff))
+    axes = ['spec', 'standards', 'security'] if needs_security else ['spec', 'standards']
+    message = (prompt('reviewer') + '\n\n<merge-danger>\n' + json.dumps(danger, indent=1) +
+               '\n</merge-danger>\n\n<review-axes>\n' + ', '.join(axes) +
+               '\n</review-axes>\n\n<findings>\n' + json.dumps(findings, indent=1) +
                '\n</findings>\n\n<diff>\n' + diff + '\n</diff>\n')
     models = reviewer_models(editor_model)
     needed = min(2, len(models))
@@ -593,8 +646,13 @@ def review(repo, findings, editor_model=None):
         except OutOfAllowance:
             missing.append(label)
             continue
-        if verdict.get('verdict') != 'approve':
-            raise Rejected(f'reviewer {label} rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
+        axes_verdicts = verdict.get('axes') if isinstance(verdict.get('axes'), dict) else {}
+        failed_axes = [ax for ax in ('spec', 'standards', 'security') if axes_verdicts.get(ax) == 'fail']
+        if verdict.get('verdict') != 'approve' or failed_axes:
+            detail = '; '.join(verdict.get('reasons', []))
+            if failed_axes and verdict.get('verdict') == 'approve':
+                detail = f"inconsistent verdict (failed axes: {', '.join(failed_axes)})" + (f": {detail}" if detail else '')
+            raise Rejected(f'reviewer {label} rejected: ' + detail[:900])
         approvals.append(label)
         if len(approvals) >= needed:
             break

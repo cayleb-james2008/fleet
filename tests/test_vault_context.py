@@ -160,6 +160,26 @@ class VaultContextTest(unittest.TestCase):
         init = mcp_server.handle(str(Path(self.tmp.name) / 'state'), {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})
         self.assertIn('call harness_context at the start of every conversation', init['result']['instructions'])
 
+    def test_repo_spine_pointer_emitted_from_git_root_within_budget(self):
+        repo = self.work / 'game'
+        (repo / '.git').mkdir()
+        (repo / 'GLOSSARY.md').write_text('# Glossary\n', encoding='utf-8')
+        (repo / 'CODING_STANDARDS.md').write_text('# Standards\n', encoding='utf-8')
+        (repo / 'SCOPE.md').write_text('# Scope\n', encoding='utf-8')
+        (repo / 'docs' / 'adr').mkdir(parents=True)
+        sub = repo / 'src' / 'nested'
+        sub.mkdir(parents=True)
+
+        text = self.run_hook(sub)
+        spine_lines = [ln for ln in text.splitlines() if ln.startswith('REPO SPINE:')]
+        self.assertEqual(len(spine_lines), 1)
+        self.assertLessEqual(len(spine_lines[0].encode('utf-8')), 140)
+        for item in ('GLOSSARY.md', 'CODING_STANDARDS.md', 'SCOPE.md', 'docs/adr/'):
+            self.assertIn(item, spine_lines[0])
+
+        plain = self.run_hook(self.work / 'other')
+        self.assertNotIn('REPO SPINE:', plain)
+
 
 if __name__ == '__main__':
     unittest.main()

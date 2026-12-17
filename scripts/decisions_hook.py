@@ -323,6 +323,39 @@ def _short(path: Path) -> str:
     return "~" + text[len(home):] if text.startswith(home) else text
 
 
+def _find_repo_root(cwd: Path | None) -> Path | None:
+    """Return the nearest ancestor holding .git (or cwd itself if it is a folder)."""
+    if cwd is None or not cwd.is_dir():
+        return None
+    home = Path.home().resolve()
+    for parent in (cwd, *cwd.parents):
+        if parent == Path('/'):
+            break
+        if (parent / '.git').exists():
+            return parent
+        if parent == home:
+            break
+    return cwd
+
+
+def _repo_spine_note(cwd: Path | None) -> str | None:
+    """Emit a compact (~<=120B) pointer when repo Strategic Spine files exist."""
+    root = _find_repo_root(cwd)
+    if root is None:
+        return None
+    found: list[str] = []
+    for fname in ('GLOSSARY.md', 'CODING_STANDARDS.md', 'SCOPE.md'):
+        if (root / fname).is_file():
+            found.append(fname)
+    adr_dir = root / 'docs' / 'adr'
+    if adr_dir.is_dir():
+        found.append('docs/adr/')
+    if not found:
+        return None
+    line = f"REPO SPINE: {', '.join(found)} — read before design/review."
+    return line if len(line.encode('utf-8')) <= 140 else f"REPO SPINE: {', '.join(found[:3])} — read first."
+
+
 def build_vault_context(vault: Path, payload: dict, reserve: int = 0) -> str:
     cwd = _extract_cwd(payload)
     notes = _matching_notes(vault, cwd)
@@ -334,6 +367,9 @@ def build_vault_context(vault: Path, payload: dict, reserve: int = 0) -> str:
         head += " No project note matches this folder; before project work, read that project's note under projects/ (listed in Home.md)."
     head += " Compound step: update the note's Status and Next, add new decisions in the user's words with the date, and put harness friction in inbox.md."
     parts = [head]
+    spine = _repo_spine_note(cwd)
+    if spine:
+        parts.append(spine)
     try:
         _, body = _frontmatter((vault / "decisions.md").read_text(encoding="utf-8"))
         now = _now_section(body)
@@ -429,6 +465,10 @@ def build_context(payload: dict | None = None, reserve: int = 0) -> str:
         parts.append(recent)
 
     cwd = _extract_cwd(payload)
+    spine = _repo_spine_note(cwd)
+    if spine:
+        parts.append(spine)
+
     game_preset = _game_preset(cwd)
     if game_preset:
         parts.append(game_preset)

@@ -177,15 +177,90 @@ def match(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
     return matched
 
 
+_FRONTMATTER_RE = re.compile(r'\A---\n(.*?)\n---', re.S)
+_DISABLE_MODEL_RE = re.compile(r'(?im)^disable-model-invocation:\s*true\s*$')
+_SKILL_CALL_RE = re.compile(r'\bcall\s+the\s+skill\s+tool\b[^\n.]{0,160}', re.I)
+_SKILL_QUOTED_ARG_RE = re.compile(r'["`\']([a-z0-9][a-z0-9-]{1,60})["`\']', re.I)
+_SKILL_BARE_ARG_RE = re.compile(r'\b(?:with|for)\s+([a-z0-9][a-z0-9-]{1,60})\b', re.I)
+
+
+def _resolve_skill_slug(catalog: dict, slug: str) -> Path | None:
+    """Resolve a skill slug across configured catalog roots, preferring shared then fleet."""
+    roots = catalog.get('roots') or {}
+    order = ['shared', 'fleet'] + [k for k in roots if k not in ('shared', 'fleet')]
+    for root_key in order:
+        if root_key not in roots:
+            continue
+        cand = skill_path(catalog, f'{root_key}:{slug}')
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _skill_meta_and_delegates(catalog: dict, path: Path) -> tuple[bool, list[Path]]:
+    """Return (disable_model_invocation, resolved_delegate_paths) for one SKILL.md."""
+    try:
+        head = path.read_text(encoding='utf-8', errors='replace')[:8192]
+    except OSError:
+        return False, []
+    fm_match = _FRONTMATTER_RE.match(head)
+    fm = fm_match.group(1) if fm_match else ''
+    explicit_only = bool(_DISABLE_MODEL_RE.search(fm))
+
+    delegates: list[Path] = []
+    seen_slugs: set[str] = set()
+    for call in _SKILL_CALL_RE.findall(head):
+        slugs = _SKILL_QUOTED_ARG_RE.findall(call)
+        if not slugs:
+            slugs = [m for m in _SKILL_BARE_ARG_RE.findall(call) if m.lower() not in ('twice', 'it', 'this', 'that')]
+        for slug in slugs:
+            norm = slug.lower()
+            if norm in seen_slugs:
+                continue
+            seen_slugs.add(norm)
+            resolved = _resolve_skill_slug(catalog, norm)
+            if resolved is not None and resolved != path:
+                delegates.append(resolved)
+    return explicit_only, delegates
+
+
+def _expand_skill_paths(catalog: dict, refs: list[str], seen: set[str]) -> list[tuple[Path, bool]]:
+    """Resolve refs and up to 2 hops of delegated skills, skipping anything already in seen."""
+    queue = [skill_path(catalog, ref) for ref in refs]
+    emitted: list[tuple[Path, bool]] = []
+    visited: set[str] = set()
+    depth_map: dict[str, int] = {str(p): 0 for p in queue}
+
+    while queue:
+        p = queue.pop(0)
+        key = str(p)
+        if key in visited or key in seen or not p.is_file():
+            continue
+        visited.add(key)
+        explicit_only, delegates = _skill_meta_and_delegates(catalog, p)
+        seen.add(key)
+        emitted.append((p, explicit_only))
+        cur_depth = depth_map.get(key, 0)
+        if cur_depth < 2:
+            for d in delegates:
+                d_key = str(d)
+                if d_key not in visited and d_key not in seen:
+                    depth_map.setdefault(d_key, cur_depth + 1)
+                    queue.append(d)
+    return emitted
+
+
 def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
-    """One line per category with the SKILL.md files not yet named. Missing files are left out, never invented."""
+    """One line per category with readable SKILL.md paths (expanding user-invoked/delegated skills)."""
     lines, home = [], str(Path.home())
     for category in categories:
-        paths = [p for p in (skill_path(catalog, ref) for ref in category['read'])
-                 if str(p) not in seen and p.is_file()]
-        if paths:
-            seen.update(str(p) for p in paths)
-            lines.append(f"- {category['name']}: " + ', '.join(str(p).replace(home, '~', 1) for p in paths))
+        resolved = _expand_skill_paths(catalog, category['read'], seen)
+        if resolved:
+            parts = []
+            for p, explicit_only in resolved:
+                disp = str(p).replace(home, '~', 1)
+                parts.append(f'{disp} (read directly)' if explicit_only else disp)
+            lines.append(f"- {category['name']}: " + ', '.join(parts))
     if not lines:
         return ''
     return ('SKILLS FOR THIS REQUEST (auto-matched candidates — read only what clearly fits; ignore false hits; '
@@ -242,7 +317,7 @@ def forged_tools_note(prompt: str, seen_tools: set[str], limit: int = 3) -> str:
 
 
 def check(catalog: dict) -> list[str]:
-    """Catalog problems: a named skill file that is not there, or a bad pattern."""
+    """Catalog problems: a named skill file or source target that is not there, or a bad pattern."""
     problems = []
     for category in catalog['categories']:
         for ref in category['read']:
@@ -257,6 +332,17 @@ def check(catalog: dict) -> list[str]:
                 re.compile(pattern)
             except re.error as exc:
                 problems.append(f"{category['id']}: bad pattern {pattern!r}: {exc}")
+    for source in catalog.get('sources') or []:
+        if not isinstance(source, dict):
+            continue
+        sid = str(source.get('id') or '?')
+        raw_to = str(source.get('to') or '').strip()
+        if not raw_to:
+            problems.append(f"source {sid}: missing 'to' path")
+            continue
+        target = Path(raw_to).expanduser()
+        if not target.is_dir():
+            problems.append(f"source {sid}: no {target}")
     return problems
 
 

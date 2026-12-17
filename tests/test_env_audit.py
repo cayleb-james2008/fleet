@@ -285,6 +285,88 @@ class EnvAuditTest(unittest.TestCase):
             )
             self.assertNotEqual(missing_res.returncode, 0)
 
+    def test_skills_audit_fixes_fleet_root_default_path_deps_and_tmp_scan(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import env_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fleet_skills = base / 'fleet_skills'
+            (fleet_skills / 'build-and-verify').mkdir(parents=True)
+            (fleet_skills / 'build-and-verify' / 'SKILL.md').write_text('# Build\n', encoding='utf-8')
+
+            ext_skills = base / 'ext_skills'
+            (ext_skills / 'caller').mkdir(parents=True)
+            (ext_skills / 'caller' / 'SKILL.md').write_text(
+                '---\nname: caller\ndescription: Calls skills\n---\n'
+                'Call the Skill tool with "missing-helper".\n'
+                'Write report to /tmp/report.html.\n'
+                'Never write to /tmp in production.\n'
+                'Keep logs in .loop/tmp/run.log.\n',
+                encoding='utf-8',
+            )
+
+            catalog = base / 'skills.json'
+            catalog.write_text(json.dumps({
+                'roots': {'fleet': str(fleet_skills), 'shared': str(ext_skills)},
+                'categories': [
+                    {'id': 'b', 'name': 'B', 'when': [r'\bbuild\b'], 'read': ['fleet:build-and-verify']},
+                ],
+            }), encoding='utf-8')
+
+            report = env_audit.audit_skills(ext_skills, catalog_path=catalog)
+            self.assertEqual(report['collisions'], [])
+            self.assertEqual([d['target_skill'] for d in report['missing_skill_deps']], ['missing-helper'])
+            self.assertEqual(len(report['tmp_violations']), 1)
+            self.assertEqual(report['tmp_violations'][0]['line'], 6)
+            self.assertFalse(report['ok'])
+
+        # Running `harness.py audit --skills --json` from an unrelated cwd defaults to fleet/skills
+        with tempfile.TemporaryDirectory() as unrelated:
+            res = subprocess.run(
+                [sys.executable, str(ROOT / 'harness.py'), 'audit', '--skills', '--json'],
+                cwd=unrelated,
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            data = json.loads(res.stdout)
+            self.assertTrue(data['skills_root'].endswith('/fleet/skills'))
+
+    def test_repo_spine_separation_and_hotspots_scanner(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import env_audit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+            (repo / 'AGENTS.md').write_text(
+                '# Rules\nCoding standards: naming conventions, type annotations, lint rules, line cap, file cap.\n',
+                encoding='utf-8',
+            )
+            (repo / 'src').mkdir()
+            (repo / 'src' / 'god.py').write_text('x = 1\n' * 1100, encoding='utf-8')
+            subprocess.run(['git', '-C', str(repo), 'add', '-A'], check=True)
+            subprocess.run(
+                ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'],
+                check=True,
+            )
+
+            rep = env_audit.audit_repo(repo)
+            self.assertTrue(rep['spine']['mixed_standards_in_agents'])
+            self.assertFalse(rep['spine']['standards_separated'])
+            self.assertTrue(any('Separate AGENTS.md' in r['action'] for r in rep['recommendations']))
+
+            hs = env_audit.audit_hotspots(repo, days=30)
+            self.assertTrue(hs['ok'])
+            self.assertEqual(hs['oversized_count'], 1)
+            self.assertEqual(hs['hotspots'][0]['path'], 'src/god.py')
+            self.assertTrue(hs['hotspots'][0]['oversized'])
+
+            cli = self.run_audit('--hotspots', '--json', str(repo))
+            self.assertEqual(cli.returncode, 0, cli.stderr)
+            cli_data = json.loads(cli.stdout)
+            self.assertEqual(cli_data['hotspots'][0]['path'], 'src/god.py')
+
 
 if __name__ == '__main__':
     unittest.main()

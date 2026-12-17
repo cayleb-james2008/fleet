@@ -18,6 +18,8 @@ Deliver the end state the owner wants, proven by deterministic checks that could
 | Project | Owner asks for "ultra loop" (or "omni loop"), a project perfected until nothing remains, an unattended run, or work outlasting one context | Read `references/project.md` and follow it. |
 
 - Size follows the work and stakes, not adjectives like "production-ready" or "polished".
+- **<150k Smart Zone fork**: attention degrades past ~150k tokens. If a grilled plan fits in one `<150k` session, build directly (`implement`); if larger, write a spec (`to-spec`) and slice into `<150k` vertical-slice tickets (`to-tickets` -> `implement-spec` in fresh worktrees).
+- **Effort calibration**: keep exploration and routine coding at lean/medium effort (read the right files, avoid early token burn); spend high effort on web research, hard debugging/profiling, and verification/review.
 - Unsure between task and project: run the task; escalate only if review finds serious defects unclosable in one session.
 - If live in production or shared with concurrent writers, read `references/live.md` first.
 - If `.omni-loop/` records exist, continue under their procedure until closed or the owner says to move it.

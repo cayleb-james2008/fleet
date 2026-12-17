@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -102,6 +103,17 @@ HARNESS_PATTERNS: dict[str, list[re.Pattern[str]]] = {
 }
 
 ROOT_PROSE_NAMES = {'AGENTS.md', 'CLAUDE.md', 'CORE.md', 'GEMINI.md'}
+SPINE_FILE_NAMES = ('AGENTS.md', 'GLOSSARY.md', 'CODING_STANDARDS.md', 'SCOPE.md')
+STANDARDS_SIGNAL_RE = re.compile(
+    r'\b(?:coding standards?|naming conventions?|type annotations?|lint rules?|line cap|file cap|code smells?|formatting rules?)\b',
+    re.I,
+)
+SKILL_CALL_RE = re.compile(r'\bcall\s+the\s+skill\s+tool\b[^\n.]{0,160}', re.I)
+SKILL_QUOTED_ARG_RE = re.compile(r'["`\']([a-z0-9][a-z0-9-]{1,60})["`\']', re.I)
+SKILL_BARE_ARG_RE = re.compile(r'\b(?:with|for)\s+([a-z0-9][a-z0-9-]{1,60})\b', re.I)
+TMP_PATH_RE = re.compile(r'(?<![.\w])(?:/tmp(?:/|\b)|\$TMPDIR\b|%TEMP%\b)')
+TMP_NEGATION_RE = re.compile(r'\b(?:never|do\s+not|don\'t|avoid|instead\s+of|rather\s+than|such\s+as|not\s+/tmp)\b', re.I)
+HOTSPOT_LINE_THRESHOLD = 500
 DEFAULT_SIZE_CAP = 545000
 SKILL_BODY_LIMIT = 24000
 OVERSIZED_SKILL_FILE_BYTES = 20000
@@ -290,6 +302,39 @@ def _scan_harness_prose(root: Path) -> dict[str, Any]:
     return report
 
 
+def _assess_spine(root: Path) -> dict[str, Any]:
+    """Check Strategic Spine presence and AGENTS.md vs CODING_STANDARDS.md separation."""
+    present: list[str] = []
+    missing: list[str] = []
+    for fname in SPINE_FILE_NAMES:
+        if _is_local_file(root / fname, root):
+            present.append(fname)
+        else:
+            missing.append(fname)
+    adr_dir = root / 'docs' / 'adr'
+    has_adr_dir = _no_symlink_components(adr_dir, root) and adr_dir.is_dir()
+    if has_adr_dir:
+        present.append('docs/adr/')
+    else:
+        missing.append('docs/adr/')
+
+    has_standards = _is_local_file(root / 'CODING_STANDARDS.md', root)
+    agents_text = _read_local_text(root / 'AGENTS.md', root) or ''
+    signals = len(STANDARDS_SIGNAL_RE.findall(agents_text))
+    mixed_standards = bool(
+        agents_text
+        and not has_standards
+        and (len(agents_text.encode('utf-8')) > OVERSIZED_ROOT_BYTES or signals >= 3)
+    )
+    return {
+        'present': present,
+        'missing': missing,
+        'has_adr_dir': has_adr_dir,
+        'standards_separated': has_standards or not mixed_standards,
+        'mixed_standards_in_agents': mixed_standards,
+    }
+
+
 def audit_repo(target: Path) -> dict[str, Any]:
     root = target.expanduser().resolve()
     if not root.exists():
@@ -394,6 +439,7 @@ def audit_repo(target: Path) -> dict[str, Any]:
 
     comment_ratio = round(comment_lines / max(1, code_lines + comment_lines), 3)
     harness = _scan_harness_prose(root)
+    spine = _assess_spine(root)
     prose_total = sum(item['bytes'] for item in prose_files)
     prose_files.sort(key=lambda item: item['bytes'], reverse=True)
 
@@ -451,6 +497,19 @@ def audit_repo(target: Path) -> dict[str, Any]:
                 f'Shrink oversized always-on prose ({names}): move enforceable rules into types/lints/tests '
                 'and delete replaced text.'
             ),
+        })
+    if spine['mixed_standards_in_agents']:
+        recommendations.append({
+            'layer': '4-prose',
+            'action': (
+                'Separate AGENTS.md (thin navigation spine) from CODING_STANDARDS.md (loaded during review, not implementation).'
+            ),
+        })
+    elif files_scanned >= 5 and ('GLOSSARY.md' in spine['missing'] or 'CODING_STANDARDS.md' in spine['missing']):
+        missing_core = [m for m in ('GLOSSARY.md', 'CODING_STANDARDS.md') if m in spine['missing']]
+        recommendations.append({
+            'layer': '4-prose',
+            'action': f'Add missing Strategic Spine docs ({", ".join(missing_core)}) so agents share domain language and review rules.',
         })
     if harness['finding_count']:
         parts = [
@@ -511,6 +570,7 @@ def audit_repo(target: Path) -> dict[str, Any]:
             'largest': prose_files[:MAX_SAMPLES],
         },
         'harness': harness,
+        'spine': spine,
         'recommendations': recommendations,
     }
 
@@ -534,7 +594,8 @@ def format_human(report: dict[str, Any]) -> str:
         f"property={'yes' if vr['has_property_testing'] else 'no'}",
         f"  4. Prose         {pr['file_count']} agent docs, {pr['total_bytes']} bytes "
         f"(Turn-0 roots: {pr['root_bytes']}B / ~{pr['est_root_tokens']} tok), "
-        f"oversized roots={len(pr['oversized_roots'])}",
+        f"oversized roots={len(pr['oversized_roots'])}, "
+        f"spine={len(report.get('spine', {}).get('present', []))}/5",
         f"  5. Harness       {hr['finding_count']} advisory lines "
         f"(verification={hr['verification_rituals']['count']}, boosters={hr['boosters']['count']}, "
         f"delegation={hr['mandatory_delegation']['count']}, scaffolds={hr['reasoning_scaffolds']['count']}, "
@@ -610,6 +671,11 @@ def _audit_catalog(catalog_path: Path | None, resolved_skills: Path) -> tuple[li
     read_owners: dict[str, list[str]] = {}
     pattern_owners: dict[str, list[str]] = {}
 
+    is_fleet_skills = (
+        (resolved_skills.parent / 'CORE.md').is_file()
+        or (resolved_skills.name == 'skills' and (resolved_skills.parent / 'harness.py').is_file())
+    )
+
     for cat in categories:
         if not isinstance(cat, dict):
             continue
@@ -627,7 +693,7 @@ def _audit_catalog(catalog_path: Path | None, resolved_skills: Path) -> tuple[li
             read_owners.setdefault(ref, []).append(cid)
 
             rname, _, rest = str(ref).partition(':')
-            if rname == 'fleet':
+            if rname == 'fleet' and (rname not in roots or is_fleet_skills):
                 target = resolved_skills / rest / 'SKILL.md'
             elif rname in roots:
                 target = Path(str(roots[rname])).expanduser() / rest / 'SKILL.md'
@@ -701,6 +767,75 @@ def _audit_catalog(catalog_path: Path | None, resolved_skills: Path) -> tuple[li
     return collisions, shared_read_targets
 
 
+def _collect_known_skill_slugs(resolved_skills: Path, catalog_path: Path | None) -> set[str]:
+    """Collect installed skill slugs across resolved_skills and configured catalog roots."""
+    slugs: set[str] = set()
+    roots_to_scan = [resolved_skills]
+    if catalog_path is not None and catalog_path.is_file():
+        try:
+            doc = json.loads(catalog_path.read_text(encoding='utf-8'))
+            for rval in (doc.get('roots') or {}).values():
+                roots_to_scan.append(Path(str(rval)).expanduser())
+        except (OSError, ValueError, TypeError):
+            pass
+    for root in roots_to_scan:
+        if not root.is_dir():
+            continue
+        try:
+            for entry in root.iterdir():
+                if entry.is_dir() and (entry / 'SKILL.md').is_file():
+                    slugs.add(entry.name.lower())
+        except OSError:
+            continue
+    return slugs
+
+
+def _check_skill_deps(
+    skill_texts: list[tuple[str, str, str]],
+    known_slugs: set[str],
+) -> list[dict[str, Any]]:
+    """Detect Skill-tool delegations to missing skills."""
+    missing: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for skill_name, rel_posix, txt in skill_texts:
+        for call in SKILL_CALL_RE.findall(txt):
+            slugs = SKILL_QUOTED_ARG_RE.findall(call)
+            if not slugs:
+                slugs = [m for m in SKILL_BARE_ARG_RE.findall(call) if m.lower() not in ('twice', 'it', 'this', 'that')]
+            for slug in slugs:
+                low = slug.lower()
+                if low not in known_slugs and (rel_posix, low) not in seen:
+                    seen.add((rel_posix, low))
+                    missing.append({
+                        'skill': skill_name,
+                        'file': rel_posix,
+                        'target_skill': slug,
+                    })
+    return missing
+
+
+def _scan_tmp_violations(skill_name: str, rel_posix: str, txt: str) -> list[dict[str, Any]]:
+    """Flag /tmp or $TMPDIR output instructions outside fenced code blocks and negative warnings."""
+    violations: list[dict[str, Any]] = []
+    in_fence = False
+    for lineno, line in enumerate(txt.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith(('```', '~~~')):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped or '.loop/tmp' in line:
+            continue
+        if TMP_PATH_RE.search(line) and not TMP_NEGATION_RE.search(line):
+            violations.append({
+                'skill': skill_name,
+                'file': rel_posix,
+                'line': lineno,
+                'category': 'tmp_path',
+                'sample': stripped[:120],
+            })
+    return violations
+
+
 def audit_skills(
     skills_root: Path,
     catalog_path: Path | None = None,
@@ -748,6 +883,8 @@ def audit_skills(
     unreferenced_references: list[dict[str, Any]] = []
     slop_findings: list[dict[str, Any]] = []
     broken_links: list[dict[str, Any]] = []
+    tmp_violations: list[dict[str, Any]] = []
+    skill_md_texts: list[tuple[str, str, str]] = []
     skills_only_bytes = 0
 
     for sdir in sorted(resolved_skills.iterdir()):
@@ -830,6 +967,7 @@ def audit_skills(
                             'sample': stripped[:120],
                         })
             if md_path.name == 'SKILL.md':
+                skill_md_texts.append((skill_name, rel_posix, txt))
                 link_scan_text = _strip_code_spans(txt)
                 for m in MD_LINK_RE.finditer(link_scan_text):
                     raw_target = m.group(1).strip()
@@ -844,6 +982,9 @@ def audit_skills(
                             'file': rel_posix,
                             'target': raw_target,
                         })
+            for tv in _scan_tmp_violations(skill_name, rel_posix, txt):
+                tmp_violations.append(tv)
+                slop_findings.append(tv)
 
         skills_report.append({
             'name': skill_name,
@@ -862,6 +1003,8 @@ def audit_skills(
 
     over_cap_by = max(0, total_editable_bytes - size_cap)
     collisions, shared_read_targets = _audit_catalog(resolved_cat, resolved_skills)
+    known_slugs = _collect_known_skill_slugs(resolved_skills, resolved_cat)
+    missing_skill_deps = _check_skill_deps(skill_md_texts, known_slugs)
 
     recommendations: list[dict[str, str]] = []
     if over_cap_by > 0:
@@ -892,6 +1035,17 @@ def audit_skills(
             'layer': '2-static',
             'action': f'Repair {len(broken_links)} broken relative markdown link(s) in SKILL.md.',
         })
+    if missing_skill_deps:
+        missing_names = ', '.join(sorted({d['target_skill'] for d in missing_skill_deps}))
+        recommendations.append({
+            'layer': '2-static',
+            'action': f'Install or rewire {len(missing_skill_deps)} missing skill dependency(s): {missing_names}.',
+        })
+    if tmp_violations:
+        recommendations.append({
+            'layer': '2-static',
+            'action': f'Replace {len(tmp_violations)} /tmp path reference(s) with ~/Work/scratch/.',
+        })
     if slop_findings:
         recommendations.append({
             'layer': '5-harness',
@@ -903,6 +1057,8 @@ def audit_skills(
         and not over_body
         and not collisions
         and not broken_links
+        and not missing_skill_deps
+        and not tmp_violations
     )
 
     return {
@@ -915,6 +1071,8 @@ def audit_skills(
         'unreferenced_references': unreferenced_references,
         'collisions': collisions,
         'shared_read_targets': shared_read_targets,
+        'missing_skill_deps': missing_skill_deps,
+        'tmp_violations': tmp_violations,
         'slop_findings': slop_findings,
         'broken_links': broken_links,
         'recommendations': recommendations,
@@ -934,6 +1092,8 @@ def format_skills_human(report: dict[str, Any]) -> str:
         f"  Unreferenced refs: {len(report['unreferenced_references'])}, "
         f"Collisions: {len(report['collisions'])}, "
         f"Broken links: {len(report['broken_links'])}, "
+        f"Missing deps: {len(report.get('missing_skill_deps', []))}, "
+        f"/tmp violations: {len(report.get('tmp_violations', []))}, "
         f"Slop/size findings: {len(report['slop_findings'])}",
     ]
     for sk in sorted(report['skills'], key=lambda s: s['total_bytes'], reverse=True)[:8]:
@@ -949,17 +1109,118 @@ def format_skills_human(report: dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
+def audit_hotspots(target: Path, days: int = 30, limit: int = 15) -> dict[str, Any]:
+    """Scan git churn and oversized source modules for architectural deepening candidates."""
+    root = target.expanduser().resolve()
+    if not root.exists():
+        raise ValueError(f'path does not exist: {_scrub_home(str(target))}')
+    if not root.is_dir():
+        raise ValueError(f'path is not a directory: {_scrub_home(str(target))}')
+
+    churn: dict[str, int] = {}
+    commits_scanned = 0
+    if (root / '.git').exists():
+        try:
+            proc = subprocess.run(
+                ['git', '-C', str(root), 'log', f'--since={max(1, int(days))}.days', '--name-only', '--pretty=format:__COMMIT__'],
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            if proc.returncode == 0:
+                for raw in proc.stdout.splitlines():
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    if line == '__COMMIT__':
+                        commits_scanned += 1
+                    else:
+                        churn[line] = churn.get(line, 0) + 1
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    entries: list[dict[str, Any]] = []
+    oversized_count = 0
+    for p in _iter_files(root):
+        if p.suffix.lower() not in CODE_EXTS:
+            continue
+        rel = p.relative_to(root)
+        rel_posix = rel.as_posix()
+        parts = rel.parts
+        is_test = bool(
+            (parts and parts[0] in {'tests', 'test', 'e2e'})
+            or p.name.startswith('test_')
+            or '.test.' in p.name
+            or '.spec.' in p.name
+        )
+        if is_test:
+            continue
+        try:
+            size = p.stat().st_size
+            if size > MAX_FILE_BYTES:
+                continue
+            lines = len(p.read_text(encoding='utf-8', errors='replace').splitlines())
+        except OSError:
+            continue
+        commits = churn.get(rel_posix, 0)
+        oversized = lines > OVERSIZED_FILE_LINES
+        large = lines > HOTSPOT_LINE_THRESHOLD
+        if oversized:
+            oversized_count += 1
+        if commits == 0 and not large:
+            continue
+        score = round(commits * (lines / 100.0) + (lines / 250.0), 2)
+        entries.append({
+            'path': rel_posix,
+            'commits': commits,
+            'lines': lines,
+            'bytes': size,
+            'oversized': oversized,
+            'score': score,
+        })
+
+    entries.sort(key=lambda item: (item['score'], item['commits'], item['lines']), reverse=True)
+    return {
+        'ok': True,
+        'target': root.name,
+        'days': max(1, int(days)),
+        'commits_scanned': commits_scanned,
+        'oversized_count': oversized_count,
+        'hotspots': entries[:max(1, int(limit))],
+    }
+
+
+def format_hotspots_human(report: dict[str, Any]) -> str:
+    lines = [
+        f"Architecture Hotspots — {report['target']} ({report['days']}d, {report['commits_scanned']} commits, {report['oversized_count']} >{OVERSIZED_FILE_LINES}L)",
+    ]
+    if not report['hotspots']:
+        lines.append('  No high-churn or oversized source modules found.')
+        return '\n'.join(lines)
+    for item in report['hotspots']:
+        flag = ' [OVERSIZED]' if item['oversized'] else ''
+        lines.append(
+            f"  - {item['path']}: {item['lines']}L, {item['commits']} commits (score {item['score']}){flag}"
+        )
+    return '\n'.join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description='Read-only Trust Pyramid environment audit for a repository')
-    ap.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
+    ap.add_argument('path', nargs='?', default=None, help='Repository directory to audit (default: . or fleet root for --skills)')
     ap.add_argument('--json', action='store_true', help='Emit JSON report')
     ap.add_argument('--skills', action='store_true', help='Audit Fleet skills for bloat, collisions, and anti-slop')
+    ap.add_argument('--hotspots', action='store_true', help='Scan churn and oversized modules for deepening candidates')
+    ap.add_argument('--days', type=int, default=30, help='Lookback days for --hotspots (default: 30)')
     args = ap.parse_args(argv)
+    target_path = Path(args.path) if args.path is not None else (
+        Path(__file__).resolve().parent.parent if args.skills else Path('.')
+    )
     try:
         if args.skills:
-            report = audit_skills(Path(args.path))
+            report = audit_skills(target_path)
+        elif args.hotspots:
+            report = audit_hotspots(target_path, days=args.days)
         else:
-            report = audit_repo(Path(args.path))
+            report = audit_repo(target_path)
     except ValueError as exc:
         print(f'Error: {exc}', file=sys.stderr)
         return 1
@@ -967,6 +1228,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
     elif args.skills:
         print(format_skills_human(report))
+    elif args.hotspots:
+        print(format_hotspots_human(report))
     else:
         print(format_human(report))
     return 0

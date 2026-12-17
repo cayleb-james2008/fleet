@@ -24,8 +24,10 @@ def parser():
     sdiff.add_argument('--json', action='store_true', help='Output JSON drift report')
     sdiff.add_argument('--update-baseline', action='store_true', help='Record current built-in Swarm as the new baseline')
     audit = commands.add_parser('audit', help='Read-only Trust Pyramid environment audit for a repository')
-    audit.add_argument('path', nargs='?', default='.', help='Repository directory to audit (default: .)')
+    audit.add_argument('path', nargs='?', default=None, help='Repository directory to audit (default: . or fleet root for --skills)')
     audit.add_argument('--skills', action='store_true', help='Audit Fleet skills for bloat, collisions, and anti-slop')
+    audit.add_argument('--hotspots', action='store_true', help='Scan repo git churn and oversized modules for deepening candidates')
+    audit.add_argument('--days', type=int, default=30, help='Commit history lookback days for --hotspots (default: 30)')
     audit.add_argument('--json', action='store_true', help='Emit JSON report')
     forge_p = commands.add_parser('forge', help='Search, scaffold, verify, run, and improve forged local tools and verifiers')
     forge_p.add_argument('forge_args', nargs=argparse.REMAINDER, help='search | list | scaffold | verify | promote | run | feedback | improve | rollback | stats | describe')
@@ -113,9 +115,12 @@ def main(argv=None):
             cmd = [sys.executable, str(here / 'scripts' / 'env_audit.py')]
             if args.skills:
                 cmd.append('--skills')
+            if args.hotspots:
+                cmd.extend(['--hotspots', '--days', str(args.days)])
             if args.json:
                 cmd.append('--json')
-            cmd.extend(['--', args.path])
+            if args.path is not None:
+                cmd.extend(['--', args.path])
             return subprocess.run(cmd).returncode
         if args.command == 'forge':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'forge.py'), '--state', str(root), *(args.forge_args or ['list'])]).returncode

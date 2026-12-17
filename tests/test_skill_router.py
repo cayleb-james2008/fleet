@@ -90,6 +90,8 @@ class Routing(Sandbox):
     def test_unknown_root_and_unknown_source_are_reported(self):
         bad = dict(self.catalog, categories=[{'id': 'x', 'name': 'x', 'read': ['nope:foo']}])
         self.assertIn('nope:foo', ' '.join(router.check(bad)))
+        bad_src = dict(self.catalog, sources=[{'id': 'ghost-src', 'to': str(self.root / 'missing-dir')}])
+        self.assertIn('source ghost-src', ' '.join(router.check(bad_src)))
         self.assertEqual(router.main(['--refresh', 'nosuch']), 1)
 
     def test_broken_catalog_or_payload_never_breaks_a_session(self):
@@ -190,6 +192,35 @@ class Routing(Sandbox):
         cat = {'max_categories': 2, 'roots': {'lib': str(self.root / 'lib'), 'shared': str(self.root / 'shared')}, 'categories': []}
         matched = router.match(cat, 'make a kling anime fight prompt', self.root / 'work')
         self.assertEqual([c['read'] for c in matched], [['shared:kling-anime-fight']])
+
+    def test_explicit_only_and_delegated_skills_emit_readable_paths_for_antigravity_and_opencode(self):
+        shared = self.root / 'shared'
+        for slug, body in (
+            ('grill-with-docs', '---\nname: grill-with-docs\ndisable-model-invocation: true\n---\nCall the Skill tool twice, for "grill-me" and "domain-modeling".\n'),
+            ('grill-me', '---\nname: grill-me\ndisable-model-invocation: true\n---\nInterview.\n'),
+            ('domain-modeling', '---\nname: domain-modeling\n---\nGlossary and ADRs.\n'),
+        ):
+            (shared / slug).mkdir(parents=True, exist_ok=True)
+            (shared / slug / 'SKILL.md').write_text(body, encoding='utf-8')
+        cat = {
+            'max_categories': 2,
+            'roots': {'lib': str(self.root / 'lib'), 'shared': str(shared)},
+            'categories': [
+                {'id': 'grill', 'name': 'Grill', 'when': [r'\bgrill\b'], 'read': ['shared:grill-with-docs']},
+            ],
+        }
+        (self.root / 'vault' / 'skills.json').write_text(json.dumps(cat), encoding='utf-8')
+
+        ag = router.run('antigravity', {'lastUserInput': 'grill me on this', 'cwd': str(self.root / 'work'), 'conversationId': 'c_ag'})
+        ag_msg = ag['injectSteps'][0]['systemMessage']['systemMessage']
+        self.assertIn('grill-with-docs/SKILL.md (read directly)', ag_msg)
+        self.assertIn('grill-me/SKILL.md (read directly)', ag_msg)
+        self.assertIn('domain-modeling/SKILL.md', ag_msg)
+
+        oc = router.run('opencode', {'prompts': ['grill me on this'], 'cwd': str(self.root / 'work'), 'session_id': 'c_oc'})
+        self.assertIn('grill-with-docs/SKILL.md (read directly)', oc['context'])
+        self.assertIn('grill-me/SKILL.md (read directly)', oc['context'])
+        self.assertIn('domain-modeling/SKILL.md', oc['context'])
 
 
 class Refresh(Sandbox):

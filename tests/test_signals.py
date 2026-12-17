@@ -337,6 +337,29 @@ class SignalFactoryTests(unittest.TestCase):
         inbox = sig_rt.rank_inbox(top_k=5, state_root=self.state)
         self.assertEqual(len(inbox), 1)
 
+    def test_retro_loop_prioritizes_checks_over_standards_over_delete_noops(self):
+        # 1. No-op/noisy dismissed signals -> priority 3 (delete_noops / environment)
+        sig_rt.ingest_signal(kind="intake", area="noise", title="Noisy item A", signature="na", state_root=self.state)
+        sig_rt.ingest_signal(kind="intake", area="noise", title="Noisy item B", signature="nb", state_root=self.state)
+        for rep in sig_rt.rank_inbox(top_k=10, area="noise", state_root=self.state):
+            sig_rt.dismiss_report(rep["id"], "stale", state_root=self.state)
+
+        # 2. Judgement-call correction -> priority 2 (coding_standards / standards)
+        sig_rt.ingest_signal(kind="correction", area="design", title="Prefer deeper module seam", signature="c_std", state_root=self.state)
+        rep_std = next(r for r in sig_rt.load_reports(state_root=self.state) if r.get("signature") == "c_std")
+        sig_rt.resolve_report(rep_std["id"], note="documented", state_root=self.state)
+
+        # 3. Mechanical correction -> priority 1 (deterministic_check / checks)
+        sig_rt.ingest_signal(kind="correction", area="typing", title="Ban explicit any lint escape", signature="c_chk", state_root=self.state)
+        rep_chk = next(r for r in sig_rt.load_reports(state_root=self.state) if r.get("signature") == "c_chk")
+        sig_rt.resolve_report(rep_chk["id"], note="lint added", state_root=self.state)
+
+        retro = sig_rt.retro_loop(days=7, state_root=self.state)
+        tiers = [u["tier"] for u in retro["upgrades"]]
+        priorities = [u["priority"] for u in retro["upgrades"]]
+        self.assertEqual(priorities, sorted(priorities))
+        self.assertEqual(tiers, ["deterministic_check", "coding_standards", "delete_noops"])
+
 
 if __name__ == "__main__":
     unittest.main()

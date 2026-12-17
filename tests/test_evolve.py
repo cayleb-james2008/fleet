@@ -753,6 +753,61 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
                     mock.patch.dict(sys.modules, {'harness_runtime.signals': None}):
                 evolve._emit_followup_check('3.3.2', 'abcdef123456', 'tighten rule')
 
+    def test_review_injects_merge_danger_and_conditional_security_axis(self):
+        captured = []
+
+        def fake_once(message, cwd, *, role, model, schema, refusals):
+            captured.append(message)
+            return {'verdict': 'approve', 'reasons': ['[spec] ok', '[standards] ok']}
+
+        low_diff = 'diff --git a/skills/fleet/SKILL.md b/skills/fleet/SKILL.md\n+small note\n'
+        with mock.patch.multiple(evolve, _agent_once=fake_once, git=lambda repo, *a, **k: low_diff):
+            evolve.review('.', [])
+        self.assertIn('<merge-danger>', captured[0])
+        self.assertIn('"door_type": "2-way"', captured[0])
+        self.assertIn('<review-axes>\nspec, standards\n</review-axes>', captured[0])
+
+        captured.clear()
+        high_diff = 'diff --git a/CORE.md b/CORE.md\n+Never store password or secret tokens.\n'
+        with mock.patch.multiple(evolve, _agent_once=fake_once, git=lambda repo, *a, **k: high_diff):
+            evolve.review('.', [])
+        self.assertIn('"door_type": "1-way"', captured[0])
+        self.assertIn('<review-axes>\nspec, standards, security\n</review-axes>', captured[0])
+
+        def inconsistent_once(message, cwd, *, role, model, schema, refusals):
+            return {'verdict': 'approve', 'axes': {'spec': 'pass', 'standards': 'pass', 'security': 'fail'}, 'reasons': ['leak']}
+
+        with mock.patch.multiple(evolve, _agent_once=inconsistent_once, git=lambda repo, *a, **k: high_diff):
+            with self.assertRaisesRegex(evolve.Rejected, 'failed axes: security'):
+                evolve.review('.', [])
+
+    def test_collect_does_not_truncate_talk_transcript_at_1800(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            intake = state / 'intake'
+            intake.mkdir(parents=True)
+            vtt_path = state / 'talk.en.vtt'
+            lines = ['WEBVTT', 'Kind: captions', '']
+            for i in range(60):
+                lines.append(f'00:01:{i:02d}.000 --> 00:01:{i:02d}.500')
+                lines.append(f'Segment {i} ' + ('strategic-keyword ' * 5))
+                lines.append('')
+            lines.append('01:59:59.000 --> 02:00:00.000')
+            lines.append('FINAL_TAIL_MARKER')
+            vtt_path.write_text('\n'.join(lines), encoding='utf-8')
+            today = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime('%Y-%m-%d')
+            (intake / 'videos.jsonl').write_text(json.dumps({
+                'id': 'v1', 'area': 'harness', 'seen': today, 'channel': 'Test',
+                'title': 'Long Talk', 'url': 'https://example.com', 'transcript': str(vtt_path),
+            }) + '\n', encoding='utf-8')
+            with mock.patch.object(evolve, 'state_dir', lambda: state), \
+                    mock.patch.object(evolve, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 1, '', '')), \
+                    mock.patch.object(evolve.shutil, 'which', lambda n: None):
+                sig = evolve.collect({})
+            excerpt = sig['talks'][0]['transcript_excerpt']
+            self.assertGreater(len(excerpt), 2500)
+            self.assertIn('FINAL_TAIL_MARKER', excerpt)
+
 
 if __name__ == '__main__':
     unittest.main()
