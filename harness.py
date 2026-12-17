@@ -31,6 +31,12 @@ def parser():
     forge_p.add_argument('forge_args', nargs=argparse.REMAINDER, help='search | list | scaffold | verify | promote | run | feedback | improve | rollback | stats | describe')
     fb_p = commands.add_parser('feedback', help='Record, route, and summarize corrections, friction, and tool failures')
     fb_p.add_argument('feedback_args', nargs=argparse.REMAINDER, help='record | summary | list | resolve | mine-sessions')
+    sig_p = commands.add_parser('signals', help='Harvest, deduplicate, rank, resolve, and check follow-up signals')
+    sig_p.add_argument('signals_args', nargs=argparse.REMAINDER, help='scan | inbox | ingest | ack | dismiss | resolve | check-due | scout-run | retro')
+    id_p = commands.add_parser('ideate', help='Challenge ideas with blind-spot critique, 3 mutations, and StrongDM-style NLSpecs')
+    id_p.add_argument('ideate_args', nargs=argparse.REMAINDER, help='challenge | propose')
+    rb_p = commands.add_parser('review-bench', add_help=False, help='Run the frozen SHA-256 review incident-replay benchmark')
+    rb_p.add_argument('review_bench_args', nargs=argparse.REMAINDER, help='Arguments forwarded to scripts/review_bench.py')
     lessons = commands.add_parser('lessons', help='The short ranked list of lessons every session and worker reads')
     lessons.add_argument('lesson_args', nargs=argparse.REMAINDER, help='add TEXT | again N | promote N CHECK [--level LEVEL] | drop N')
     skills = commands.add_parser('skills', help='Which skills a request needs (never named by the owner), and their updates')
@@ -83,7 +89,11 @@ def parser():
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    p = parser()
+    args, unknown = p.parse_known_args(raw_argv)
+    if unknown and args.command not in ('signals', 'ideate', 'review-bench'):
+        args = p.parse_args(raw_argv)
     here = Path(__file__).resolve().parent
     root = (args.state or state_dir()).expanduser().resolve()
     try:
@@ -109,6 +119,15 @@ def main(argv=None):
             return subprocess.run([sys.executable, str(here / 'scripts' / 'forge.py'), '--state', str(root), *(args.forge_args or ['list'])]).returncode
         if args.command == 'feedback':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'feedback.py'), '--state', str(root), *(args.feedback_args or ['summary'])]).returncode
+        if args.command == 'signals':
+            tail = raw_argv[raw_argv.index('signals') + 1:]
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'signals.py'), '--state', str(root), *(tail or ['inbox'])]).returncode
+        if args.command == 'ideate':
+            tail = raw_argv[raw_argv.index('ideate') + 1:]
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'ideate.py'), '--state', str(root), *(tail or ['propose'])]).returncode
+        if args.command == 'review-bench':
+            tail = raw_argv[raw_argv.index('review-bench') + 1:]
+            return subprocess.run([sys.executable, str(here / 'scripts' / 'review_bench.py'), *tail]).returncode
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
         if args.command == 'skills':

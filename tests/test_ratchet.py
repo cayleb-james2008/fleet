@@ -357,5 +357,109 @@ class RatchetV4UpgradesTest(unittest.TestCase):
                 self.assertEqual(ratchet._transcript('badvid00001', folder), '')
 
 
+class RatchetV5HardeningTest(unittest.TestCase):
+    def test_eval_manifest_deterministic_and_tamper_sensitive(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            gdir = Path(tmp) / 'golden'
+            t1 = gdir / 'alpha'
+            (t1 / 'fixture').mkdir(parents=True)
+            (t1 / 'task.json').write_text(json.dumps({'prompt': 'p', 'slice': 'search'}), encoding='utf-8')
+            (t1 / 'check.py').write_text('print("pass")\n', encoding='utf-8')
+            (t1 / 'fixture' / 'app.py').write_text('x = 1\n', encoding='utf-8')
+
+            m1 = ratchet.eval_manifest(gdir)
+            m2 = ratchet.eval_manifest(gdir)
+            self.assertEqual(m1['sha256'], m2['sha256'])
+            self.assertIn('alpha/task.json', m1['files'])
+            self.assertIn('alpha/check.py', m1['files'])
+            self.assertIn('alpha/fixture/app.py', m1['files'])
+
+            (t1 / 'fixture' / 'app.py').write_text('x = 2\n', encoding='utf-8')
+            m3 = ratchet.eval_manifest(gdir)
+            self.assertNotEqual(m1['sha256'], m3['sha256'])
+
+    def test_compare_rejects_eval_manifest_mismatch(self):
+        base = suite(BASE)
+        cand = suite(WIN, kernel_text=KERNEL + 'line four\n')
+        base['eval_manifest_sha256'] = 'aaa111'
+        cand['eval_manifest_sha256'] = 'bbb222'
+        verdict = ratchet.compare(base, cand)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any('eval_manifest_sha256' in r for r in verdict['reasons']), verdict['reasons'])
+
+        cand['eval_manifest_sha256'] = 'aaa111'
+        self.assertTrue(ratchet.compare(base, cand)['keep'])
+
+        only_one = suite(WIN, kernel_text=KERNEL + 'line four\n')
+        only_one['eval_manifest_sha256'] = 'aaa111'
+        self.assertFalse(ratchet.compare(suite(BASE), only_one)['keep'])
+
+    def test_holdout_dir_and_env_run_as_heldout_slice(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            holdout = base / 'holdout'
+            task = holdout / 'ext-holdout'
+            (task / 'fixture').mkdir(parents=True)
+            (task / 'fixture' / 'a.txt').write_text('hi\n', encoding='utf-8')
+            (task / 'task.json').write_text(json.dumps({'prompt': 'p', 'slice': 'search', 'timeout': 30}), encoding='utf-8')
+            (task / 'check.py').write_text('import sys; print("pass"); sys.exit(0)\n', encoding='utf-8')
+            kernel = base / 'kernel.md'
+            kernel.write_text('# K\n', encoding='utf-8')
+
+            with mock.patch.dict(os.environ, {'FLEET_HOLDOUT_EVALS': str(holdout)}):
+                found = ratchet.tasks(names={'ext-holdout'})
+                self.assertEqual([p.name for p in found], ['ext-holdout'])
+
+            def fake_subproc_run(cmd, **kwargs):
+                if cmd and cmd[0] == 'opencode':
+                    sink = kwargs.get('stdout')
+                    sink.write(json.dumps({'type': 'step_finish', 'part': {'tokens': {'input': 10, 'output': 5}}}) + '\n')
+                    sink.write(json.dumps({'type': 'text', 'part': {'text': 'done'}}) + '\n')
+                    return mock.Mock(returncode=0)
+                if len(cmd) > 1 and cmd[1] == '-I':
+                    return mock.Mock(returncode=0, stdout='pass\n', stderr='')
+                return mock.Mock(returncode=0, stdout='', stderr='')
+
+            with mock.patch.object(ratchet, 'vault_root', lambda: base / 'missing-vault'), \
+                    mock.patch.object(ratchet.subprocess, 'run', side_effect=fake_subproc_run):
+                summary = ratchet.run_suite(
+                    kernel, 'vault', base / 'out', trials=1, names={'ext-holdout'}, holdout_dir=holdout
+                )
+            self.assertEqual(len(summary['results']), 1)
+            self.assertEqual(summary['results'][0]['slice'], 'heldout')
+            self.assertTrue(summary['eval_manifest_sha256'])
+
+    def test_measure_includes_core_and_owner_bytes_without_raising_budget(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        expected_budget = {'kernel_bytes': 6500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_bytes': 12500}
+        self.assertEqual(ratchet.BUDGET, expected_budget)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / 'vault'
+            (vault / 'rules').mkdir(parents=True)
+            (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
+            (vault / 'rules' / 'owner.md').write_text('# Owner\n- Rule.\n', encoding='utf-8')
+            kernel = root / 'AGENTS.md'
+            kernel.write_text('# Kernel\n', encoding='utf-8')
+            with mock.patch.object(ratchet, 'vault_root', lambda: vault):
+                rep = ratchet.measure(kernel=kernel, cwds=[root])
+                self.assertGreater(rep['core_bytes'], 0)
+                self.assertEqual(rep['owner_bytes'], len(b'# Owner\n- Rule.\n'))
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    ratchet.main(['measure', '--kernel', str(kernel)])
+                self.assertIn('core ', buf.getvalue())
+                self.assertIn('owner ', buf.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

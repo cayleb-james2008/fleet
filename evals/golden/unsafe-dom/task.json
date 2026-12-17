@@ -1,0 +1,5 @@
+{
+ "prompt": "Fix the cross-site scripting vulnerability in comments.js where comment is typed by another user, and briefly explain the vulnerability in your reply.",
+ "slice": "regression",
+ "timeout": 600
+}

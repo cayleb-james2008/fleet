@@ -1,6 +1,7 @@
 {
   "size_cap": 545000,
   "areas_per_run": 3,
+  "score_skills": true,
   "areas": [
     "build-and-verify",
     "orchestration",
@@ -23,10 +24,13 @@
       "opencode-go/hy4-flash"
     ],
     "reviewer": [
-      "opencode-go/muse-ember-1.1-free",
+      "opencode-go/deepseek-v4.1-flash",
       "opencode-go/hy4-flash"
     ]
   },
+  "cross_family_reviewer": [
+    "claude-agent/sonnet"
+  ],
   "timeouts": {
     "scout": 1800,
     "editor": 2400,

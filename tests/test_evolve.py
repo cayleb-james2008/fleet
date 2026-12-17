@@ -490,5 +490,158 @@ class SavedChangeIntegrationTests(unittest.TestCase):
             self.assertEqual(json.loads((state / 'evolve' / 'state.json').read_text(encoding='utf-8'))['pending'], [])
 
 
+class V5EvolutionUpgradeTests(unittest.TestCase):
+    def test_cross_family_review_isolation_excludes_editor_model(self):
+        candidates = evolve.reviewer_models('opencode-go/hy4-flash')
+        self.assertNotIn('opencode-go/hy4-flash', candidates)
+        self.assertIn('claude-agent/sonnet', candidates)
+        self.assertIn('opencode-go/deepseek-v4.1-flash', candidates)
+        self.assertEqual(candidates[0], 'claude-agent/sonnet')
+
+        asked = []
+
+        def fake_once(message, cwd, *, role, model, schema, refusals):
+            asked.append(model)
+            return {'verdict': 'approve', 'reasons': ['ok']}
+
+        with mock.patch.multiple(evolve, _agent_once=fake_once, git=lambda repo, *a, **k: 'diff --git a/x b/x\n'):
+            approvals = evolve.review('.', [], editor_model='opencode-go/muse-ember-1.1-free')
+        self.assertEqual(len(approvals), 2)
+        self.assertNotIn('opencode-go/muse-ember-1.1-free', approvals)
+        self.assertEqual(asked, ['claude-agent/sonnet', 'opencode-go/deepseek-v4.1-flash'])
+
+    def test_archive_records_and_blocks_duplicate_rejected_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'evolve'
+            sample_diff = 'diff --git a/skills/x/SKILL.md b/skills/x/SKILL.md\n+bad line\n'
+            diff_sha = __import__('hashlib').sha256(sample_diff.encode('utf-8')).hexdigest()
+            evolve.record_archive(home, {
+                'variant_id': 'v1', 'parent_commit': 'abc', 'areas': ['build-and-verify'],
+                'diff_sha256': diff_sha, 'summary': 'bad change', 'outcome': 'REJECTED',
+                'reject_reason': 'gate failed', 'bytes_delta': 10,
+            })
+            self.assertIn(diff_sha, evolve.rejected_diff_hashes(home))
+            self.assertIn('bad change', evolve.recent_archive_summary(home))
+
+            def fake_git(repo, *args, **kwargs):
+                if args[:2] == ('branch', '--show-current'):
+                    return 'main\n'
+                if args[:2] == ('status', '--porcelain'):
+                    return ''
+                if args[:2] == ('worktree', 'add'):
+                    Path(args[5]).mkdir(parents=True, exist_ok=True)
+                return ''
+
+            def fake_run(command, **kwargs):
+                if 'diff' in command:
+                    return subprocess.CompletedProcess(command, 0, sample_diff, '')
+                return subprocess.CompletedProcess(command, 0, '', '')
+
+            with mock.patch.multiple(
+                evolve,
+                git=fake_git,
+                state_dir=lambda: Path(tmp),
+                scratch=lambda: Path(tmp) / 'scratch',
+                refresh_apps=lambda *a: None,
+                propose=lambda *a: ([], 'retry bad change', {}, []),
+                changes=lambda repo: [('M', 'skills/x/SKILL.md')],
+                run=fake_run,
+            ):
+                code = evolve.evolve()
+            self.assertEqual(code, 0)
+            log = (home / 'log.md').read_text(encoding='utf-8')
+            self.assertIn('duplicate rejected variant', log)
+
+    def test_propose_injects_archive_and_trace_diagnosis(self):
+        captured = {}
+
+        def fake_agent(prompt, cwd, *, role, refusals=None, schema=None):
+            if role == 'editor':
+                captured['prompt'] = prompt
+                return 'tightened'
+            return {'findings': []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            evolve.record_archive(state / 'evolve', {
+                'variant_id': 'run-1', 'outcome': 'REJECTED', 'areas': ['orchestration'],
+                'summary': 'old attempt', 'reject_reason': 'too verbose', 'bytes_delta': 40,
+            })
+            work = state / 'work'
+            (work / 'skills' / 'memory-and-improvement' / 'references').mkdir(parents=True)
+            (work / 'skills' / 'memory-and-improvement' / 'references' / 'methods.md').write_text('# Methods\n', encoding='utf-8')
+            folder = state / 'run'
+            folder.mkdir()
+            with mock.patch.multiple(evolve, state_dir=lambda: state, agent=fake_agent,
+                                     collect=lambda s: {}, lessons=lambda: ([], [])):
+                evolve.propose(work, {'areas': {}}, folder)
+        self.assertIn('<archive-lineage>', captured['prompt'])
+        self.assertIn('old attempt', captured['prompt'])
+        self.assertIn('<trace-diagnosis>', captured['prompt'])
+
+    def test_ratchet_gate_scores_skills_when_skills_edited(self):
+        seen_calls = []
+
+        class FakeRatchet:
+            KERNEL = ROOT / 'CORE.md'
+
+            @staticmethod
+            def vault_root():
+                return ROOT
+
+            @staticmethod
+            def build_kernel(core, owner):
+                return '# K\n'
+
+            @staticmethod
+            def run_suite(kernel, mode, out, trials=1, **kwargs):
+                seen_calls.append(kwargs.get('skills_dir'))
+                return {'results': []}
+
+            @staticmethod
+            def compare(base, cand):
+                return {'keep': True, 'reasons': []}
+
+            @staticmethod
+            def log(verdict, why, what):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work'
+            (work / 'skills' / 'demo').mkdir(parents=True)
+            (work / 'CORE.md').write_text('# Core\n', encoding='utf-8')
+            folder = Path(tmp) / 'folder'
+            folder.mkdir()
+            with mock.patch.dict(sys.modules, {'ratchet': FakeRatchet}), \
+                    mock.patch.object(evolve, 'changes', lambda w: [('M', 'skills/demo/SKILL.md')]):
+                evolve.ratchet_gate(work, folder, 'improve skill')
+        self.assertEqual(seen_calls[0], ROOT / 'skills')
+        self.assertEqual(seen_calls[1], work / 'skills')
+
+    def test_shipped_emits_followup_check_best_effort(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            scheduled = []
+
+            class FakeSignals:
+                @staticmethod
+                def schedule_check(*args, **kwargs):
+                    scheduled.append((args, kwargs))
+                    return {'id': 'chk_1'}
+
+            fake_pkg = type(sys)('harness_runtime')
+            fake_pkg.signals = FakeSignals
+            with mock.patch.object(evolve, 'state_dir', lambda: state), \
+                    mock.patch.dict(sys.modules, {'harness_runtime': fake_pkg, 'harness_runtime.signals': FakeSignals}):
+                evolve._emit_followup_check('3.3.2', 'abcdef123456', 'tighten rule')
+            self.assertEqual(len(scheduled), 1)
+            self.assertEqual(scheduled[0][0][0], 'evolve-abcdef12')
+
+            # Missing/broken signals must remain non-fatal
+            with mock.patch.object(evolve, 'state_dir', lambda: state), \
+                    mock.patch.dict(sys.modules, {'harness_runtime.signals': None}):
+                evolve._emit_followup_check('3.3.2', 'abcdef123456', 'tighten rule')
+
+
 if __name__ == '__main__':
     unittest.main()

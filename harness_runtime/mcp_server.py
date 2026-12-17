@@ -57,6 +57,10 @@ TOOLS = [
     tool('forge_stats', 'Return invocation counts, pass/fail rates, and avg latency for forged tools.', {'name': STR}),
     tool('feedback_record', 'Record friction, user correction, missed skill, or tool failure and auto-route up the Trust Pyramid.', {'kind': {'type': 'string', 'enum': ['correction', 'friction', 'tool_failure', 'missed_skill', 'regression']}, 'area': STR, 'summary': STR, 'evidence': STR, 'tool_name': STR}, ('kind', 'area', 'summary')),
     tool('feedback_summary', 'Summarize open and routed feedback trends over the last N days.', {'days': {'type': 'integer', 'minimum': 1, 'maximum': 365}}),
+    tool('signals_inbox', 'Return the top ranked Fleet signal inbox items by adaptive attention score.', {'top_k': {'type': 'integer', 'minimum': 1, 'maximum': 50}, 'area': STR}),
+    tool('signals_ingest', 'Ingest a signal into the Fleet Signal Factory and cluster it into reports.', {'kind': STR, 'area': STR, 'title': STR, 'brief': STR, 'severity': {'type': 'integer', 'minimum': 1, 'maximum': 4}, 'feasibility': {'type': 'number', 'minimum': 0.1, 'maximum': 1.0}, 'source': STR}, ('kind', 'area', 'title')),
+    tool('signals_check_due', 'Run pending post-ship follow-up checks whose due_at has passed; failed checks emit regression signals.', {}),
+    tool('signals_ideate', 'Challenge an idea or mine proactive NLSpec proposals offline against vault context and inbox signals.', {'action': {'type': 'string', 'enum': ['challenge', 'propose']}, 'idea': STR, 'domain': STR, 'project': STR, 'top': {'type': 'integer', 'minimum': 1, 'maximum': 10}, 'to_inbox': {'type': 'boolean'}}, ('action',)),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
@@ -80,6 +84,13 @@ def call_tool(root, name, args):
         if ftype == 'integer':
             if not isinstance(value, int) or isinstance(value, bool):
                 raise ValueError(f'{key} must be an integer')
+            if 'minimum' in field and value < field['minimum']:
+                raise ValueError(f'{key} must be >= {field["minimum"]}')
+            if 'maximum' in field and value > field['maximum']:
+                raise ValueError(f'{key} must be <= {field["maximum"]}')
+        if ftype == 'number':
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise ValueError(f'{key} must be a number')
             if 'minimum' in field and value < field['minimum']:
                 raise ValueError(f'{key} must be >= {field["minimum"]}')
             if 'maximum' in field and value > field['maximum']:
@@ -224,6 +235,34 @@ def call_tool(root, name, args):
         if name == 'feedback_record':
             return feedback_mod.record_feedback(args['kind'], args['area'], args['summary'], evidence=args.get('evidence', ''), tool_name=args.get('tool_name', ''), state_root=base)
         return feedback_mod.feedback_summary(days=args.get('days', 30), feedback_path=base / 'feedback' / 'feedback.jsonl')
+    if name in ('signals_inbox', 'signals_ingest', 'signals_check_due'):
+        from . import signals as signals_rt
+        base = Path(root)
+        if name == 'signals_inbox':
+            return signals_rt.rank_inbox(top_k=args.get('top_k', 5), area=args.get('area'), state_root=base)
+        if name == 'signals_ingest':
+            return signals_rt.ingest_signal(
+                kind=args['kind'],
+                area=args['area'],
+                title=args['title'],
+                brief=args.get('brief', ''),
+                severity=args.get('severity', 2),
+                feasibility=args.get('feasibility', 0.7),
+                source=args.get('source', 'mcp'),
+                state_root=base,
+            )
+        return signals_rt.run_due_checks(state_root=base)
+    if name == 'signals_ideate':
+        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import ideate as ideate_mod  # noqa: E402
+        base = Path(root)
+        if args['action'] == 'challenge':
+            if not args.get('idea'):
+                raise ValueError('idea is required when action is challenge')
+            return ideate_mod.challenge_idea(args['idea'], domain=args.get('domain', 'fleet'), live=False, state_root=base)
+        return ideate_mod.propose_specs(project=args.get('project', 'fleet'), top=args.get('top', 3), to_inbox=args.get('to_inbox', False), live=False, state_root=base)
     raise ValueError('unknown tool')
 
 

@@ -16,6 +16,8 @@ import argparse
 import contextlib
 from datetime import datetime, timedelta, timezone
 import difflib
+import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -387,6 +389,9 @@ def _agent_once(prompt, cwd, *, role, model, schema, refusals):
         raise RuntimeError(f'the {role} reply did not match its schema: ' + '; '.join(problems)[:400])
 
 
+_LAST_MODEL: dict[str, str] = {}
+
+
 def agent(prompt, cwd, *, role, schema=None, refusals=None):
     """One locked-down headless OpenCode call (no user config, plugins, MCP or shell) on the role's models, in order.
 
@@ -397,7 +402,9 @@ def agent(prompt, cwd, *, role, schema=None, refusals=None):
     tried = []
     for model in [models] if isinstance(models, str) else models:
         try:
-            return _agent_once(prompt, cwd, role=role, model=model, schema=schema, refusals=refusals)
+            result = _agent_once(prompt, cwd, role=role, model=model, schema=schema, refusals=refusals)
+            _LAST_MODEL[role] = model
+            return result
         except OutOfAllowance as error:
             tried.append(f'{model}: {error}')
     raise RuntimeError(f'every model for the {role} is out of allowance: ' + '; '.join(tried)[:600])
@@ -490,7 +497,28 @@ def run_tests(repo):
             raise Rejected('gitleaks found something that looks like a secret')
 
 
-def review(repo, findings):
+def reviewer_models(editor_model: str | None = None) -> list[str]:
+    """Return reviewer models; when editor_model is known, prioritize cross-family models and exclude editor_model."""
+    configured = CONFIG['models']['reviewer']
+    base = [configured] if isinstance(configured, str) else list(configured)
+    if not editor_model:
+        return base
+    cross = CONFIG.get('cross_family_reviewer') or []
+    cross_list = [cross] if isinstance(cross, str) else list(cross)
+    pool: list[str] = []
+    for model in [*cross_list, *base]:
+        if model and model not in pool:
+            pool.append(model)
+    distinct = [m for m in pool if m != editor_model]
+    if not distinct:
+        return pool
+    ed_family = editor_model.split('/', 1)[0]
+    other_family = [m for m in distinct if m.split('/', 1)[0] != ed_family]
+    same_family = [m for m in distinct if m.split('/', 1)[0] == ed_family]
+    return other_family + same_family
+
+
+def review(repo, findings, editor_model=None):
     """Every reviewer model in evolve/config.json must approve in turn, so two model families judge each change."""
     git(repo, 'add', '-A', '-N')
     diff = git(repo, 'diff', 'HEAD')
@@ -498,8 +526,8 @@ def review(repo, findings):
         raise Rejected('change is too large to review in one pass')
     message = (prompt('reviewer') + '\n\n<findings>\n' + json.dumps(findings, indent=1) +
                '\n</findings>\n\n<diff>\n' + diff + '\n</diff>\n')
-    models = CONFIG['models']['reviewer']
-    models = [models] if isinstance(models, str) else list(models)
+    models = reviewer_models(editor_model)
+    needed = min(2, len(models))
     approvals, missing = [], []
     for model in models:
         try:
@@ -510,23 +538,32 @@ def review(repo, findings):
         if verdict.get('verdict') != 'approve':
             raise Rejected(f'reviewer {model} rejected: ' + '; '.join(verdict.get('reasons', []))[:900])
         approvals.append(model)
-    if len(approvals) < min(2, len(models)):
+        if len(approvals) >= needed:
+            break
+    if len(approvals) < needed:
         raise Rejected('a change needs approval from two reviewer models; out of allowance: ' + ', '.join(missing))
     return approvals
 
+
 def ratchet_gate(work, folder, why):
-    """Kernel edits must earn their place on the golden tasks and stay inside the always-on budget."""
+    """Kernel, agent, and skill edits must earn their place on the golden tasks and stay inside the always-on budget."""
     touched = [path for _, path in changes(work)]
-    if not any(path == 'CORE.md' or path.startswith('agents/') for path in touched):
+    touches_kernel = any(path == 'CORE.md' or path.startswith('agents/') for path in touched)
+    touches_skills = any(path.startswith('skills/') for path in touched)
+    score_skills = CONFIG.get('score_skills', True)
+    if not touches_kernel and not (touches_skills and score_skills):
         return
     sys.path.insert(0, str(PLUGIN / 'scripts'))
     import ratchet  # noqa: E402
     kernel = folder / 'candidate-kernel.md'
     kernel.write_text(ratchet.build_kernel(Path(work) / 'CORE.md', ratchet.vault_root() / 'rules' / 'owner.md'), encoding='utf-8')
-    base = ratchet.run_suite(ratchet.KERNEL, 'vault', folder / 'ratchet-base', trials=2)
-    cand = ratchet.run_suite(kernel, 'vault', folder / 'ratchet-cand', trials=2)
+    cand_skills = plugin_root(work) / 'skills' if (touches_skills and score_skills and (plugin_root(work) / 'skills').is_dir()) else None
+    base_skills = PLUGIN / 'skills' if (cand_skills is not None and (PLUGIN / 'skills').is_dir()) else None
+    base = ratchet.run_suite(ratchet.KERNEL, 'vault', folder / 'ratchet-base', trials=2, skills_dir=base_skills)
+    cand = ratchet.run_suite(kernel, 'vault', folder / 'ratchet-cand', trials=2, skills_dir=cand_skills)
     verdict = ratchet.compare(base, cand)
-    ratchet.log(verdict, why, 'evolve CORE.md')
+    what = 'evolve ' + ('CORE.md + skills' if (touches_kernel and touches_skills) else 'skills' if touches_skills else 'CORE.md')
+    ratchet.log(verdict, why, what)
     if not verdict['keep']:
         raise Rejected('ratchet: ' + '; '.join(verdict['reasons']))
 
@@ -676,6 +713,84 @@ def record(home, state, outcome, detail):
         run(['notify-send', 'Harness self-improvement is failing', f'{state["failures"]} runs in a row. Log: {home / "log.md"}'], check=False)
 
 
+def archive_path(home=None):
+    return (home or (state_dir() / 'evolve')) / 'archive.jsonl'
+
+
+def load_archive(home=None, limit=None):
+    path = archive_path(home)
+    if not path.is_file():
+        return []
+    entries = []
+    for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            entries.append(obj)
+    return entries[-limit:] if limit else entries
+
+
+def record_archive(home, entry):
+    path = archive_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    return path
+
+
+def rejected_diff_hashes(home=None):
+    return {
+        str(item['diff_sha256'])
+        for item in load_archive(home)
+        if item.get('outcome') == 'REJECTED' and item.get('diff_sha256')
+    }
+
+
+def recent_archive_summary(home=None, limit=8):
+    rows = load_archive(home, limit=limit)
+    if not rows:
+        return 'No prior variants recorded.'
+    lines = []
+    for r in rows:
+        reason = f" ({r['reject_reason'][:120]})" if r.get('reject_reason') else ''
+        areas = ','.join(r.get('areas') or []) or 'general'
+        lines.append(f"- {r.get('variant_id', '?')} [{r.get('outcome', '?')}] areas={areas} delta={r.get('bytes_delta', 0)}B: {str(r.get('summary', ''))[:140]}{reason}")
+    return '\n'.join(lines)
+
+
+def _trace_diagnosis_summary():
+    try:
+        sys.path.insert(0, str(PLUGIN / 'scripts'))
+        import trace_diagnose  # noqa: E402
+        return trace_diagnose.summarize_for_prompt(trace_diagnose.diagnose(state_root=state_dir()))
+    except Exception:
+        return 'Trace diagnosis unavailable.'
+
+
+def _emit_followup_check(version, commit, summary):
+    """Best-effort post-ship follow-up check via harness_runtime.signals if available."""
+    try:
+        from harness_runtime import signals  # type: ignore
+        fn = getattr(signals, 'schedule_check', None)
+        if callable(fn):
+            fn(
+                f'evolve-{commit[:8]}',
+                kind='command',
+                argv=[sys.executable, str(PLUGIN / 'scripts' / 'doctor.py')],
+                due_hours=24.0,
+                expect_exit=0,
+                cwd=str(PLUGIN),
+                state_root=state_dir(),
+            )
+    except Exception:
+        pass
+
+
 def acknowledge(signals):
     for item in signals.get('releases', []):
         if item.get('source_id') and item.get('sha256'):
@@ -698,16 +813,33 @@ def propose(work, state, folder):
     (folder / 'findings.json').write_text(json.dumps(findings, indent=2), encoding='utf-8')
     files, notes = lessons()
     size, cap = editable_bytes(work), CONFIG['size_cap']
+    archive_note = recent_archive_summary(state_dir() / 'evolve')
+    diag_note = _trace_diagnosis_summary()
+    _LAST_MODEL.pop('editor', None)
     summary = agent(prompt('editor') + f'\n\nAreas this run: {", ".join(areas)}\nSize now {size} bytes, cap {cap}.\n'
+                     f'\n<archive-lineage>\n{archive_note}\n</archive-lineage>\n'
+                     f'\n<trace-diagnosis>\n{diag_note}\n</trace-diagnosis>\n'
                      f'\n<findings>\n{json.dumps(findings, indent=1)}\n</findings>\n'
                      f'\n<lessons>\n{json.dumps(notes, indent=1)}\n</lessons>\n', plugin_root(work),
                     role='editor', refusals=refusals['editor'])
+    editor_model = _LAST_MODEL.get('editor') or (CONFIG['models']['editor'][0] if CONFIG['models'].get('editor') else None)
+    (folder / 'meta.json').write_text(json.dumps({'areas': areas, 'editor_model': editor_model}), encoding='utf-8')
     (folder / 'refusals.json').write_text(json.dumps(refusals), encoding='utf-8')
     if {'Edit', 'Write'} & set(refusals['editor']):
         raise RuntimeError('the editor was refused a write, so its result cannot be trusted')
     now = datetime.now(timezone.utc).isoformat()
     state['areas'].update({area: now for area in areas})
     return findings, summary, signals, files
+
+
+def _call_review(work, findings, editor_model):
+    try:
+        sig = inspect.signature(review)
+        if 'editor_model' in sig.parameters:
+            return review(work, findings, editor_model=editor_model)
+    except (TypeError, ValueError):
+        pass
+    return review(work, findings)
 
 
 def evolve(candidate=None, why=None):
@@ -720,6 +852,8 @@ def evolve(candidate=None, why=None):
         folder.mkdir(parents=True)
         work, branch = scratch() / stamp, f'evolve/{stamp}'
         outcome, detail, waiting = 'FAILED', 'stopped before finishing', None
+        base, diff_sha, bytes_delta, areas, editor_model, reviewers = '', '', 0, [], None, []
+        summary, had_changes = '', False
         try:
             # A busy checkout (another session's work in progress) does not stop a run: it works in its own worktree.
             # A change that passes while the checkout is busy is saved, and the next run with a clean checkout judges
@@ -733,6 +867,7 @@ def evolve(candidate=None, why=None):
             base = git(REPO, 'rev-parse', 'main').strip()
             work.parent.mkdir(parents=True, exist_ok=True)
             git(REPO, 'worktree', 'add', '-q', '-b', branch, str(work), base or 'main')
+            base_bytes = editable_bytes(work)
             findings, signals, files = [], {}, []
             if candidate:
                 applied = run(['git', '-C', str(work), 'apply', str(Path(candidate).resolve())], check=False)
@@ -741,19 +876,37 @@ def evolve(candidate=None, why=None):
                 summary = why or f'candidate patch {Path(candidate).name}'
                 if waiting:
                     findings = waiting.get('findings') or []
+                    areas = waiting.get('areas') or []
+                    editor_model = waiting.get('editor_model')
                 elif why:
                     findings = [{'area': 'candidate', 'claim': why, 'url': '', 'suggestion': 'see diff'}]
             else:
                 findings, summary, signals, files = propose(work, state, folder)
+                meta_file = folder / 'meta.json'
+                if meta_file.is_file():
+                    try:
+                        meta = json.loads(meta_file.read_text(encoding='utf-8'))
+                        areas = meta.get('areas') or []
+                        editor_model = meta.get('editor_model')
+                    except ValueError:
+                        pass
             if not changes(work):
                 outcome, detail = 'NO CHANGE', f'{len(findings)} findings. {summary}'
             else:
+                had_changes = True
+                bytes_delta = editable_bytes(work) - base_bytes
+                run(['git', '-C', str(work), 'add', '-A', '-N'], check=False)
+                diff_text = run(['git', '-C', str(work), 'diff', 'HEAD'], check=False).stdout
+                diff_sha = hashlib.sha256(diff_text.encode('utf-8')).hexdigest() if diff_text.strip() else ''
+                if diff_sha and diff_sha in rejected_diff_hashes(home):
+                    # proposed(antigravity, 2026-12-17): reject duplicate variant already recorded as REJECTED in DGM archive
+                    raise Rejected(f'duplicate rejected variant {diff_sha[:12]} already in archive')
                 problems = gate(work, findings, CONFIG['size_cap'])
                 if problems:
                     raise Rejected('gate: ' + '; '.join(problems))
                 run_tests(work)
                 ratchet_gate(work, folder, why or summary)
-                review(work, findings)
+                reviewers = _call_review(work, findings, editor_model) or []
                 tidy(work)
                 problems = gate(work, findings, CONFIG['size_cap'])
                 if problems:
@@ -761,15 +914,22 @@ def evolve(candidate=None, why=None):
                 git(work, 'reset', '-q')
                 run(['git', '-C', str(work), 'add', '-A', '-N'], check=False)
                 saved = folder / 'ready.diff'
-                saved.write_text(git(work, 'diff', 'HEAD'), encoding='utf-8')
+                saved_text = git(work, 'diff', 'HEAD')
+                saved.write_text(saved_text, encoding='utf-8')
+                if saved_text.strip():
+                    diff_sha = hashlib.sha256(saved_text.encode('utf-8')).hexdigest()
                 git(work, 'reset', '-q')
                 text = ' '.join(summary.split())
                 version, commit = ship(work, branch, text[:70] or 'update', folder, base)
                 if commit:
                     state['shipped'] = (state['shipped'] + [commit])[-20:]
+                    _emit_followup_check(version, commit, text[:200])
                     outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}' + (' (it had waited for a clean checkout)' if waiting else '')
                 else:
-                    state['pending'].append({'diff': str(saved), 'summary': text[:600], 'findings': findings, 'since': stamp})
+                    state['pending'].append({
+                        'diff': str(saved), 'summary': text[:600], 'findings': findings,
+                        'since': stamp, 'areas': areas, 'editor_model': editor_model,
+                    })
                     while len(state['pending']) > 5:
                         dropped = state['pending'].pop(0)
                         note(home, 'DROPPED', 'five newer saved changes queued behind it: ' + str(dropped.get('summary', ''))[:300])
@@ -793,8 +953,24 @@ def evolve(candidate=None, why=None):
                 diff = run(['git', '-C', str(work), 'diff', 'HEAD'], check=False).stdout
                 if diff:
                     (folder / 'candidate.diff').write_text(diff, encoding='utf-8')
+                    if not diff_sha and diff.strip():
+                        diff_sha = hashlib.sha256(diff.encode('utf-8')).hexdigest()
                 run(['git', '-C', str(REPO), 'worktree', 'remove', '--force', str(work)], check=False)
             run(['git', '-C', str(REPO), 'branch', '-D', branch], check=False)
+            if had_changes or outcome in ('SHIPPED', 'READY', 'REJECTED'):
+                record_archive(home, {
+                    'variant_id': f'{stamp}-{diff_sha[:8]}' if diff_sha else stamp,
+                    'ts': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
+                    'parent_commit': base,
+                    'areas': areas,
+                    'diff_sha256': diff_sha,
+                    'summary': ' '.join(str(summary or why or '').split())[:300],
+                    'outcome': outcome,
+                    'reject_reason': detail[:300] if outcome == 'REJECTED' else '',
+                    'bytes_delta': bytes_delta,
+                    'editor_model': editor_model or '',
+                    'reviewers': list(reviewers),
+                })
             record(home, state, outcome, detail)
         return 1 if outcome == 'FAILED' else 0
 

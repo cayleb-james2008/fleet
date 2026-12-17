@@ -19,6 +19,7 @@ import argparse
 from collections import Counter
 import concurrent.futures as futures
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -88,7 +89,14 @@ def measure(kernel: Path = KERNEL, cwds=None) -> dict:
         config / 'opencode' / 'harness.md', config / 'opencode' / 'agents' / 'mahoraga.md',
         Path.home() / '.gemini' / 'config' / 'GEMINI.md') if p.is_file()}
     opencode_notes = sum(v for k, v in app_notes.items() if '/opencode/' in k)
+    core_path = PLUGIN / 'CORE.md'
+    config_root = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
+    vault_owner = vault_root() / 'rules' / 'owner.md'
+    owner_path = vault_owner if vault_owner.is_file() else config_root / 'unified-harness' / 'owner.md'
+    core_bytes = _bytes(core_path.read_text(encoding='utf-8')) if core_path.is_file() else 0
+    owner_bytes = _bytes(owner_path.read_text(encoding='utf-8')) if owner_path.is_file() else 0
     report = {'kernel': str(kernel), 'kernel_bytes': _bytes(text), 'kernel_lines': text.count('\n'),
+              'core_bytes': core_bytes, 'owner_bytes': owner_bytes,
               'injected_bytes': inj, 'opencode_injected_bytes': opencode, 'game_preset_bytes': presets,
               'always_on_bytes': _bytes(text) + worst, 'app_note_bytes': app_notes,
               'opencode_total_bytes': _bytes(text) + max(opencode.values() or [0]) + opencode_notes, 'budget': BUDGET}
@@ -99,8 +107,61 @@ def measure(kernel: Path = KERNEL, cwds=None) -> dict:
 
 # ---------------------------------------------------------------- one task
 
-def tasks(names=None) -> list[Path]:
-    found = sorted(p for p in GOLDEN.iterdir() if (p / 'task.json').is_file())
+def _resolve_holdout_dir(holdout_dir: Path | str | None = None) -> Path | None:
+    raw = holdout_dir if holdout_dir is not None else os.environ.get('FLEET_HOLDOUT_EVALS')
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    return path if path.is_dir() else None
+
+
+def _is_holdout_task(task: Path, holdout_dir: Path | None = None) -> bool:
+    holdout = _resolve_holdout_dir(holdout_dir)
+    if holdout is None:
+        return False
+    try:
+        return task.resolve().parent == holdout.resolve()
+    except OSError:
+        return False
+
+
+def eval_manifest(golden_dir: Path = GOLDEN, holdout_dir: Path | None = None) -> dict:
+    """Compute deterministic SHA-256 over every task.json, check.py, and fixture/* in golden_dir (and optional holdout)."""
+    roots = [('golden', Path(golden_dir))]
+    holdout = _resolve_holdout_dir(holdout_dir)
+    if holdout is not None and holdout.resolve() != Path(golden_dir).resolve():
+        roots.append(('holdout', holdout))
+    files: dict[str, str] = {}
+    for label, root in roots:
+        if not root.is_dir():
+            continue
+        for task_dir in sorted(p for p in root.iterdir() if p.is_dir() and (p / 'task.json').is_file()):
+            candidates = [task_dir / 'task.json', task_dir / 'check.py']
+            fixture_dir = task_dir / 'fixture'
+            if fixture_dir.is_dir():
+                candidates.extend(
+                    sorted(p for p in fixture_dir.rglob('*') if p.is_file() and '__pycache__' not in p.parts)
+                )
+            for path in candidates:
+                if not path.is_file():
+                    continue
+                rel = f'{label}/{task_dir.name}/{path.relative_to(task_dir).as_posix()}' if label != 'golden' else path.relative_to(root).as_posix()
+                files[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    for rel in sorted(files):
+        digest.update(f'{rel}:{files[rel]}\n'.encode('utf-8'))
+    return {'root': str(golden_dir), 'files': dict(sorted(files.items())), 'sha256': digest.hexdigest()}
+
+
+def tasks(names=None, holdout_dir: Path | None = None) -> list[Path]:
+    found = sorted(p for p in GOLDEN.iterdir() if p.is_dir() and (p / 'task.json').is_file())
+    holdout = _resolve_holdout_dir(holdout_dir)
+    if holdout is not None and holdout.resolve() != GOLDEN.resolve():
+        seen = {p.name for p in found}
+        for p in sorted(holdout.iterdir()):
+            if p.is_dir() and (p / 'task.json').is_file() and p.name not in seen:
+                found.append(p)
+                seen.add(p.name)
     return [p for p in found if not names or p.name in names]
 
 
@@ -213,7 +274,7 @@ def _parse(events_path: Path) -> dict:
 
 
 def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: str, old_sources: Path | None,
-             skills_dir: Path | None = None) -> dict:
+             skills_dir: Path | None = None, slice_override: str | None = None) -> dict:
     spec = json.loads((task / 'task.json').read_text(encoding='utf-8'))
     run = out / f'{task.name}-{trial}'
     shutil.rmtree(run, ignore_errors=True)
@@ -264,26 +325,29 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     check = subprocess.run([sys.executable, '-I', '-B', str(task / 'check.py')], cwd=work, capture_output=True, text=True,
                            timeout=300, env={**os.environ, 'RATCHET_REPLY': str(run / 'reply.txt'), 'RATCHET_EVENTS': str(events),
                                              'RATCHET_FIXTURE': str(task / 'fixture')})
-    return {'task': task.name, 'slice': spec.get('slice', 'search'), 'trial': trial, 'pass': check.returncode == 0,
+    return {'task': task.name, 'slice': slice_override or spec.get('slice', 'search'), 'trial': trial, 'pass': check.returncode == 0,
             'why': (check.stdout + check.stderr).strip()[-300:], 'exit': exit_code, 'seconds': seconds,
             **{k: stats[k] for k in ('tokens', 'cache_read', 'cache_write', 'cost', 'steps', 'tools')}}
 
 
 def run_suite(kernel: Path, mode: str, out: Path, trials=1, model=MODEL, names=None, workers=3, old_sources=None,
-              skills_dir: Path | None = None) -> dict:
+              skills_dir: Path | None = None, holdout_dir: Path | None = None) -> dict:
     if skills_dir is not None and not Path(skills_dir).expanduser().is_dir():
         raise ValueError(f'skills_dir is not a directory: {skills_dir}')
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [(t, n) for t in tasks(names) for n in range(trials)]
+    holdout = _resolve_holdout_dir(holdout_dir)
+    selected = tasks(names, holdout_dir=holdout)
+    jobs = [(t, n, 'heldout' if _is_holdout_task(t, holdout) else None) for t in selected for n in range(trials)]
     results = []
     with futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        pending = [pool.submit(run_task, t, kernel, mode, out, n, model, old_sources, skills_dir) for t, n in jobs]
+        pending = [pool.submit(run_task, t, kernel, mode, out, n, model, old_sources, skills_dir, sl) for t, n, sl in jobs]
         for job in futures.as_completed(pending):
             results.append(job.result())
     results.sort(key=lambda r: (r['task'], r['trial']))
     kernel_text = kernel.read_text(encoding='utf-8')
+    manifest = eval_manifest(GOLDEN, holdout_dir=holdout)
     summary = {'kernel': str(kernel), 'kernel_bytes': _bytes(kernel_text), 'kernel_text': kernel_text, 'context': mode,
-               'model': model, 'trials': trials, 'results': results}
+               'model': model, 'trials': trials, 'eval_manifest_sha256': manifest['sha256'], 'results': results}
     (out / 'result.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
     return summary
 
@@ -690,6 +754,10 @@ def compare(base: dict, cand: dict) -> dict:
     b, c = _passes(base), _passes(cand)
     slices = {r['task']: r['slice'] for r in base['results']}
     reasons = []
+    b_sha, c_sha = base.get('eval_manifest_sha256'), cand.get('eval_manifest_sha256')
+    if (b_sha is not None or c_sha is not None) and b_sha != c_sha:
+        # proposed(antigravity, 2026-12-17): frozen evaluator SHA-256 anti-reward-hacking check
+        reasons.append('eval_manifest_sha256 mismatch between base and candidate; evaluator files changed')
     extra = sorted(set(c) - set(b))
     if extra:
         reasons.append(f'the candidate ran tasks the base did not ({", ".join(extra)}); compare the same suite')
@@ -801,6 +869,7 @@ def main(argv=None) -> int:
     r.add_argument('--model', default=MODEL)
     r.add_argument('--workers', type=int, default=3)
     r.add_argument('--skills-dir', type=Path, default=None)
+    r.add_argument('--holdout-dir', type=Path, default=None)
     c = sub.add_parser('compare')
     c.add_argument('base', type=Path)
     c.add_argument('cand', type=Path)
@@ -814,12 +883,13 @@ def main(argv=None) -> int:
     t.add_argument('--trials', type=int, default=2)
     t.add_argument('--model', default=MODEL)
     t.add_argument('--skills-dir', type=Path, default=None)
+    t.add_argument('--holdout-dir', type=Path, default=None)
     args = parser.parse_args(argv)
 
     if args.cmd == 'measure':
         report = measure(args.kernel)
         print(json.dumps(report, indent=1) if args.json else
-              f"kernel {report['kernel_bytes']} bytes / {report['kernel_lines']} lines; injected up to "
+              f"kernel {report['kernel_bytes']} bytes (core {report['core_bytes']}B + owner {report['owner_bytes']}B) / {report['kernel_lines']} lines; injected up to "
               f"{max(list(report['injected_bytes'].values()) + list(report['opencode_injected_bytes'].values()))} bytes; "
               f"always-on {report['always_on_bytes']} bytes; "
               + (f"game presets add up to {max(report['game_preset_bytes'].values())} bytes in their own folders; " if report['game_preset_bytes'] else '')
@@ -832,7 +902,7 @@ def main(argv=None) -> int:
     if args.cmd == 'run':
         names = set(args.tasks.split(',')) if args.tasks else None
         summary = run_suite(args.kernel, args.context, args.out, args.trials, args.model, names, args.workers, args.old_sources,
-                            skills_dir=args.skills_dir)
+                            skills_dir=args.skills_dir, holdout_dir=args.holdout_dir)
         print(json.dumps({r['task'] + f"#{r['trial']}": r['pass'] for r in summary['results']}))
         return 0
     if args.cmd == 'compare':
@@ -851,8 +921,9 @@ def main(argv=None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         cand_kernel = out / 'candidate.md'
         cand_kernel.write_text(build_kernel(args.core, args.owner), encoding='utf-8')
-        base = run_suite(KERNEL, 'vault', out / 'base', args.trials, args.model)
-        cand = run_suite(cand_kernel, 'vault', out / 'cand', args.trials, args.model, skills_dir=args.skills_dir)
+        base = run_suite(KERNEL, 'vault', out / 'base', args.trials, args.model, holdout_dir=args.holdout_dir)
+        cand = run_suite(cand_kernel, 'vault', out / 'cand', args.trials, args.model, skills_dir=args.skills_dir,
+                         holdout_dir=args.holdout_dir)
         verdict = compare(base, cand)
         what = f'{args.core.name} + {args.owner.name}' + (f' + skills={args.skills_dir.name}' if args.skills_dir else '')
         log(verdict, args.why, what)
