@@ -18,14 +18,14 @@ If `fleet` is not on `PATH`, run `python3 harness.py status` (or `setup`) from t
 1. **Discovery / Workshop (default for new or ambiguous problems):** Explore interactively on real data, define the observable bar, build the smallest complete solution, and run `fleet forge search` before writing throwaway scripts. When a helper script or check proves useful twice, promote it into a deterministic forged tool or verifier (`tool-forge`).
 2. **Factory (proven, well-specified changes):** When clear acceptance criteria and deterministic verifiers (`verifier-contract`, `verifier-visual-bar`, `verifier-ast-lint`) already exist, delegate isolated parallel slices to workers in separate worktrees and gate completion on cold `verifier` proof + `Stop` contract receipts.
 
-## A goal: plain goal -> review, test, own
+## A goal: Smart-Zone Loop (Workshop -> Spec -> Task Graph -> Review -> Retro)
 
-1. **Clarify once, only if needed**: Ask only questions that change what gets built, once up front. Otherwise run to done without check-ins.
-2. **Recall & define done**: Check standing decisions, `fleet lessons`, `fleet forge search`, and `memory_recall` (or `harness_context` in Claude Desktop). Write an observable done-bar and failing check first.
-3. **Open the watch pane first**: Before dispatching workers or starting substantive work, open the Fleet pane focused on THIS session. OpenCode: confirm `http://127.0.0.1:18430/api/health` (start `fleet ui` in background if down), read root id from `$OPENCODE_SESSION_ID` (or session-current API), and open `http://127.0.0.1:18430/?conversationId=<root-id>` as a focused browser tab beside the chat. Antigravity: open the `Fleet` side pane for this conversation. Keep it open for the run; if browser is unavailable, note once and continue.
-4. **Size the squad dynamically**: Match the team to the task; isolate concurrent writers in separate worktrees.
-5. **Verify on the real path**: Run tests, UI checks, promoted verifiers (`fleet forge run`), and a fresh-context **Sentinel** (`verifier`) check after the last edit.
-6. **Hand over & reflect**: Report what works, observed checks, and any go-aheads needed (never push, deploy, or spend without a yes). Log recurring friction or tool bugs via `fleet feedback record` / `feedback_record` and durable rules via `fleet lessons`.
+1. **Clarify & sharpen once**: Ask only what changes what gets built (`grill-with-docs` / `fleet ideate challenge` if ambiguous); else run straight to done.
+2. **Recall & design seams**: Check standing decisions, `fleet lessons`, `fleet forge search`, and `memory_recall` (`harness_context` in Claude Desktop). Design deep modules behind the fewest highest test seams (`codebase-design`, `improve-codebase-architecture`) and write a failing check first.
+3. **Open watch pane first**: Open Fleet pane for THIS session. OpenCode: check `http://127.0.0.1:18430/api/health` (start `fleet ui` if down), read `$OPENCODE_SESSION_ID`, open `http://127.0.0.1:18430/?conversationId=<root-id>`. Antigravity: open `Fleet` side pane. Keep open; if browser unavailable, note once and continue.
+4. **Smart-zone task graph**: Dispatch vertical slices (`implement-spec`) to isolated worktrees via sparse context pointers (spec, ticket, commit SHA—no duplicate prose).
+5. **Dual-Axis Review & Merge Danger**: Run tests, `fleet forge run`, and cold **Sentinel** (`code-review`: Standards + Spec) scaled to Merge Danger (`1-way`/`2-way` x blast radius) after final edit.
+6. **Anti-Bloat Retro & compound**: Report observed results and ask-first items. Run `retro` + `fleet signals retro`: mechanical check > standard > delete no-op lines; keep `core_bytes <= 3500` and `fleet audit --skills` clean. Log friction (`fleet feedback record`) and rules (`fleet lessons`).
 
 **Reusable prompts:** when a request repeats, read [references/snippets.md](references/snippets.md) and use the matching snippet; compress verbose output with the concise rewrite.
 
@@ -46,7 +46,7 @@ Size the swarm to the job—never ceremony for a 1-file fix. Keep it flat: one t
 | **Claude Desktop (Chat / Cowork)** | Structured plan, draft review, or handoff to Code/Antigravity | `fleet` MCP (`harness_context`, `forge_*`, `feedback_*`, `lessons_*`, `memory_*`, `library_*`) |
 | **OpenCode** | `subagent({ agent })` with synced `architect` / `verifier` + `~/Work/scratch/` git worktrees | Fleet OpenCode plugin (`plugins/fleet.ts`) + `fleet` MCP |
 
-Every worker brief must quote the user's ask word for word, name owned files/worktree, list applicable `fleet lessons`, and require real command/render proof before `[done]`.
+Every worker brief quotes the ask, names owned files/worktree, uses sparse context pointers, cites `fleet lessons`, and requires real proof before `[done]`.
 
 ## Closed-loop tools, feedback & self-improvement
 

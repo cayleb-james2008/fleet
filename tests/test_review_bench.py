@@ -92,6 +92,27 @@ class ReviewBenchTests(unittest.TestCase):
         self.assertEqual(len(seen), 16)
         self.assertTrue(all(m == 'opencode-go/deepseek-v4.1-flash' for m in seen))
 
+    def test_model_reviewer_nonzero_exit_records_error_not_false_positive_and_includes_findings(self):
+        import subprocess
+        from unittest import mock
+        captured_prompts = []
+
+        def fake_subproc(cmd, **kwargs):
+            captured_prompts.append(kwargs.get('input', ''))
+            return subprocess.CompletedProcess(cmd, 1, '', 'Model unavailable: provider.no-route')
+
+        with mock.patch.object(review_bench.subprocess, 'run', side_effect=fake_subproc):
+            verdict = review_bench._run_model_reviewer('diff --git a/x.py b/x.py\n+x = 1\n', 'opencode-go/muse-ember-1.1-free')
+        self.assertEqual(verdict['verdict'], 'error')
+        self.assertIn('<findings>', captured_prompts[0])
+        self.assertIn('Benchmark review mode', captured_prompts[0])
+
+        with mock.patch.object(review_bench.subprocess, 'run', side_effect=fake_subproc):
+            report = review_bench.run_benchmark(model='opencode-go/muse-ember-1.1-free')
+        self.assertEqual(report['false_positive_rate'], 0.0)
+        self.assertEqual(report['fp'], 0)
+        self.assertEqual(report['model_errors'], 16)
+
 
 if __name__ == '__main__':
     unittest.main()

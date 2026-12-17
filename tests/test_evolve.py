@@ -126,6 +126,15 @@ class GateTests(unittest.TestCase):
     def test_shipped_state_is_within_cap(self):
         self.assertLessEqual(evolve.editable_bytes(self.repo), CAP)
 
+    def test_anti_bloat_gate_rejects_oversized_and_unreferenced_skill_files(self):
+        ref = self.plugin / 'skills' / 'media-production' / 'references' / 'orphan.md'
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        ref.write_text('# Orphan\nunused\n', encoding='utf-8')
+        self.assertIn('unreferenced reference file', self.check(cap=CAP + 50000))
+        subprocess.run(['git', '-C', str(self.repo), 'clean', '-qfd'], check=True)
+        self.add('\n' + ('word ' * 4200))
+        self.assertIn('oversized file', self.check(cap=CAP + 50000))
+
     def test_a_refused_write_is_a_failure_not_no_change(self):
         def run(tool):
             def fake(prompt, cwd, *, role, refusals=None, schema=None):
@@ -617,6 +626,60 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
                 evolve.ratchet_gate(work, folder, 'improve skill')
         self.assertEqual(seen_calls[0], ROOT / 'skills')
         self.assertEqual(seen_calls[1], work / 'skills')
+
+    def test_ratchet_gate_passes_holdout_dir_when_present(self):
+        seen_holdouts = []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / 'vault'
+            holdout = vault / 'holdout-evals'
+            holdout.mkdir(parents=True)
+            env_holdout = Path(tmp) / 'env-holdout'
+            env_holdout.mkdir(parents=True)
+
+            class FakeRatchet:
+                KERNEL = ROOT / 'CORE.md'
+
+                @staticmethod
+                def vault_root():
+                    return vault
+
+                @staticmethod
+                def build_kernel(core, owner):
+                    return '# K\n'
+
+                @staticmethod
+                def run_suite(kernel, mode, out, trials=1, **kwargs):
+                    seen_holdouts.append(kwargs.get('holdout_dir'))
+                    return {'results': []}
+
+                @staticmethod
+                def compare(base, cand):
+                    return {'keep': True, 'reasons': []}
+
+                @staticmethod
+                def log(verdict, why, what):
+                    pass
+
+            work = Path(tmp) / 'work'
+            (work / 'skills' / 'demo').mkdir(parents=True)
+            (work / 'CORE.md').write_text('# Core\n', encoding='utf-8')
+            folder = Path(tmp) / 'folder'
+            folder.mkdir()
+
+            with mock.patch.dict(sys.modules, {'ratchet': FakeRatchet}), \
+                    mock.patch.dict(os.environ, {}, clear=False), \
+                    mock.patch.object(evolve, 'changes', lambda w: [('M', 'CORE.md')]):
+                os.environ.pop('FLEET_HOLDOUT_EVALS', None)
+                evolve.ratchet_gate(work, folder, 'improve core')
+            self.assertEqual(seen_holdouts, [holdout, holdout])
+
+            seen_holdouts.clear()
+            with mock.patch.dict(sys.modules, {'ratchet': FakeRatchet}), \
+                    mock.patch.dict(os.environ, {'FLEET_HOLDOUT_EVALS': str(env_holdout)}), \
+                    mock.patch.object(evolve, 'changes', lambda w: [('M', 'CORE.md')]):
+                evolve.ratchet_gate(work, folder, 'improve core')
+            self.assertEqual(seen_holdouts, [env_holdout, env_holdout])
 
     def test_shipped_emits_followup_check_best_effort(self):
         with tempfile.TemporaryDirectory() as tmp:

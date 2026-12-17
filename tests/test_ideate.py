@@ -125,9 +125,9 @@ class IdeateTests(unittest.TestCase):
             m_idx = cmd.index("-m") + 1
             model = cmd[m_idx]
             seen_models.append(model)
-            if model == "opencode-go/muse-ember-1.1-free":
-                return mock.Mock(returncode=1, stdout="", stderr="429 quota limit reached")
             if model == "opencode-go/deepseek-v4.1-flash":
+                return mock.Mock(returncode=1, stdout="", stderr="429 quota limit reached")
+            if model == "opencode-go/hy4-flash":
                 payload = {
                     "blind_spots": ["Missing follow-up verification"],
                     "mutations": [
@@ -155,8 +155,8 @@ class IdeateTests(unittest.TestCase):
             res = ideate.challenge_idea("Improve evolve loop", domain="fleet", live=True, state_root=self.state, vault_path=self.vault)
 
         self.assertEqual(res["mode"], "live")
-        self.assertEqual(seen_models, ["opencode-go/muse-ember-1.1-free", "opencode-go/deepseek-v4.1-flash", "claude-agent/sonnet"])
-        self.assertEqual(res["models"]["proposer"], "opencode-go/deepseek-v4.1-flash")
+        self.assertEqual(seen_models, ["opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash", "claude-agent/sonnet"])
+        self.assertEqual(res["models"]["proposer"], "opencode-go/hy4-flash")
         self.assertEqual(res["models"]["critic"], "claude-agent/sonnet")
 
     def test_cli_smoke(self):

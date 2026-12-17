@@ -195,6 +195,32 @@ def gate(repo, findings, cap):
     size = editable_bytes(repo)
     if size > cap:
         problems.append(f'size {size} bytes is over the {cap} byte cap; remove as much as you add')
+    if any(path.startswith('skills/') for _, path in changed):
+        skills_dir = plugin_root(repo) / 'skills'
+        if skills_dir.is_dir():
+            # proposed(antigravity, 2026-12-17): anti-bloat gate rejecting skill collisions, unreferenced refs, or oversized files >20KB
+            scripts_dir = str(PLUGIN / 'scripts')
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import env_audit  # noqa: E402
+            vault_cat = vault_root() / 'skills.json'
+            audit = env_audit.audit_skills(
+                skills_dir,
+                catalog_path=vault_cat if vault_cat.is_file() else (repo / '.missing-skills.json'),
+                config_path=plugin_root(repo) / 'evolve' / 'config.json',
+            )
+            for col in audit.get('collisions', []):
+                problems.append(f"skill catalog collision: {col.get('detail', col)}")
+            for ref in audit.get('unreferenced_references', []):
+                problems.append(f"skills/{ref['path']}: unreferenced reference file")
+            for brk in audit.get('broken_links', []):
+                problems.append(f"skills/{brk['file']}: broken link {brk['target']}")
+            for slop in audit.get('slop_findings', []):
+                if slop.get('category') == 'oversized_file':
+                    problems.append(f"skills/{slop['file']}: oversized file ({slop['sample']})")
+            for sk in audit.get('skills', []):
+                if sk.get('over_body_limit'):
+                    problems.append(f"skills/{sk['name']}/SKILL.md: body over {env_audit.SKILL_BODY_LIMIT}B")
     return problems
 
 
@@ -559,8 +585,20 @@ def ratchet_gate(work, folder, why):
     kernel.write_text(ratchet.build_kernel(Path(work) / 'CORE.md', ratchet.vault_root() / 'rules' / 'owner.md'), encoding='utf-8')
     cand_skills = plugin_root(work) / 'skills' if (touches_skills and score_skills and (plugin_root(work) / 'skills').is_dir()) else None
     base_skills = PLUGIN / 'skills' if (cand_skills is not None and (PLUGIN / 'skills').is_dir()) else None
-    base = ratchet.run_suite(ratchet.KERNEL, 'vault', folder / 'ratchet-base', trials=2, skills_dir=base_skills)
-    cand = ratchet.run_suite(kernel, 'vault', folder / 'ratchet-cand', trials=2, skills_dir=cand_skills)
+    env_holdout = os.environ.get('FLEET_HOLDOUT_EVALS')
+    if env_holdout:
+        holdout_cand = Path(env_holdout).expanduser()
+        holdout_dir = holdout_cand if holdout_cand.is_dir() else None
+    else:
+        holdout_cand = ratchet.vault_root() / 'holdout-evals'
+        holdout_dir = holdout_cand if holdout_cand.is_dir() else None
+    base_kwargs = {'trials': 2, 'skills_dir': base_skills}
+    cand_kwargs = {'trials': 2, 'skills_dir': cand_skills}
+    if holdout_dir is not None:
+        base_kwargs['holdout_dir'] = holdout_dir
+        cand_kwargs['holdout_dir'] = holdout_dir
+    base = ratchet.run_suite(ratchet.KERNEL, 'vault', folder / 'ratchet-base', **base_kwargs)
+    cand = ratchet.run_suite(kernel, 'vault', folder / 'ratchet-cand', **cand_kwargs)
     verdict = ratchet.compare(base, cand)
     what = 'evolve ' + ('CORE.md + skills' if (touches_kernel and touches_skills) else 'skills' if touches_skills else 'CORE.md')
     ratchet.log(verdict, why, what)

@@ -43,23 +43,23 @@ Deliver the end state the owner wants, proven by deterministic checks that could
 2. **Capability.** Load the domain skill and at most two supporting skills (`references/routing.md`). Domain skills own content and domain checks; this skill owns the bar, proof, review, and completion criteria.
 3. **Work in the environment.** Build in the repository on a local branch (or keep backup copies outside git). Before writing throwaway verification scripts, check `fleet forge search` for a promoted local tool/verifier; if a check will recur across tasks, forge it once (`tool-forge`) so every future session inherits it. When a fix fails twice on a shared premise, test that premise directly before trying again; call a step blocked only after three genuinely different routes fail, and log persistent friction or tool bugs via `feedback_record` / `fleet feedback record`.
 4. **Verify by using it** as the owner will (`references/kinds.md`). For high-risk or irreversible changes (`action_tier: reversible|irreversible`, auth, schema, payments, deploys), **flag, never clear**: deterministic Layer 1 verifiers must pass first, and risk signals stay visible in the report rather than being silently waived. Mark each condition met with observed output or `not verified` with the blocker.
-5. **Review.** Give one fresh-context reviewer the bar, paths, and run commands—never your reasoning (`references/helpers.md`). Skip only for single-file changes with zero user-visible surface where a previously failing check now passes. Reproduce findings first; fix valid high/medium issues belonging to this work and re-run step 4. Re-review only after fixing a high-severity defect (max 3 rounds).
+5. **Dual-Axis Review & Merge Danger.** Classify Merge Danger (`1-way`/`2-way` x blast radius) and run fresh-context `code-review` (parallel Standards + Spec subagents) with only the bar, paths, and run commands (`references/helpers.md`). Skip only for single-file changes with zero user-visible surface where a failing check now passes. Reproduce findings first, fix valid issues, and re-verify (max 3 rounds).
 6. **Done.** Claim completion only when:
-   - every condition has post-final-edit proof, or is explicitly marked `not verified` / `not done` with cause;
+   - every condition has post-final-edit proof, or is marked `not verified` / `not done` with cause;
    - the request, reread word for word, is covered, and anything cut, shrunk, stubbed, or swapped is listed under "Changed from the ask";
    - the deliverable sits in its real target path and was observed there;
    - zero placeholders, stubs, or invented facts remain (owner-only facts sit in "Needs from you");
    - live systems were verified on the real running target (health URL, status, logs);
-   - anything left open is a real blocker, owner-only fact, or owner go-ahead.
-7. **Report**, using the format below, then run Reflect (`memory-and-improvement`) and log any harness/tool friction via `feedback_record` (`fleet feedback record`).
+   - anything open is a real blocker, owner-only fact, or go-ahead.
+7. **Report & Anti-Bloat Retro**, using the format below, then run Reflect (`memory-and-improvement`) + `retro` / `fleet signals retro` (mechanical check > standard > delete no-op prose), and log friction via `feedback_record` (`fleet feedback record`).
 
 ## Ask first, and what is free
 
-**Ask first** (specific consent in chat required): spending money or paid credits beyond a stated limit; pushing, merging to default branches, deploying, publishing, posting, or sending data off-machine; creating accounts, accepting terms, entering credentials/tokens, or changing account/security/system settings; destructive/unrecoverable deletes or overwrites outside backups; signalling/restarting live services or processes you did not start; using an existing browser profile you did not create. Host-forbidden actions (passwords, fund transfers) go to the owner with exact instructions.
+**Ask first** (consent in chat required): spending money or paid credits past a limit; pushing, merging to default branches, deploying, publishing, posting, or sending data off-machine; creating accounts, accepting terms, entering tokens/credentials, or changing account/security/system settings; destructive deletes/overwrites without backups; signalling/restarting live services or processes you did not start; using an existing browser profile you did not create. Host-forbidden actions (passwords, transfers) go to the owner with exact steps.
 
 A go-ahead pauses only that dependent step: prepare the exact command/payload under "Needs from you" and finish everything else. Record external side effects when executed.
 
-**Free without asking:** reading files; local branches/commits; builds, tests, and local ephemeral-port servers; read-only helpers; host-installed CLI tools and `fleet forge`; installing a tool that does the job better, after reading its source and licence, isolated, then reporting it (owner, 2026-12-14: "The default should be to install it, if anything"). Put a pre-work question only if the answer changes what gets built, cannot be inferred from files/memory, and is costly to undo.
+**Free without asking:** reading files; local branches/commits; builds, tests, ephemeral-port servers; read-only helpers; host CLIs and `fleet forge`; installing a better tool after reading its source and licence, isolated, then reporting it (owner, 2026-12-14: "The default should be to install it, if anything"). Ask pre-work only if the answer changes what gets built, cannot be inferred, and is costly to undo.
 
 ## The report
 

@@ -35,15 +35,24 @@ sys.path.insert(0, str(PLUGIN / 'scripts'))
 from harness_runtime.core import state_dir, vault_root  # noqa: E402
 
 GOLDEN = PLUGIN / 'evals' / 'golden'
-MODEL = os.environ.get('RATCHET_MODEL', 'opencode-go/muse-ember-1.1-free')
-# proposed(mahoraga, 2026-12-12), for the owner's "keeping it deeper and not just expanding it willy-nilly": ceilings set
-# at the reset; lower them freely, raise them only on his word. Game presets are counted and shown, not capped.
-BUDGET = {'kernel_bytes': 6500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_bytes': 12500}
+MODEL = os.environ.get('RATCHET_MODEL', 'opencode-go/deepseek-v4.1-flash')
+# owner(2026-12-17): "Lets 100% go ahead with all of those" — enforce core_bytes separately from owner_bytes so owner rules growth never breaks guard/ratchet
+BUDGET = {'core_bytes': 3500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_core_bytes': 9500}
 KERNEL = Path.home() / '.agents' / 'AGENTS.md'
 
 
 def _bytes(text: str) -> int:
     return len(text.encode('utf-8'))
+
+
+def _extract_core_text(kernel_text: str) -> str:
+    """Return the CORE.md portion of a built kernel (or the whole text if no owner section marker exists)."""
+    stripped = re.sub(r'\A<!-- Built by fleet setup from CORE\.md and [^\n]+ -->\n+', '', kernel_text)
+    match = re.search(r'(?m)^## Owner rules\b', stripped)
+    if match:
+        core = stripped[:match.start()].rstrip('\n')
+        return core + ('\n' if core else '')
+    return stripped
 
 
 def injected(cwd: Path) -> str:
@@ -95,13 +104,15 @@ def measure(kernel: Path = KERNEL, cwds=None) -> dict:
     owner_path = vault_owner if vault_owner.is_file() else config_root / 'unified-harness' / 'owner.md'
     core_bytes = _bytes(core_path.read_text(encoding='utf-8')) if core_path.is_file() else 0
     owner_bytes = _bytes(owner_path.read_text(encoding='utf-8')) if owner_path.is_file() else 0
+    always_on_core_bytes = core_bytes + worst
     report = {'kernel': str(kernel), 'kernel_bytes': _bytes(text), 'kernel_lines': text.count('\n'),
               'core_bytes': core_bytes, 'owner_bytes': owner_bytes,
               'injected_bytes': inj, 'opencode_injected_bytes': opencode, 'game_preset_bytes': presets,
-              'always_on_bytes': _bytes(text) + worst, 'app_note_bytes': app_notes,
+              'always_on_bytes': _bytes(text) + worst, 'always_on_core_bytes': always_on_core_bytes,
+              'app_note_bytes': app_notes,
               'opencode_total_bytes': _bytes(text) + max(opencode.values() or [0]) + opencode_notes, 'budget': BUDGET}
-    report['over'] = [k for k, v in (('kernel_bytes', report['kernel_bytes']), ('kernel_lines', report['kernel_lines']),
-                                     ('injected_bytes', worst), ('always_on_bytes', report['always_on_bytes'])) if v > BUDGET[k]]
+    report['over'] = [k for k, v in (('core_bytes', core_bytes), ('kernel_lines', report['kernel_lines']),
+                                     ('injected_bytes', worst), ('always_on_core_bytes', always_on_core_bytes)) if v > BUDGET[k]]
     return report
 
 
@@ -346,7 +357,8 @@ def run_suite(kernel: Path, mode: str, out: Path, trials=1, model=MODEL, names=N
     results.sort(key=lambda r: (r['task'], r['trial']))
     kernel_text = kernel.read_text(encoding='utf-8')
     manifest = eval_manifest(GOLDEN, holdout_dir=holdout)
-    summary = {'kernel': str(kernel), 'kernel_bytes': _bytes(kernel_text), 'kernel_text': kernel_text, 'context': mode,
+    summary = {'kernel': str(kernel), 'kernel_bytes': _bytes(kernel_text), 'kernel_text': kernel_text,
+               'core_bytes': _bytes(_extract_core_text(kernel_text)), 'context': mode,
                'model': model, 'trials': trials, 'eval_manifest_sha256': manifest['sha256'], 'results': results}
     (out / 'result.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
     return summary
@@ -810,8 +822,13 @@ def compare(base: dict, cand: dict) -> dict:
         per_b, per_c = _tokens_per_run(base), _tokens_per_run(cand)
         if per_b and per_c and per_c > per_b * 1.5:
             reasons.append(f'tokens per run rose {per_b:.0f} -> {per_c:.0f} (over 1.5x)')
-    if cand_bytes > BUDGET['kernel_bytes']:
-        reasons.append(f'kernel {cand_bytes} bytes > {BUDGET["kernel_bytes"]}')
+    raw_cand_core = cand.get('core_bytes')
+    if isinstance(raw_cand_core, int) and not isinstance(raw_cand_core, bool) and 0 <= raw_cand_core <= cand_bytes:
+        cand_core_bytes = raw_cand_core
+    else:
+        cand_core_bytes = _bytes(_extract_core_text(cand_text))
+    if cand_core_bytes > BUDGET['core_bytes']:
+        reasons.append(f'core {cand_core_bytes} bytes > {BUDGET["core_bytes"]}')
     if cand_text.count('\n') > BUDGET['kernel_lines']:
         reasons.append(f'kernel {cand_text.count(chr(10))} lines > {BUDGET["kernel_lines"]}')
     return {'keep': not reasons, 'reasons': reasons, 'wins': wins, 'losses': losses,
@@ -891,7 +908,7 @@ def main(argv=None) -> int:
         print(json.dumps(report, indent=1) if args.json else
               f"kernel {report['kernel_bytes']} bytes (core {report['core_bytes']}B + owner {report['owner_bytes']}B) / {report['kernel_lines']} lines; injected up to "
               f"{max(list(report['injected_bytes'].values()) + list(report['opencode_injected_bytes'].values()))} bytes; "
-              f"always-on {report['always_on_bytes']} bytes; "
+              f"always-on {report['always_on_bytes']} bytes (core+inj {report['always_on_core_bytes']}B); "
               + (f"game presets add up to {max(report['game_preset_bytes'].values())} bytes in their own folders; " if report['game_preset_bytes'] else '')
               + f"OpenCode loads {report['opencode_total_bytes']} bytes with its app notes; "
               + ('over budget: ' + ', '.join(report['over']) if report['over'] else 'within budget'))

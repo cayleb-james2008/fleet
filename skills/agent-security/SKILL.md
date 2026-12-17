@@ -19,18 +19,18 @@ Read every file in `references/codeguard/` whose boundary the task touches.
 
 | Boundary | Files |
 |---|---|
-| Untrusted input, injection, prototype pollution | `input-validation-injection` |
-| APIs, SSRF, rate limits | `api-web-services` |
-| Browser sinks, XSS, CSP, CSRF, CORS, client secrets | `client-side-web-security` |
-| Uploads, paths, archives | `file-handling-and-uploads` |
-| XML, deserialisation | `xml-and-serialization` |
-| Login, MFA, OAuth, tokens | `authentication-mfa`, `session-management-and-cookies` |
-| Access checks, IDOR, mass assignment | `authorization-access-control` |
-| Secrets, crypto, TLS, certificates | `hardcoded-credentials`, `crypto-algorithms`, `additional-cryptography`, `digital-certificates` |
-| Data, privacy, logs | `data-storage`, `privacy-data-protection`, `logging` |
-| Dependencies, CI, containers, infrastructure | `supply-chain-security`, `devops-ci-cd-containers`, `iac-security` |
-| MCP servers and clients | `mcp-security` |
-| Languages and platforms | `framework-and-languages`, `write-memory-safe-systems-code`, `mobile-apps`, `firmware-security` |
+| Untrusted input, injection, prototype pollution | `references/codeguard/input-validation-injection.md` |
+| APIs, SSRF, rate limits | `references/codeguard/api-web-services.md` |
+| Browser sinks, XSS, CSP, CSRF, CORS, client secrets | `references/codeguard/client-side-web-security.md` |
+| Uploads, paths, archives | `references/codeguard/file-handling-and-uploads.md` |
+| XML, deserialisation | `references/codeguard/xml-and-serialization.md` |
+| Login, MFA, OAuth, tokens | `references/codeguard/authentication-mfa.md`, `references/codeguard/session-management-and-cookies.md` |
+| Access checks, IDOR, mass assignment | `references/codeguard/authorization-access-control.md` |
+| Secrets, crypto, TLS, certificates | `references/codeguard/hardcoded-credentials.md`, `references/codeguard/crypto-algorithms.md`, `references/codeguard/additional-cryptography.md`, `references/codeguard/digital-certificates.md` |
+| Data, privacy, logs | `references/codeguard/data-storage.md`, `references/codeguard/privacy-data-protection.md`, `references/codeguard/logging.md` |
+| Dependencies, CI, containers, infrastructure | `references/codeguard/supply-chain-security.md`, `references/codeguard/devops-ci-cd-containers.md`, `references/codeguard/iac-security.md` |
+| MCP servers and clients | `references/codeguard/mcp-security.md` |
+| Languages and platforms | `references/codeguard/framework-and-languages.md`, `references/codeguard/write-memory-safe-systems-code.md`, `references/codeguard/mobile-apps.md`, `references/codeguard/firmware-security.md` |
 
 CodeGuard 2.0 dropped its Kubernetes reference; if cluster manifests or RBAC are in scope, review them separately and say so in the report.
 

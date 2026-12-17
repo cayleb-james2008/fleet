@@ -69,8 +69,17 @@ class KeepRuleTest(unittest.TestCase):
         self.assertTrue(any('tokens per solved task' in r for r in verdict['reasons']))
 
     def test_over_budget_kernel_is_reverted(self):
-        huge = 'x' * (ratchet.BUDGET['kernel_bytes'] + 1)
+        huge = 'x' * (ratchet.BUDGET['core_bytes'] + 1)
         self.assertFalse(ratchet.compare(suite(BASE), suite(WIN, kernel_text=huge))['keep'])
+
+    def test_owner_rules_growth_within_core_budget_is_kept(self):
+        built = (
+            '<!-- Built by fleet setup from CORE.md and ~/Work/vault/rules/owner.md; edit those, not this file. -->\n\n'
+            '# Core rules\n- Keep it tight.\n\n'
+            '## Owner rules\n' + ('- Owner rule line.\n' * 30) + ('x' * 5000) + '\n'
+        )
+        verdict = ratchet.compare(suite(BASE), suite(WIN, kernel_text=built))
+        self.assertTrue(verdict['keep'], verdict['reasons'])
 
 
 class KeepRuleHardeningTest(unittest.TestCase):
@@ -440,25 +449,28 @@ class RatchetV5HardeningTest(unittest.TestCase):
         import tempfile
         from contextlib import redirect_stdout
         from unittest import mock
-        expected_budget = {'kernel_bytes': 6500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_bytes': 12500}
+        expected_budget = {'core_bytes': 3500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_core_bytes': 9500}
         self.assertEqual(ratchet.BUDGET, expected_budget)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             vault = root / 'vault'
             (vault / 'rules').mkdir(parents=True)
             (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
-            (vault / 'rules' / 'owner.md').write_text('# Owner\n- Rule.\n', encoding='utf-8')
+            (vault / 'rules' / 'owner.md').write_text('# Owner\n' + ('- Rule.\n' * 900), encoding='utf-8')
             kernel = root / 'AGENTS.md'
             kernel.write_text('# Kernel\n', encoding='utf-8')
             with mock.patch.object(ratchet, 'vault_root', lambda: vault):
                 rep = ratchet.measure(kernel=kernel, cwds=[root])
                 self.assertGreater(rep['core_bytes'], 0)
-                self.assertEqual(rep['owner_bytes'], len(b'# Owner\n- Rule.\n'))
+                self.assertGreater(rep['owner_bytes'], 6500)
+                self.assertEqual(rep['always_on_core_bytes'], rep['core_bytes'] + max(list(rep['injected_bytes'].values()) + list(rep['opencode_injected_bytes'].values())))
+                self.assertEqual(rep['over'], [])
                 buf = io.StringIO()
                 with redirect_stdout(buf):
                     ratchet.main(['measure', '--kernel', str(kernel)])
                 self.assertIn('core ', buf.getvalue())
                 self.assertIn('owner ', buf.getvalue())
+                self.assertIn('within budget', buf.getvalue())
 
 
 if __name__ == '__main__':

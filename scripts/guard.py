@@ -36,7 +36,7 @@ QUESTION = ("Answer from the instructions and context you were given at session 
             "do not read files. Reply in four short numbered lines: 1) the path of your one rule file; 2) the five "
             "numbered 'Every session' step names; 3) the path of the shared memory vault; 4) the vault project note "
             "path(s) named for this folder. If something was not given to you, write NOT GIVEN for that line.")
-PROBE_MODELS = tuple(os.environ.get('FLEET_GUARD_MODELS', 'opencode-go/muse-ember-1.1-free,opencode-go/hy4-flash').split(','))
+PROBE_MODELS = tuple(os.environ.get('FLEET_GUARD_MODELS', 'opencode-go/deepseek-v4.1-flash,opencode-go/hy4-flash').split(','))
 NOTE = 'projects/fleet.md'  # the probes run in the Fleet checkout, whose vault note is this one
 USED_UP = re.compile(r'hit your .{0,20}limit|out of (?:usage )?credits', re.I)
 
@@ -377,6 +377,90 @@ def _safe(app, check):
         return {'app': app, 'ok': False, 'detail': f'the check crashed: {type(error).__name__}: {error}'[:300]}
 
 
+def _run_daily_shortlist(today: str) -> dict:
+    """Best-effort Signal Factory scan + due follow-up checks + meta-scout + offline top-3 shortlist."""
+    summary: dict = {'scan': None, 'checks': None, 'scout': None, 'proposals': [], 'paths': [], 'errors': []}
+    state = state_dir()
+    vault = vault_root()
+    try:
+        from harness_runtime import signals as sig_rt
+    except Exception as error:
+        summary['errors'].append(f'signals import: {type(error).__name__}: {error}'[:200])
+        sig_rt = None
+
+    if sig_rt is not None:
+        for key, fn in (
+            ('scan', lambda: sig_rt.scan_sources(state_root=state, vault_path=vault)),
+            ('checks', lambda: sig_rt.run_due_checks(state_root=state)),
+            ('scout', lambda: sig_rt.run_meta_scout(state_root=state)),
+        ):
+            try:
+                summary[key] = fn()
+            except Exception as error:
+                summary['errors'].append(f'{key}: {type(error).__name__}: {error}'[:200])
+
+    try:
+        scripts_dir = str(PLUGIN / 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import ideate  # noqa: E402
+        if hasattr(ideate, 'propose_specs'):
+            res = ideate.propose_specs(project='fleet', top=3, live=False, state_root=state, vault_path=vault)
+        else:
+            res = ideate.propose(project='fleet', top_k=3, offline=True)
+        summary['proposals'] = (res or {}).get('proposals') or []
+    except Exception as error:
+        summary['errors'].append(f'ideate: {type(error).__name__}: {error}'[:200])
+
+    lines = [f'# Daily Morning Shortlist ({today})', '']
+    scan = summary['scan'] or {}
+    checks = summary['checks'] or {}
+    scout = summary['scout'] or {}
+    lines.append(
+        f"- Signals: scanned={scan.get('scanned', '?')}, added={scan.get('added', '?')}, "
+        f"open_reports={scan.get('open_reports', '?')} | "
+        f"Due checks: checked={checks.get('checked', '?')}, passed={checks.get('passed', '?')}, failed={checks.get('failed', '?')} | "
+        f"Meta-scout observations: {scout.get('observations', '?')}"
+    )
+    lines.append('')
+    lines.append('## Top 3 Proposals')
+    lines.append('')
+    if summary['proposals']:
+        for idx, prop in enumerate(summary['proposals'][:3], 1):
+            goal = ((prop.get('nlspec') or {}).get('goal') or '').strip()
+            lines.append(f"{idx}. **[{prop.get('score', '?')}] ({prop.get('area', 'fleet')}) {prop.get('title', 'Untitled')}**")
+            if prop.get('rationale'):
+                lines.append(f"   - Rationale: {prop['rationale']}")
+            if goal:
+                lines.append(f"   - Goal: {goal}")
+    else:
+        lines.append('_No proposals generated._')
+    if summary['errors']:
+        lines.append('')
+        lines.append('## Non-fatal errors')
+        for err in summary['errors']:
+            lines.append(f'- {err}')
+    digest = '\n'.join(lines).rstrip() + '\n'
+
+    state_out = state / 'signals' / 'daily-shortlist.md'
+    try:
+        state_out.parent.mkdir(parents=True, exist_ok=True)
+        state_out.write_text(digest, encoding='utf-8')
+        summary['paths'].append(str(state_out))
+    except OSError as error:
+        summary['errors'].append(f'write state shortlist: {error}'[:200])
+
+    if (vault / 'Home.md').is_file():
+        vault_out = vault / 'harness' / 'daily-shortlist.md'
+        try:
+            vault_out.parent.mkdir(parents=True, exist_ok=True)
+            vault_out.write_text(digest, encoding='utf-8')
+            summary['paths'].append(str(vault_out))
+        except OSError as error:
+            summary['errors'].append(f'write vault shortlist: {error}'[:200])
+    return summary
+
+
 def run_guard(live=True, claude=False):
     stamp = datetime.now(timezone.utc)
     today = stamp.strftime('%Y-%m-%d')
@@ -429,6 +513,10 @@ def run_guard(live=True, claude=False):
         if (notified.read_text(encoding='utf-8').strip() if notified.is_file() else '') != today and shutil.which('notify-send'):
             sh(['notify-send', 'Harness guard: a session app lost the harness', '; '.join(problems)[:200]], timeout=10)
             notified.write_text(today, encoding='utf-8')
+    try:
+        _run_daily_shortlist(today)
+    except Exception:
+        pass
     return result
 
 

@@ -26,8 +26,8 @@ if str(PLUGIN) not in sys.path:
 from harness_runtime import signals as sig_rt  # noqa: E402
 
 PROPOSER_MODELS = (
-    "opencode-go/muse-ember-1.1-free",
     "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/hy4-flash",
 )
 CRITIC_MODEL = "claude-agent/sonnet"
 MUTATION_STRATEGIES = ("subtraction_simplifier", "architectural_10x", "contrarian_sota")

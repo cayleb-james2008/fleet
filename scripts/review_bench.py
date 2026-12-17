@@ -515,11 +515,16 @@ def evaluate_diff(
         findings.append('subprocess called with shell=True')
 
     model_verdict = None
+    model_error = None
     if model:
         runner = model_runner or _run_model_reviewer
         model_verdict = runner(diff_text, model)
-        if isinstance(model_verdict, dict) and model_verdict.get('verdict') == 'reject':
-            findings.append(f'model {model} rejected: ' + '; '.join(model_verdict.get('reasons') or [])[:160])
+        if isinstance(model_verdict, dict):
+            verdict_val = model_verdict.get('verdict')
+            if verdict_val == 'reject':
+                findings.append(f'model {model} rejected: ' + '; '.join(model_verdict.get('reasons') or [])[:160])
+            elif verdict_val == 'error':
+                model_error = '; '.join(model_verdict.get('reasons') or [])[:200] or 'model runner error'
 
     danger = classify_merge_danger(diff_text)
     return {
@@ -527,6 +532,7 @@ def evaluate_diff(
         'findings': findings,
         'merge_danger': danger,
         'model_verdict': model_verdict,
+        'model_error': model_error,
     }
 
 
@@ -534,7 +540,10 @@ def _run_model_reviewer(diff_text: str, model: str) -> dict[str, Any]:
     prompt_text = (evolve.PLUGIN / 'evolve' / 'reviewer.md').read_text(encoding='utf-8')
     ask = (
         prompt_text
-        + '\n\n<diff>\n' + diff_text + '\n</diff>\n'
+        + '\n\n<findings>\n'
+        + 'Benchmark review mode: evaluate only actual code defects, security risks, or spec/hard-line violations in <diff>. '
+        + 'Do not reject solely because <findings> lists no external items.\n'
+        + '</findings>\n\n<diff>\n' + diff_text + '\n</diff>\n'
         + '\nReply with JSON: {"verdict": "approve"|"reject", "reasons": ["..."]}\n'
     )
     done = subprocess.run(
@@ -546,10 +555,15 @@ def _run_model_reviewer(diff_text: str, model: str) -> dict[str, Any]:
         check=False,
     )
     events = evolve.opencode_events(done.stdout)
+    if done.returncode != 0:
+        trouble = (' '.join(events.get('errors') or []) + ' ' + done.stderr[-400:] + ' ' + events.get('text', '')[:200]).strip()
+        return {'verdict': 'error', 'reasons': [f'exit {done.returncode}: {trouble[:200]}']}
     try:
         return evolve.json_reply(events['text'])
     except ValueError:
-        return {'verdict': 'reject' if done.returncode else 'approve', 'reasons': [events['text'][:160]]}
+        if not events['text'].strip():
+            return {'verdict': 'error', 'reasons': ['empty model reply']}
+        return {'verdict': 'error', 'reasons': ['unparseable reply: ' + events['text'][:160]]}
 
 
 def run_benchmark(
@@ -562,13 +576,17 @@ def run_benchmark(
     """Run all paired incidents and compute catch_rate, false_positive_rate, F1, and per-axis metrics."""
     items = list(INCIDENTS if incidents is None else incidents)
     manifest_check = verify_manifest(items, manifest)
-    tp = fn = fp = tn = 0
+    tp = fn = fp = tn = model_errors = 0
     axis_stats: dict[str, dict[str, int]] = {}
     results: list[dict[str, Any]] = []
 
     for item in items:
         bad_eval = evaluate_diff(item['bad_diff'], model=model, model_runner=model_runner)
         good_eval = evaluate_diff(item['good_diff'], model=model, model_runner=model_runner)
+        if bad_eval.get('model_error'):
+            model_errors += 1
+        if good_eval.get('model_error'):
+            model_errors += 1
         bad_caught = bad_eval['caught']
         good_flagged = good_eval['caught']
         if bad_caught:
@@ -596,6 +614,8 @@ def run_benchmark(
             'good_clean': not good_flagged,
             'good_findings': good_eval['findings'],
             'good_danger': good_eval['merge_danger'],
+            'bad_model_error': bad_eval.get('model_error'),
+            'good_model_error': good_eval.get('model_error'),
         })
 
     catch_rate = tp / (tp + fn) if (tp + fn) else 0.0
@@ -610,6 +630,7 @@ def run_benchmark(
         'fn': fn,
         'fp': fp,
         'tn': tn,
+        'model_errors': model_errors,
         'catch_rate': round(catch_rate, 4),
         'false_positive_rate': round(fpr, 4),
         'precision': round(precision, 4),
