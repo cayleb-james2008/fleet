@@ -586,6 +586,34 @@ class SyncIntegrationTests(unittest.TestCase):
         self.assertEqual(len(files), 1)
         self.assertIn("upgrades-844x390", files[0].name)
 
+    def test_active_archived_session_stays_visible_with_transcript_until_idle(self):
+        arch_busy = sess("ses_archbusy1", updated=NOW - 1000, busy=NOW - 1000, archived=True, agent="general", title="Ember Run")
+        msgs_busy = [
+            user_msg("u1", NOW - 2000, "Fix it"),
+            asst_msg("a1", NOW - 1000, tools=(("read", {"path": "/tmp/foo.py"}, "running"),)),
+        ]
+        sync.sync_once(FakeFetcher([arch_busy], {"ses_archbusy1": msgs_busy}), self.root, now_ms=NOW, state=self.state)
+        members_path = self.root / "brain" / "ses_archbusy1" / ".system_generated" / "swarm" / "members.json"
+        tr_path = self.root / "brain" / "ses_archbusy1" / ".system_generated" / "logs" / "transcript.jsonl"
+        self.assertTrue(members_path.exists())
+        self.assertTrue(tr_path.exists())
+        members = json.loads(members_path.read_text())["members"]
+        self.assertFalse(members["general"]["killed"])
+        self.assertEqual(members["general"]["phase"], "RUNNING")
+        self.assertEqual(members["general"]["wake_mode"], "working")
+
+        # Once the archived session goes idle, it transitions cleanly to killed/WAITING
+        arch_done = sess("ses_archbusy1", updated=NOW + 1000, busy=NOW - 1000, idle=NOW + 1000, archived=True, agent="general", title="Ember Run")
+        msgs_done = [
+            user_msg("u1", NOW - 2000, "Fix it"),
+            asst_msg("a1", NOW + 1000, completed=NOW + 1000, finish="stop", text="All done"),
+        ]
+        sync.sync_once(FakeFetcher([arch_done], {"ses_archbusy1": msgs_done}), self.root, now_ms=NOW + 1000, state=self.state)
+        self.assertFalse(members_path.exists() and json.loads(members_path.read_text())["members"] == {})
+        if members_path.exists():
+            members_after = json.loads(members_path.read_text())["members"]
+            self.assertTrue(members_after["general"]["killed"])
+
 
 if __name__ == "__main__":
     unittest.main()

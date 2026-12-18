@@ -469,7 +469,7 @@ export function createFleetHandlers({
     const now = Date.now();
     const hit = !includeRaw ? swarmPayloadCache.get(cacheKey) || swarmPayloadCache.get(convKey) : null;
     if (hit) {
-      const fp = computeSwarmFingerprint(hit.appData, hit.swarm);
+      const fp = computeSwarmFingerprint(hit.appData, hit.swarm, appDataDirs);
       if (fp) {
         const candidateEtag = `${hit.swarm}|${hit.member || ''}|${fp.etag}`;
         if (candidateEtag === hit.fullEtag) {
@@ -497,7 +497,7 @@ export function createFleetHandlers({
     }
 
     if (hit && hit.appData === res.appData && hit.swarm === res.swarm) {
-      const fp = computeSwarmFingerprint(res.appData, res.swarm);
+      const fp = computeSwarmFingerprint(res.appData, res.swarm, appDataDirs);
       if (fp && `${res.swarm}|${res.member || ''}|${fp.etag}` === hit.fullEtag) {
         hit.checkedAt = now;
         if (query.etag && query.etag === hit.fullEtag) return hit.unchangedPacked;
@@ -505,7 +505,7 @@ export function createFleetHandlers({
       }
     }
 
-    const snap = buildSwarmSnapshot(res.appData, res.swarm, { includeRaw });
+    const snap = buildSwarmSnapshot(res.appData, res.swarm, { includeRaw, appDataDirs });
     if (!snap) {
       return pack(
         maskClientPaths({
@@ -607,6 +607,7 @@ export function createFleetHandlers({
   }
 
   function collectWatchPaths(appData, swarmId) {
+    const appDataDirs = getAppDirs();
     const swDir = join(appData, 'brain', swarmId, '.system_generated', 'swarm');
     const paths = [];
     if (existsSync(swDir)) paths.push(swDir);
@@ -614,17 +615,24 @@ export function createFleetHandlers({
       const p = join(swDir, f);
       if (existsSync(p)) paths.push(p);
     }
-    const roster = getSwarmRoster ? getSwarmRoster(appData, swarmId) : null;
+    for (const d of appDataDirs) {
+      const runsDir = join(d, 'runs');
+      if (existsSync(runsDir)) paths.push(runsDir);
+    }
+    const subagentsDir = join(appData, 'brain', swarmId, '.system_generated', 'subagents');
+    if (existsSync(subagentsDir)) paths.push(subagentsDir);
+    const roster = getSwarmRoster ? getSwarmRoster(appData, swarmId, appDataDirs) : null;
     if (roster?.members && typeof roster.members === 'object') {
       for (const m of Object.values(roster.members)) {
         if (!m || typeof m !== 'object' || m.killed) continue;
         const cid = typeof m.conversation_id === 'string' ? m.conversation_id.trim() : '';
         if (!cid || !isValidSwarmId(cid)) continue;
-        const logsDir = join(appData, 'brain', cid, '.system_generated', 'logs');
+        const memberRoot = m._appData || appData;
+        const logsDir = join(memberRoot, 'brain', cid, '.system_generated', 'logs');
         const trPath = join(logsDir, 'transcript.jsonl');
         if (existsSync(trPath)) paths.push(trPath);
         else if (existsSync(logsDir)) paths.push(logsDir);
-        const viewDir = join(appData, 'brain', cid, 'swarm_view');
+        const viewDir = join(memberRoot, 'brain', cid, 'swarm_view');
         if (existsSync(viewDir)) paths.push(viewDir);
       }
     }
@@ -633,7 +641,7 @@ export function createFleetHandlers({
 
   function notifySwarmWatcher(entry, force = false) {
     if (!entry || entry.waiters.size === 0) return;
-    const fp = computeSwarmFingerprint(entry.appData, entry.swarmId);
+    const fp = computeSwarmFingerprint(entry.appData, entry.swarmId, getAppDirs());
     for (const waiter of [...entry.waiters]) {
       if (force || !fp) {
         waiter.wake();
@@ -788,6 +796,7 @@ export function createFleetHandlers({
     const evaluateNow = () => {
       const delta = buildSwarmDelta({
         appData: res.appData,
+        appDataDirs,
         conversationId: conv,
         since: parsed.since,
         prevEtag: parsed.etag,
@@ -797,6 +806,7 @@ export function createFleetHandlers({
 
     const initialDelta = buildSwarmDelta({
       appData: res.appData,
+      appDataDirs,
       conversationId: conv,
       since: parsed.since,
       prevEtag: parsed.etag,
@@ -863,7 +873,7 @@ export function createFleetHandlers({
       if (!conv || conv === '.' || conv === '..' || !isValidSwarmId(conv)) return null;
       const resolved = resolveConversationSwarm(appDataDirs, conv);
       if (!resolved.swarm || !resolved.appData) return null;
-      const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
+      const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm, { appDataDirs });
       if (!snap) return null;
       const workspaces = (snap.members || [])
         .filter((m) => m && typeof m.workspace === 'string' && m.workspace.trim())
@@ -1010,7 +1020,7 @@ export function createFleetHandlers({
     if (!resolved.swarm || !resolved.appData) {
       return { status: 404, contentType: 'text/plain', body: 'not found' };
     }
-    const frame = resolveAllowedFrame(resolved.appData, resolved.swarm, targetPath);
+    const frame = resolveAllowedFrame(resolved.appData, resolved.swarm, targetPath, appDataDirs);
     if (!frame) {
       return { status: 404, contentType: 'text/plain', body: 'not found' };
     }
@@ -1887,7 +1897,7 @@ export function createFleetHandlers({
     if (!conv || !isValidSwarmId(conv)) return null;
     const res = resolveConversationSwarm(appDataDirs, conv);
     if (!res.swarm || !res.appData) return null;
-    const fp = computeSwarmFingerprint(res.appData, res.swarm);
+    const fp = computeSwarmFingerprint(res.appData, res.swarm, appDataDirs);
     return {
       conversationId: conv,
       appData: res.appData,
@@ -2160,7 +2170,7 @@ export function createFleetHandlers({
       try {
         const resolved = resolveConversationSwarm(appDataDirs, swarmId);
         if (resolved?.appData && resolved?.swarm) {
-          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
+          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm, { appDataDirs });
           if (snap) {
             if (!swarmTitle) swarmTitle = typeof snap.title === 'string' ? snap.title.slice(0, 240) : '';
             if (!goal) {
@@ -2211,7 +2221,7 @@ export function createFleetHandlers({
       try {
         const resolved = resolveConversationSwarm(getAppDirs(), swarmId);
         if (resolved?.appData && resolved?.swarm) {
-          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm);
+          const snap = buildSwarmSnapshot(resolved.appData, resolved.swarm, { appDataDirs });
           workspaceDir = snap?.plan?.repo || snap?.members?.find((m) => m.workspace)?.workspace || '';
         }
       } catch {}
@@ -2294,7 +2304,7 @@ export function createFleetHandlers({
 
   return {
     assets,
-    computeSwarmFingerprint,
+    computeSwarmFingerprint: (appData, swarmId) => computeSwarmFingerprint(appData, swarmId, getAppDirs()),
     getHealthPacked,
     getSwarmsPacked,
     getPortfolioPacked,

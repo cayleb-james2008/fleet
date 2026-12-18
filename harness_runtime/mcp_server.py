@@ -63,7 +63,7 @@ TOOLS = [
     tool('signals_check_due', 'Run pending post-ship follow-up checks whose due_at has passed; failed checks emit regression signals.', {}),
     tool('signals_ideate', 'Challenge an idea or mine proactive NLSpec proposals offline against vault context and inbox signals.', {'action': {'type': 'string', 'enum': ['challenge', 'propose']}, 'idea': STR, 'domain': STR, 'project': STR, 'top': {'type': 'integer', 'minimum': 1, 'maximum': 10}, 'to_inbox': {'type': 'boolean'}}, ('action',)),
     tool('opencode_agent_list', 'List installed OpenCode Fleet agents (architect, verifier, mahoraga, grader, general, explore) available alongside native subagents.', {}),
-    tool('opencode_agent_run', 'Run an OpenCode Fleet agent via opencode run; omit model to inherit the active session model.', {'agent': STR, 'prompt': PROMPT_STR, 'cwd': STR, 'model': STR, 'worktree': STR, 'session_id': STR, 'title': STR, 'auto': {'type': 'boolean'}, 'archived': {'type': 'boolean'}, 'standalone': {'type': 'boolean'}, 'timeout': {'type': 'integer', 'minimum': 10, 'maximum': 3600}}, ('agent', 'prompt')),
+    tool('opencode_agent_run', 'Run an OpenCode Fleet agent via opencode run; omit model to inherit the active session model.', {'agent': STR, 'prompt': PROMPT_STR, 'cwd': STR, 'model': STR, 'worktree': STR, 'session_id': STR, 'title': STR, 'parent_conversation_id': STR, 'auto': {'type': 'boolean'}, 'archived': {'type': 'boolean'}, 'standalone': {'type': 'boolean'}, 'timeout': {'type': 'integer', 'minimum': 10, 'maximum': 3600}}, ('agent', 'prompt')),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
@@ -285,6 +285,7 @@ def call_tool(root, name, args):
                 worktree=args.get('worktree'),
                 session_id=args.get('session_id'),
                 title=args.get('title'),
+                parent_conversation_id=args.get('parent_conversation_id'),
                 auto=args.get('auto', False),
                 archived=args.get('archived', False),
                 standalone=args.get('standalone', False),

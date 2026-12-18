@@ -155,16 +155,19 @@ function execFileAsync(cmd, args, { timeout = DOCTOR_TIMEOUT_MS, env = process.e
   });
 }
 
-function buildExecEnv(paths) {
-  return {
+function buildExecEnv(paths, { omitDefaultHarnessHome = false } = {}) {
+  const next = {
     ...process.env,
     HOME: paths.home,
-    HARNESS_HOME: paths.home,
     UNIFIED_HARNESS_ROOT: paths.unifiedRoot,
     HARNESS_CONTEXT_DIR: paths.contextDir,
     H2_HOME: paths.home,
     H2_ROOT: paths.h2Root,
   };
+  if (!omitDefaultHarnessHome || process.env.HARNESS_HOME) {
+    next.HARNESS_HOME = process.env.HARNESS_HOME || paths.home;
+  }
+  return next;
 }
 
 function countSkillsInDir(dirPath) {
@@ -218,9 +221,10 @@ async function runDoctorSnapshot(paths, opts = {}) {
 
   if (integrated) {
     const statusScript = join(FLEET_ROOT, 'scripts', 'status.py');
+    const statusEnv = buildExecEnv(paths, { omitDefaultHarnessHome: true });
     const stRes = await execFileAsync('python3', [statusScript, '--json'], {
       timeout: DOCTOR_TIMEOUT_MS,
-      env,
+      env: statusEnv,
       allowExitOneJson: true,
     });
     if (stRes.ok && stRes.stdout.trim()) {

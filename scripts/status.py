@@ -126,6 +126,11 @@ def checks():
     home = Path.home()
     where = install.locations(home)
     want = version(PLUGIN / 'plugin.json')
+    src = PLUGIN
+    if not (PLUGIN / '.git').exists():
+        checkout = installed_checkout()
+        if checkout is not None and version(checkout / 'plugin.json') == want:
+            src = checkout
     core = read(PLUGIN / 'CORE.md').rstrip('\n')
     skills = sorted(p.name for p in (PLUGIN / 'skills').iterdir() if (p / 'SKILL.md').is_file())
     present = {app: bool(shutil.which(BINARY[app]) or where[app].is_dir()) for app in install.APPS}
@@ -155,14 +160,14 @@ def checks():
         yield 'opencode', None, 'not installed'
     else:
         links = [where['opencode'] / 'skills' / name for name in skills]
-        linked = all(link.resolve() == (PLUGIN / 'skills' / link.name).resolve() for link in links)
+        linked = all(link.resolve() == (src / 'skills' / link.name).resolve() for link in links)
         elsewhere = sorted({str(link.resolve().parent.parent) for link in links
-                            if link.is_symlink() and link.resolve() != (PLUGIN / 'skills' / link.name).resolve()})
+                            if link.is_symlink() and link.resolve() != (src / 'skills' / link.name).resolve()})
         agents_ok = all((where['opencode'] / 'agents' / a.name).resolve() == a.resolve()
-                        for a in sorted((PLUGIN / 'agents').glob('*.md')))
-        plugin_ok = (where['opencode'] / 'plugins' / 'fleet-opencode').resolve() == (PLUGIN / 'opencode-plugin').resolve() or \
-            (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve()
-        server = str(PLUGIN / 'harness.py') in ''.join(read(where['opencode'] / n) for n in ('opencode.json', 'opencode.jsonc'))
+                        for a in sorted((src / 'agents').glob('*.md')))
+        plugin_ok = (where['opencode'] / 'plugins' / 'fleet-opencode').resolve() == (src / 'opencode-plugin').resolve() or \
+            (where['opencode'] / 'plugins' / 'fleet.ts').resolve() == (src / 'hooks' / 'opencode-fleet.ts').resolve()
+        server = str(src / 'harness.py') in ''.join(read(where['opencode'] / n) for n in ('opencode.json', 'opencode.jsonc'))
         oc_ok = linked and agents_ok and plugin_ok and server
         oc_detail = (
             f'{len(skills)} skills, 2 agents, hooks + memory server set' if oc_ok else
@@ -236,14 +241,14 @@ def checks():
             hook_missing.append('antigravity')
     if present['claude']:
         enabled = json.loads(read(where['claude'] / 'settings.json') or '{}').get('enabledPlugins', {})
-        if (PLUGIN / 'hooks' / 'hooks.json').is_file() and enabled.get(install.PLUGIN_ID):
+        if (src / 'hooks' / 'hooks.json').is_file() and enabled.get(install.PLUGIN_ID):
             hook_wired.append('claude')
         else:
             hook_missing.append('claude')
     if present['opencode']:
         oc_plugins = where['opencode'] / 'plugins'
-        if (oc_plugins / 'fleet-opencode').resolve() == (PLUGIN / 'opencode-plugin').resolve() or \
-           (oc_plugins / 'fleet.ts').resolve() == (PLUGIN / 'hooks' / 'opencode-fleet.ts').resolve():
+        if (oc_plugins / 'fleet-opencode').resolve() == (src / 'opencode-plugin').resolve() or \
+           (oc_plugins / 'fleet.ts').resolve() == (src / 'hooks' / 'opencode-fleet.ts').resolve():
             hook_wired.append('opencode')
         else:
             hook_missing.append('opencode')

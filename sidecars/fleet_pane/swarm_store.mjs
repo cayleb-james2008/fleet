@@ -501,34 +501,362 @@ function extractStringField(line, key) {
   return line.slice(pos + 1, end);
 }
 
+function appendOpenCodeRoot(dirs) {
+  if (process.env.FLEET_DISABLE_OPENCODE_SWARM === '1') return dirs;
+  // OpenCode sessions and external opencode_agent runs are mirrored here.
+  const ocRoot = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'unified-agent-harness', 'opencode-swarm');
+  if ((existsSync(join(ocRoot, 'brain')) || existsSync(join(ocRoot, 'runs'))) && !dirs.includes(ocRoot)) {
+    dirs.push(ocRoot);
+  }
+  return dirs;
+}
+
 /** Locate Antigravity appData roots containing `brain/`. */
 export function findAppDataDirs(overrideAppDataDir = '') {
   if (overrideAppDataDir) {
-    return existsSync(join(overrideAppDataDir, 'brain')) ? [overrideAppDataDir] : [];
+    return existsSync(join(overrideAppDataDir, 'brain')) || existsSync(join(overrideAppDataDir, 'runs'))
+      ? [overrideAppDataDir]
+      : [];
   }
   const envOverride = process.env.FLEET_APP_DATA_DIR;
   if (envOverride) {
-    return existsSync(join(envOverride, 'brain')) ? [envOverride] : [];
+    return existsSync(join(envOverride, 'brain')) || existsSync(join(envOverride, 'runs')) ? [envOverride] : [];
   }
   const dataDir = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
   if (dataDir) {
-    if (existsSync(join(dataDir, 'brain'))) return [dataDir];
-    for (let d = dataDir; d !== dirname(d); d = dirname(d)) {
-      if (basename(d) !== 'sidecar_data') continue;
-      const appData = dirname(d);
-      return existsSync(join(appData, 'brain')) ? [appData] : [];
+    const dirs = [];
+    if (existsSync(join(dataDir, 'brain'))) {
+      dirs.push(dataDir);
+    } else {
+      for (let d = dataDir; d !== dirname(d); d = dirname(d)) {
+        if (basename(d) !== 'sidecar_data') continue;
+        const appData = dirname(d);
+        if (existsSync(join(appData, 'brain'))) dirs.push(appData);
+        break;
+      }
     }
-    return [];
+    return appendOpenCodeRoot(dirs);
   }
   const root = join(homedir(), '.gemini');
   const dirs = safeReaddir(root)
     .sort()
     .map((name) => join(root, name))
     .filter((c) => existsSync(join(c, 'brain')));
-  // OpenCode sessions are mirrored here by the Fleet plugin (hooks/opencode-swarm.mjs).
-  const ocRoot = join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'unified-agent-harness', 'opencode-swarm');
-  if (existsSync(join(ocRoot, 'brain'))) dirs.push(ocRoot);
-  return dirs;
+  return appendOpenCodeRoot(dirs);
+}
+
+const EXTERNAL_RUN_MAX_BYTES = 64 * 1024;
+const EXTERNAL_RUN_RETAIN_MS = 24 * 3600 * 1000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+export function loadExternalRuns(appDataDirs = [], now = Date.now()) {
+  const dirs = Array.isArray(appDataDirs) ? appDataDirs : appDataDirs ? [appDataDirs] : [];
+  const runs = [];
+  const keyParts = [];
+  const seenIds = new Set();
+
+  for (const appData of dirs) {
+    if (!appData || typeof appData !== 'string') continue;
+    const runsDir = join(appData, 'runs');
+    let runsLst;
+    try {
+      runsLst = lstatSync(runsDir);
+    } catch {
+      continue;
+    }
+    if (runsLst.isSymbolicLink() || !runsLst.isDirectory()) continue;
+    for (const file of safeReaddir(runsDir).sort()) {
+      if (!file.endsWith('.json') || file.startsWith('.')) continue;
+      const full = join(runsDir, file);
+      let fileLst;
+      try {
+        fileLst = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (fileLst.isSymbolicLink() || !fileLst.isFile()) continue;
+      const rd = readSmallCached(full, smallFileCache, EXTERNAL_RUN_MAX_BYTES);
+      if (!rd.text) continue;
+      let doc;
+      try {
+        doc = JSON.parse(stripJsonBom(rd.text));
+      } catch {
+        continue;
+      }
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) continue;
+      const runId = safeStr(doc.run_id).trim();
+      if (!runId || !ID_RE.test(runId) || seenIds.has(runId)) continue;
+
+      const rawStatus = safeStr(doc.status, 'running');
+      const pid = Number.isInteger(doc.pid) ? doc.pid : Number(doc.pid) || 0;
+      const alive = rawStatus === 'running' ? isPidAlive(pid) : false;
+      const status = rawStatus === 'running' && !alive ? (doc.error ? 'error' : 'done') : rawStatus;
+      const updatedMs = Number(doc.finished_at_ms || doc.updated_at_ms || doc.started_at_ms) || 0;
+      if (status !== 'running' && updatedMs > 0 && now - updatedMs > EXTERNAL_RUN_RETAIN_MS) {
+        continue;
+      }
+
+      seenIds.add(runId);
+      runs.push({
+        run_id: runId,
+        session_id: safeStr(doc.session_id),
+        parent_conversation_id: safeStr(doc.parent_conversation_id).trim(),
+        name: safeStr(doc.name),
+        title: safeStr(doc.title),
+        agent: safeStr(doc.agent, 'general'),
+        model: safeStr(doc.model),
+        cwd: safeStr(doc.cwd),
+        worktree: safeStr(doc.worktree),
+        pid,
+        status,
+        started_at_ms: Number(doc.started_at_ms) || 0,
+        updated_at_ms: updatedMs,
+        finished_at_ms: Number(doc.finished_at_ms) || 0,
+        exit_code: doc.exit_code ?? null,
+        last_activity: safeStr(doc.last_activity),
+        error: safeStr(doc.error),
+        appData,
+      });
+      keyParts.push(`${runId}:${rd.ino}:${rd.mtime}:${rd.size}:${status}`);
+    }
+  }
+  runs.sort((a, b) => (a.started_at_ms || 0) - (b.started_at_ms || 0) || a.run_id.localeCompare(b.run_id));
+  return { runs, runsKey: keyParts.join(',') };
+}
+
+function matchingRunsForSwarm(swarmId, baseRoster, externalRuns = []) {
+  if (!externalRuns.length) return [];
+  if (swarmId === 'opencode-runs') {
+    return externalRuns.filter((r) => !r.parent_conversation_id);
+  }
+  const convSet = new Set([swarmId]);
+  for (const m of Object.values(baseRoster?.members || {})) {
+    if (m && typeof m === 'object' && typeof m.conversation_id === 'string' && m.conversation_id) {
+      convSet.add(m.conversation_id);
+    }
+  }
+  return externalRuns.filter((r) => r.parent_conversation_id && convSet.has(r.parent_conversation_id));
+}
+
+function mergeExternalRunsIntoRoster(baseRoster, matchingRuns = []) {
+  if (!matchingRuns.length) return baseRoster;
+  const baseMembers = baseRoster?.members && typeof baseRoster.members === 'object' ? baseRoster.members : {};
+  const members = { ...baseMembers };
+  const used = new Set(Object.keys(members));
+
+  for (const run of matchingRuns) {
+    const rawBase = (run.name || run.title || run.agent || 'opencode-worker').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'opencode-worker';
+    let memberName = rawBase.slice(0, 48);
+    if (used.has(memberName)) {
+      memberName = `${rawBase.slice(0, 40)}-${run.run_id.slice(-4)}`;
+    }
+    let idx = 2;
+    while (used.has(memberName)) {
+      memberName = `${rawBase.slice(0, 36)}-${run.run_id.slice(-4)}-${idx++}`;
+    }
+    used.add(memberName);
+    const model = run.model && run.model !== 'session-default' ? run.model : '';
+    const isRunning = run.status === 'running';
+    members[memberName] = {
+      conversation_id: run.run_id,
+      _appData: run.appData,
+      role: 'worker',
+      runtime: 'opencode',
+      externalRun: true,
+      model,
+      cwd: run.cwd || '',
+      workspace: run.cwd || '',
+      workspace_mode: run.worktree ? 'worktree' : 'inherit',
+      title: run.title || run.name || run.agent,
+      phase: isRunning ? 'RUNNING' : 'IDLE',
+      wake_mode: isRunning ? 'working' : 'mentions',
+      wait_since: 0,
+      last_read_seq: 0,
+      killed: false,
+      _runStatus: run.status,
+      _runError: run.error || '',
+      _lastActivity: run.last_activity || '',
+      _startedAtMs: run.started_at_ms || 0,
+    };
+  }
+  return {
+    title: baseRoster?.title || '',
+    members,
+  };
+}
+
+const MAX_NATIVE_SUBAGENT_FILES = 32;
+const MAX_NATIVE_SUBAGENTS_ATTACHED = 12;
+const NATIVE_SUBAGENT_RECENT_MS = 30 * 60 * 1000;
+
+function loadNativeSubagents(appData, swarmId, existingConvIds, now = Date.now()) {
+  const subDir = safeBrainSubpath(appData, swarmId, '.system_generated', 'subagents');
+  if (!subDir) return { entries: [], key: '' };
+  try {
+    const dl = lstatSync(subDir);
+    if (dl.isSymbolicLink() || !dl.isDirectory()) return { entries: [], key: '' };
+  } catch {
+    return { entries: [], key: '' };
+  }
+
+  const fileStats = [];
+  for (const name of safeReaddir(subDir)) {
+    if (!name.endsWith('.json')) continue;
+    const fp = join(subDir, name);
+    try {
+      const st = lstatSync(fp);
+      if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > 65536) continue;
+      fileStats.push({ fp, mtime: st.mtimeMs || 0 });
+    } catch {}
+  }
+  if (!fileStats.length) return { entries: [], key: '' };
+  fileStats.sort((a, b) => b.mtime - a.mtime);
+
+  const attached = [];
+  const keyParts = [];
+  for (const { fp, mtime } of fileStats.slice(0, MAX_NATIVE_SUBAGENT_FILES)) {
+    if (attached.length >= MAX_NATIVE_SUBAGENTS_ATTACHED) break;
+    const rf = readSmallCached(fp, smallFileCache, 65536);
+    if (!rf.text) continue;
+    let doc;
+    try {
+      doc = JSON.parse(rf.text);
+    } catch {
+      continue;
+    }
+    if (!doc || typeof doc !== 'object') continue;
+    if (safeStr(doc.state) !== 'SUBAGENT_STATE_ALIVE') continue;
+    const convId = safeStr(doc.conversationId).trim();
+    if (!isValidSwarmId(convId) || existingConvIds.has(convId)) continue;
+
+    const tr = summarizeTranscript(appData, convId);
+    const trMtime = tr?.summary?.mtime || 0;
+    const trIdle = tr?.summary?.idle;
+    const isWorking = typeof trIdle === 'boolean' ? !trIdle : false;
+    const activityTs = Math.max(trMtime, mtime);
+    if (!isWorking && (!activityTs || now - activityTs > NATIVE_SUBAGENT_RECENT_MS)) continue;
+
+    existingConvIds.add(convId);
+    const desc = doc.subagentDescriptor && typeof doc.subagentDescriptor === 'object' ? doc.subagentDescriptor : {};
+    const rawRole = safeStr(desc.role || desc.typeName || 'subagent').trim() || 'subagent';
+    attached.push({
+      conversation_id: convId,
+      appData,
+      rawRole,
+      typeName: safeStr(desc.typeName || '').trim(),
+      isWorking,
+      activityTs,
+    });
+    keyParts.push(`${convId}:${Math.round(activityTs)}:${isWorking ? 1 : 0}`);
+  }
+  return { entries: attached, key: keyParts.join(',') };
+}
+
+function mergeNativeSubagentsIntoRoster(baseRoster, nativeSubagents = []) {
+  if (!nativeSubagents.length) return baseRoster;
+  const baseMembers = baseRoster?.members && typeof baseRoster.members === 'object' ? baseRoster.members : {};
+  const members = { ...baseMembers };
+  const used = new Set(Object.keys(members));
+
+  for (const sub of nativeSubagents) {
+    const rawBase =
+      sub.rawRole
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'subagent';
+    let memberName = rawBase.slice(0, 48);
+    if (used.has(memberName)) {
+      memberName = `${rawBase.slice(0, 40)}-${sub.conversation_id.slice(-4)}`;
+    }
+    let idx = 2;
+    while (used.has(memberName)) {
+      memberName = `${rawBase.slice(0, 36)}-${sub.conversation_id.slice(-4)}-${idx++}`;
+    }
+    used.add(memberName);
+    members[memberName] = {
+      conversation_id: sub.conversation_id,
+      _appData: sub.appData,
+      role: sub.rawRole,
+      runtime: 'subagent',
+      added_by: 'coordinator',
+      title: sub.rawRole,
+      phase: sub.isWorking ? 'RUNNING' : 'IDLE',
+      wake_mode: sub.isWorking ? 'working' : 'mentions',
+      wait_since: 0,
+      last_read_seq: 0,
+      killed: false,
+      _startedAtMs: sub.activityTs || 0,
+    };
+  }
+  return {
+    title: baseRoster?.title || '',
+    members,
+  };
+}
+
+function loadRosterWithExternalRuns(appData, id, appDataDirs = [appData], now = Date.now()) {
+  const dirs = Array.isArray(appDataDirs) && appDataDirs.length ? appDataDirs : [appData];
+  const dir = swarmDir(appData, id);
+  const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
+  const { runs } = loadExternalRuns(dirs, now);
+  if (membersFile.text != null) {
+    const baseRoster = parseRoster(membersFile.text) || { title: '', members: {} };
+    const matchingRuns = matchingRunsForSwarm(id, baseRoster, runs);
+    let roster = mergeExternalRunsIntoRoster(baseRoster, matchingRuns);
+    const existingConvIds = new Set([id]);
+    for (const m of Object.values(roster?.members || {})) {
+      if (m && typeof m === 'object' && typeof m.conversation_id === 'string' && m.conversation_id) {
+        existingConvIds.add(m.conversation_id);
+      }
+    }
+    const nativeSub = loadNativeSubagents(appData, id, existingConvIds, now);
+    if (nativeSub.entries.length) {
+      roster = mergeNativeSubagentsIntoRoster(roster, nativeSub.entries);
+    }
+    const extKey = matchingRuns.map((r) => `${r.run_id}:${r.updated_at_ms}:${r.status}`).join(',');
+    const runsKey = [extKey, nativeSub.key].filter(Boolean).join(';');
+    return { virtual: false, dir, membersFile, roster, matchingRuns, runsKey };
+  }
+  const matchingRuns = matchingRunsForSwarm(id, null, runs);
+  if (!matchingRuns.length) return null;
+  const virtualTitle =
+    id === 'opencode-runs'
+      ? 'OpenCode Subagents'
+      : matchingRuns.length === 1 && matchingRuns[0].title
+        ? matchingRuns[0].title
+        : 'OpenCode Subagents';
+  const baseMembers =
+    id === 'opencode-runs'
+      ? {}
+      : {
+          coordinator: {
+            conversation_id: id,
+            _appData: appData,
+            role: 'coordinator',
+            wake_mode: 'mentions',
+            killed: false,
+            phase: 'WAITING',
+          },
+        };
+  const roster = mergeExternalRunsIntoRoster({ title: virtualTitle, members: baseMembers }, matchingRuns);
+  const runsKey = matchingRuns.map((r) => `${r.run_id}:${r.updated_at_ms}:${r.status}`).join(',');
+  return {
+    virtual: true,
+    dir,
+    membersFile: { text: '', ino: 0, mtime: 0, size: 0, isFile: false },
+    roster,
+    matchingRuns,
+    runsKey,
+  };
 }
 
 function safeBrainSubpath(appData, conv, ...rel) {
@@ -1529,7 +1857,10 @@ function collectWorkspaceRoots(roster, plan) {
   };
   add(plan?.repo);
   for (const m of Object.values(roster?.members || {})) {
-    if (m && typeof m === 'object') add(m.workspace);
+    if (m && typeof m === 'object') {
+      add(m.workspace);
+      add(m.cwd);
+    }
   }
   return [...roots];
 }
@@ -1597,24 +1928,31 @@ function resolveWorkspaceFrameFile(targetPath, allowedRepoRoots = []) {
   return real;
 }
 
-function resolveServableFrame(appData, targetPath, allowedRepoRoots = []) {
-  if (!appData || typeof targetPath !== 'string' || !targetPath) return null;
+function brainRootRealPrefix(appData) {
+  if (!appData || typeof appData !== 'string') return '';
+  try {
+    const brainReal = realpathSync(join(appData, 'brain'));
+    return brainReal.endsWith(sep) ? brainReal : brainReal + sep;
+  } catch {
+    return '';
+  }
+}
+
+function resolveServableFrame(appDataOrDirs, targetPath, allowedRepoRoots = []) {
+  const dirs = Array.isArray(appDataOrDirs) ? appDataOrDirs : appDataOrDirs ? [appDataOrDirs] : [];
+  if (!dirs.length || typeof targetPath !== 'string' || !targetPath) return null;
   const extMatch = targetPath.match(/\.[a-z]+$/i);
   const ext = extMatch ? extMatch[0].toLowerCase() : '';
   const contentType = ext ? FRAME_EXT[ext] : null;
   if (!contentType) return null;
 
-  let brainReal = '';
-  try {
-    brainReal = realpathSync(join(appData, 'brain'));
-  } catch {
-    brainReal = '';
-  }
   let real = null;
-  if (brainReal) {
-    const brainPrefix = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
+  for (const dir of dirs) {
+    const brainPrefix = brainRootRealPrefix(dir);
+    if (!brainPrefix) continue;
     real = canonicalFile(targetPath, brainPrefix);
     if (real && isSensitiveFramePath(real)) real = null;
+    if (real) break;
   }
   if (!real) {
     real = resolveWorkspaceFrameFile(targetPath, allowedRepoRoots);
@@ -1650,20 +1988,23 @@ function postedFrames(roster, msgs, { limit = MAX_POSTED_FRAMES } = {}) {
 }
 
 const LIVE_CAPTURE_SUBDIRS = ['screenshots', 'browser_sandbox'];
-function swarmConvOwners(swarmId, roster) {
+function swarmConvOwners(swarmId, roster, defaultAppData = '') {
   const owners = [];
   const seen = new Set();
-  const add = (convId, agent) => {
-    if (!isValidSwarmId(convId) || seen.has(convId)) return;
-    seen.add(convId);
-    owners.push({ convId, agent });
+  const add = (convId, agent, appData) => {
+    if (!isValidSwarmId(convId)) return;
+    const ownerDir = appData || defaultAppData;
+    const key = `${ownerDir}\0${convId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    owners.push({ convId, agent, appData: ownerDir });
   };
   const entries = Object.entries(roster?.members || {});
   const coordEntry = entries.find(([, m]) => m?.role === 'coordinator');
-  add(swarmId, coordEntry ? coordEntry[0] : 'coordinator');
+  add(swarmId, coordEntry ? coordEntry[0] : 'coordinator', coordEntry?.[1]?._appData || defaultAppData);
   for (const [name, m] of entries) {
     if (!m || typeof m !== 'object') continue;
-    if (m.conversation_id) add(m.conversation_id, name);
+    if (m.conversation_id) add(m.conversation_id, name, m._appData || defaultAppData);
   }
   return owners;
 }
@@ -1671,8 +2012,8 @@ function swarmConvOwners(swarmId, roster) {
 function computeLiveFramesKey(appData, swarmId, roster) {
   if (!appData || !swarmId) return '';
   const parts = [];
-  for (const { convId } of swarmConvOwners(swarmId, roster)) {
-    const baseDir = safeBrainSubpath(appData, convId);
+  for (const { convId, appData: ownerAppData } of swarmConvOwners(swarmId, roster, appData)) {
+    const baseDir = safeBrainSubpath(ownerAppData || appData, convId);
     if (!baseDir) continue;
     for (const sub of LIVE_CAPTURE_SUBDIRS) {
       const d = join(baseDir, sub);
@@ -1732,17 +2073,17 @@ export function collectLiveBrainFrames(
 ) {
   const merged = new Map();
   const allowedRepoRoots = collectWorkspaceRoots(roster, plan);
-  let rootReal = '';
-  try {
-    const brainReal = realpathSync(join(appData, 'brain'));
-    rootReal = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
-  } catch {
-    rootReal = '';
+  const owners = swarmConvOwners(swarmId, roster, appData);
+  const frameSearchDirs = [...new Set([appData, ...owners.map((o) => o.appData)].filter(Boolean))];
+  const rootPrefixByDir = new Map();
+  for (const d of frameSearchDirs) {
+    const p = brainRootRealPrefix(d);
+    if (p) rootPrefixByDir.set(d, p);
   }
 
   const upsert = (frame) => {
     if (!frame || typeof frame.path !== 'string' || !frame.path) return;
-    const servable = resolveServableFrame(appData, frame.path, allowedRepoRoots);
+    const servable = resolveServableFrame(frameSearchDirs, frame.path, allowedRepoRoots);
     if (!servable) return;
     const prev = merged.get(frame.path);
     const resolvedMtime = servable.mtimeMs || Number(frame.mtimeMs) || 0;
@@ -1760,35 +2101,39 @@ export function collectLiveBrainFrames(
     });
   };
 
-  if (rootReal) {
-    for (const { convId, agent } of swarmConvOwners(swarmId, roster)) {
-      const baseDir = safeBrainSubpath(appData, convId);
-      if (!baseDir) continue;
-      for (const sub of LIVE_CAPTURE_SUBDIRS) {
-        const subDir = join(baseDir, sub);
-        if (statOf(subDir).size >= 0) {
-          for (const f of scanCaptureSubdir(subDir, rootReal, agent)) upsert(f);
-        }
+  for (const { convId, agent, appData: ownerAppData } of owners) {
+    const ownerDir = ownerAppData || appData;
+    const rootReal = rootPrefixByDir.get(ownerDir);
+    if (!rootReal) continue;
+    const baseDir = safeBrainSubpath(ownerDir, convId);
+    if (!baseDir) continue;
+    for (const sub of LIVE_CAPTURE_SUBDIRS) {
+      const subDir = join(baseDir, sub);
+      if (statOf(subDir).size >= 0) {
+        for (const f of scanCaptureSubdir(subDir, rootReal, agent)) upsert(f);
       }
     }
-    if (transcripts) {
-      const entries = transcripts instanceof Map ? transcripts.entries() : Object.entries(transcripts);
-      for (const [name, tr] of entries) {
-        const mf = tr?.summary?.mediaFrames || tr?.mediaFrames || [];
-        for (const f of mf) {
-          const real = canonicalFile(f.path, rootReal);
-          if (!real) continue;
-          const st = statOf(real);
-          if (st.size <= 0 || st.size > MAX_FRAME_BYTES) continue;
-          upsert({
-            path: f.path,
-            seq: 0,
-            caption: f.caption || basename(f.path).replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 80),
-            agent: name,
-            mtimeMs: st.mtime || Number(f.mtimeMs) || 0,
-            source: 'live',
-          });
-        }
+  }
+  if (transcripts && rootPrefixByDir.size > 0) {
+    const entries = transcripts instanceof Map ? transcripts.entries() : Object.entries(transcripts);
+    for (const [name, tr] of entries) {
+      const memberDir = roster?.members?.[name]?._appData || appData;
+      const rootReal = rootPrefixByDir.get(memberDir) || rootPrefixByDir.get(appData) || '';
+      if (!rootReal) continue;
+      const mf = tr?.summary?.mediaFrames || tr?.mediaFrames || [];
+      for (const f of mf) {
+        const real = canonicalFile(f.path, rootReal);
+        if (!real) continue;
+        const st = statOf(real);
+        if (st.size <= 0 || st.size > MAX_FRAME_BYTES) continue;
+        upsert({
+          path: f.path,
+          seq: 0,
+          caption: f.caption || basename(f.path).replace(/\.[a-z]+$/i, '').replace(/[-_]+/g, ' ').slice(0, 80),
+          agent: name,
+          mtimeMs: st.mtime || Number(f.mtimeMs) || 0,
+          source: 'live',
+        });
       }
     }
   }
@@ -3532,11 +3877,10 @@ export function getSwarmOpContext(appData, swarmId, now = Date.now()) {
   };
 }
 
-/** Read and parse `members.json` for a swarm. */
-export function getSwarmRoster(appData, swarmId) {
-  const mf = readSmallCached(join(swarmDir(appData, swarmId), 'members.json'), smallFileCache, 1024 * 1024);
-  if (!mf.text) return null;
-  return parseRoster(mf.text);
+/** Read and parse `members.json` (plus overlaid external OpenCode runs) for a swarm. */
+export function getSwarmRoster(appData, swarmId, appDataDirs = [appData]) {
+  const loaded = loadRosterWithExternalRuns(appData, swarmId, appDataDirs);
+  return loaded ? loaded.roster : null;
 }
 
 /** Return the coordinator conversation_id from a swarm dir, (appData, swarmId), or members roster. */
@@ -3770,32 +4114,34 @@ export function getSummaryCacheStats() {
   };
 }
 
-function buildSwarmEtag({ membersKey, boardKey, title, trKeys, viewEtag, planKey, stuckKeys, opsKey, stateKey = '', framesKey = '' }) {
-  return `${membersKey}|${boardKey}|${title}|${trKeys}|${viewEtag}|${planKey}|${stuckKeys}|${opsKey}|${stateKey}|${framesKey}`;
+function buildSwarmEtag({ membersKey, boardKey, title, trKeys, viewEtag, planKey, stuckKeys, opsKey, stateKey = '', framesKey = '', runsKey = '' }) {
+  return `${membersKey}|${boardKey}|${title}|${trKeys}|${viewEtag}|${planKey}|${stuckKeys}|${opsKey}|${stateKey}|${framesKey}${runsKey ? `|${runsKey}` : ''}`;
 }
 
 /**
  * Compute lightweight snapshot fingerprint (`etag`) + stat keys using ONLY file stats
  * and incremental transcript checks, WITHOUT reading or parsing `board.jsonl`.
  */
-export function computeSwarmFingerprint(appData, id) {
-  const dir = swarmDir(appData, id);
-  const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
-  if (membersFile.text == null) return null;
+export function computeSwarmFingerprint(appData, id, appDataDirs = [appData]) {
+  const now = Date.now();
+  const loaded = loadRosterWithExternalRuns(appData, id, appDataDirs, now);
+  if (!loaded) return null;
+  const { dir, membersFile, roster, runsKey } = loaded;
   const boardStat = statOf(join(dir, 'board.jsonl'));
   const stateStat = statOf(join(dir, STATE_FILE));
-  const membersKey = `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
+  const membersKey = loaded.virtual ? 'virtual' : `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
   const boardKey = `${boardStat.ino}:${boardStat.mtime}:${boardStat.size}`;
   const stateKey = `${stateStat.ino}:${stateStat.mtime}:${stateStat.size}`;
-  const roster = parseRoster(membersFile.text) || { title: '', members: {} };
   const title = roster.title || id;
   const names = Object.keys(roster.members).filter((n) => roster.members[n] && typeof roster.members[n] === 'object');
-  const transcripts = names.map((n) => [n, summarizeTranscript(appData, roster.members[n].conversation_id)]);
+  const transcripts = names.map((n) => {
+    const m = roster.members[n];
+    return [n, summarizeTranscript(m._appData || appData, m.conversation_id)];
+  });
   const trKeys = transcripts.map(([n, t]) => `${n}:${t.key}`).join(',');
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, id, dir, narratorName ? roster.members[narratorName] : null);
   const { key: planKey } = readPlan(dir);
-  const now = Date.now();
   const stuckKeys = transcripts
     .map(([, t]) => {
       const f = stepFailure(t.summary, now);
@@ -3816,23 +4162,26 @@ export function computeSwarmFingerprint(appData, id) {
     opsKey,
     stateKey,
     framesKey,
+    runsKey,
   });
   const member = roster.members ? Object.entries(roster.members).find(([, m]) => m?.conversation_id === id)?.[0] || null : null;
-  return { membersKey, boardKey, stateKey, etag, member };
+  return { membersKey, boardKey, stateKey, runsKey, etag, member };
 }
 
-export function getSwarmMetaKeys(appData, id) {
+export function getSwarmMetaKeys(appData, id, appDataDirs = [appData]) {
   const dir = swarmDir(appData, id);
   const m = statOf(join(dir, 'members.json'));
-  if (m.size < 0) return null;
+  const loaded = loadRosterWithExternalRuns(appData, id, appDataDirs);
+  if (m.size < 0 && !loaded) return null;
   const b = statOf(join(dir, 'board.jsonl'));
   const p = statOf(join(dir, 'plan.json'));
   const s = statOf(join(dir, STATE_FILE));
   return {
-    membersKey: `${m.ino}:${m.mtime}:${m.size}`,
+    membersKey: m.size >= 0 ? `${m.ino}:${m.mtime}:${m.size}` : 'virtual',
     boardKey: `${b.ino}:${b.mtime}:${b.size}`,
     planKey: `${p.ino}:${p.mtime}:${p.size}`,
     stateKey: `${s.ino}:${s.mtime}:${s.size}`,
+    runsKey: loaded?.runsKey || '',
   };
 }
 
@@ -3842,6 +4191,13 @@ function stripTagCodeSpans(text) {
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/~~~[\s\S]*?~~~/g, ' ')
     .replace(/`+[^`\n]*`+/g, ' ');
+}
+
+function stripInstructionalTagMentions(clean) {
+  return clean
+    .replace(/\[(?:done|verified|scale-verified)\]\s*(?:\/|\bor\b)\s*\[blocked\]/gi, ' ')
+    .replace(/\b(?:post|reply|mark|report|use)\b[^.\n]{0,40}\[(?:done|blocked|verified|scale-verified)\]/gi, ' ')
+    .replace(/\bor\s+\[blocked\]/gi, ' ');
 }
 
 function parseBoardStatusTags(msg, rawText = msg?.text) {
@@ -3859,16 +4215,20 @@ function parseBoardStatusTags(msg, rawText = msg?.text) {
   const text = typeof rawText === 'string' ? rawText : '';
   if (!text) return empty;
   const clean = stripTagCodeSpans(text);
-  const hasBrk = clean.indexOf('[') >= 0;
-  const hasShip = clean.indexOf('shipped') >= 0 || clean.indexOf('Shipped') >= 0 || clean.indexOf('SHIPPED') >= 0;
+  if (/^(?:@\S+\s+)*\[stall\]\b/i.test(clean) || (/\[stall\]/i.test(clean) && /\b(?:post|reply|status|mark|report)\b/i.test(clean))) {
+    return empty;
+  }
+  const tagClean = stripInstructionalTagMentions(clean);
+  const hasBrk = tagClean.indexOf('[') >= 0;
+  const hasShip = tagClean.indexOf('shipped') >= 0 || tagClean.indexOf('Shipped') >= 0 || tagClean.indexOf('SHIPPED') >= 0;
   if (!hasBrk && !hasShip) return empty;
   return {
     isBrief: false,
-    scaleVerified: hasBrk && /\[scale-verified\]/i.test(clean),
-    verified: hasBrk && /\[verified\]/i.test(clean),
-    done: hasBrk && /\[done\]/i.test(clean),
-    blocked: hasBrk && /\[blocked\]/i.test(clean),
-    shipped: hasShip && /\bshipped\b/i.test(clean),
+    scaleVerified: hasBrk && /\[scale-verified\]/i.test(tagClean),
+    verified: hasBrk && /\[verified\]/i.test(tagClean),
+    done: hasBrk && /\[done\]/i.test(tagClean),
+    blocked: hasBrk && /\[blocked\]/i.test(tagClean),
+    shipped: hasShip && /\bshipped\b/i.test(tagClean),
   };
 }
 
@@ -4592,6 +4952,7 @@ export function computeInstitutionalSignal({ members = [], messages = [], worktr
   for (const [file, perMember] of fileActors.entries()) {
     if (perMember.size < 2) continue;
     const actors = [...perMember.keys()].sort();
+    if (!actors.some((a) => !memberByName.get(a)?.killed)) continue;
     let hasUncoordinatedPair = false;
     for (let i = 0; i < actors.length && !hasUncoordinatedPair; i++) {
       for (let j = i + 1; j < actors.length; j++) {
@@ -5034,26 +5395,39 @@ function readSwarmAnchor(dir) {
   }
 }
 
-function readSwarmMeta(appData, id, now = Date.now()) {
-  const dir = swarmDir(appData, id);
-  const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
-  if (membersFile.text == null) return null;
+function readSwarmMeta(appData, id, now = Date.now(), appDataDirs = [appData]) {
+  const loaded = loadRosterWithExternalRuns(appData, id, appDataDirs, now);
+  if (!loaded) return null;
+  const { dir, membersFile, roster, runsKey, virtual } = loaded;
   const boardPath = join(dir, 'board.jsonl');
   const boardStat = statOf(boardPath);
-  const membersKey = `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
+  const membersKey = virtual ? 'virtual' : `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
   const boardKey = `${boardStat.ino}:${boardStat.mtime}:${boardStat.size}`;
 
-  const roster = parseRoster(membersFile.text) || { title: '', members: {} };
   const title = roster.title || id;
   const names = Object.keys(roster.members).filter((n) => roster.members[n] && typeof roster.members[n] === 'object');
-  const rosterSig = names.map((n) => `${n}:${roleOf(n, roster.members[n])}:${isRoleWorker(n, roster.members[n]) ? 1 : 0}`).join('\0');
-  const transcripts = new Map(names.map((n) => [n, summarizeTranscript(appData, roster.members[n].conversation_id)]));
+  const rosterSig = names.map((n) => `${n}:${roleOf(n, roster.members[n])}:${isRoleWorker(n, roster.members[n]) ? 1 : 0}:${roster.members[n].externalRun ? 1 : 0}`).join('\0');
+  const transcripts = new Map(
+    names.map((n) => {
+      const m = roster.members[n];
+      return [n, summarizeTranscript(m._appData || appData, m.conversation_id)];
+    }),
+  );
   const trKeys = names.map((n) => `${n}:${transcripts.get(n).key}`).join(',');
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, id, dir, narratorName ? roster.members[narratorName] : null);
   const { plan, key: planKey, statKey: planStatKey, mtime: planMtime } = readPlan(dir);
   const remoteAnchor = readSwarmAnchor(dir);
-  const failures = new Map(names.map((n) => [n, stepFailure(transcripts.get(n).summary, now)]));
+  const failures = new Map(
+    names.map((n) => {
+      const m = roster.members[n];
+      const baseFail = stepFailure(transcripts.get(n).summary, now);
+      if (m.externalRun && m._runStatus === 'error' && !baseFail) {
+        return [n, { kind: 'error', text: m._runError || 'OpenCode agent failed' }];
+      }
+      return [n, baseFail];
+    }),
+  );
   const stuckKeys = names
     .map((n) => {
       const f = failures.get(n);
@@ -5076,6 +5450,7 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     opsKey: opsMeta.opsKey,
     stateKey: stateMeta.stateKey,
     framesKey,
+    runsKey,
   });
   const member = names.find((n) => roster.members[n]?.conversation_id === id) || null;
   return {
@@ -5100,6 +5475,8 @@ function readSwarmMeta(appData, id, now = Date.now()) {
     opsMeta,
     stateMeta,
     framesKey,
+    runsKey,
+    virtual,
     failures,
     etag,
     member,
@@ -5323,6 +5700,26 @@ function trimRecentMsgs(acc) {
   }
 }
 
+function resolveExternalMemberState(m, rawStatus, rawFailure, rawActivity) {
+  if (!m?.externalRun) {
+    return { status: rawStatus, failure: rawFailure, activity: rawActivity };
+  }
+  const runStatus = m._runStatus || '';
+  let status = rawStatus;
+  let failure = rawFailure;
+  let activity = rawActivity;
+  if (runStatus === 'running') {
+    status = 'working';
+    if (!activity) activity = m._lastActivity || m.title || 'Running OpenCode agent';
+  } else if (runStatus === 'done') {
+    if (status === 'working') status = 'waiting';
+  } else if (runStatus === 'error') {
+    if (status === 'working') status = 'waiting';
+    if (!failure) failure = { kind: 'error', text: m._runError || 'OpenCode agent failed' };
+  }
+  return { status, failure, activity };
+}
+
 function buildMembersAndTelemetry(appData, id, meta, acc, now) {
   const { roster, names, transcripts, failures, title, boardStat, membersFile, vf, plan } = meta;
   const channels = acc.trackChannels ? channelRegistry(acc.channelMsgMeta) : [];
@@ -5336,6 +5733,7 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
   const members = names.map((name) => {
     const m = roster.members[name];
     const convId = typeof m.conversation_id === 'string' ? m.conversation_id : '';
+    const memberAppData = m._appData || appData;
     const last = safeSeq(m.last_read_seq);
     const tr = transcripts.get(name).summary;
     const role = roleOf(name, m);
@@ -5348,8 +5746,11 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
       unread = visibleUnread(name, storedRole, current, acc.channelMsgMeta, last, channels);
       chanFields = { channels: effectiveChannels(storedRole, current, name).filter((c) => typeof c === 'string') };
     }
-    const tailPeek = !m.killed ? readTranscriptActivityTail(appData, convId) : null;
-    const status = statusOf(m, tr);
+    const tailPeek = !m.killed ? readTranscriptActivityTail(memberAppData, convId) : null;
+    const resolvedExt = resolveExternalMemberState(m, statusOf(m, tr), failures.get(name), tr?.activity || '');
+    const status = resolvedExt.status;
+    const activity = resolvedExt.activity;
+    const failure = resolvedExt.failure;
     const activityPeek = !m.killed
       ? tailPeek
         ? {
@@ -5358,8 +5759,8 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
             tool: tailPeek.tool,
             ts: tailPeek.ts,
           }
-        : tr?.activity
-          ? { status, label: maskHomePath(tr.activity), tool: tr.activityKind || '', ts: tr.mtime || 0 }
+        : activity
+          ? { status, label: maskHomePath(activity), tool: tr?.activityKind || '', ts: tr?.mtime || 0 }
           : null
       : null;
     const usage = tr?.usage || { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -5410,15 +5811,15 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
       unread,
       killed: !!m.killed,
       steps: tr?.steps || 0,
-      activity: tr?.activity || '',
+      activity,
       activityKind: tr?.activityKind || '',
       activityPeek,
       replied: !!tr?.replied,
       replyAsk: tr?.replyAsk || '',
       narrator: narratorRank(name, m) >= 0,
       roleWorker: isRoleWorker(name, m),
-      failure: failures.get(name),
-      transcriptMtime: tr?.mtime || 0,
+      failure,
+      transcriptMtime: tr?.mtime || m._startedAtMs || 0,
       startedAt: tr?.startedAt || '',
       lastStepAt: tr?.lastStepAt || '',
       thinkingHeading: tr?.thinkingHeading || '',
@@ -5429,6 +5830,10 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
       usage,
       cost,
       byModel,
+      ...(typeof m.runtime === 'string' && m.runtime ? { runtime: m.runtime } : {}),
+      ...(m.externalRun ? { externalRun: true } : {}),
+      ...(typeof m.title === 'string' && m.title ? { runTitle: m.title } : {}),
+      ...(typeof m.cwd === 'string' && m.cwd ? { cwd: m.cwd } : {}),
       ...(typeof m.workspace_mode === 'string' && m.workspace_mode ? { workspace_mode: m.workspace_mode } : {}),
       ...(typeof m.workspace === 'string' && m.workspace ? { workspace: m.workspace } : {}),
       ...(typeof (m.added_by || m.parent || m.owner || m.fork) === 'string' && (m.added_by || m.parent || m.owner || m.fork)
@@ -5480,8 +5885,14 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
   }
 
   const lastActivityTs = Math.max(boardStat.mtime || 0, membersFile.mtime || 0, ...members.map((m) => m.transcriptMtime || 0));
-  const memberConvs = members.map((m) => m.conversation_id).filter(Boolean);
-  const trStatKeys = computeTranscriptStatKeys(appData, memberConvs);
+  const memberSpecs = names
+    .map((n) => {
+      const cid = roster.members[n]?.conversation_id;
+      return { appData: roster.members[n]?._appData || appData, convId: typeof cid === 'string' ? cid : '' };
+    })
+    .filter((x) => x.convId);
+  const memberConvs = memberSpecs.map((x) => x.convId);
+  const trStatKeys = computeTranscriptStatKeys(appData, memberSpecs);
 
   cacheSwarmSummary({
     appData,
@@ -5491,9 +5902,10 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
     boardKey: meta.boardKey,
     planKey: meta.planStatKey || meta.planKey,
     stateKey: meta.stateMeta?.stateKey || '0:0:-1',
+    runsKey: meta.runsKey || '',
     trKeys: meta.trKeys,
     trStatKeys,
-    memberConvs,
+    memberConvs: memberSpecs,
     etag: meta.etag,
     title,
     head,
@@ -5533,11 +5945,15 @@ function buildMembersAndTelemetry(appData, id, meta, acc, now) {
 }
 
 function computeTranscriptStatKeys(appData, memberConvs) {
-  return memberConvs
-    .map((cid) => {
-      const s = statOf(transcriptPath(appData, cid));
+  return (memberConvs || [])
+    .map((item) => {
+      const targetAppData = typeof item === 'object' && item ? item.appData || appData : appData;
+      const cid = typeof item === 'object' && item ? item.convId : item;
+      if (typeof cid !== 'string' || !cid) return '';
+      const s = statOf(transcriptPath(targetAppData, cid));
       return `${cid}:${s.ino}:${s.mtime}:${s.size}`;
     })
+    .filter(Boolean)
     .join(',');
 }
 
@@ -5602,6 +6018,7 @@ function cacheSwarmSummary(opts) {
     boardKey: opts.boardKey,
     planKey: opts.planKey,
     stateKey: opts.stateKey,
+    runsKey: opts.runsKey || '',
     trKeys: opts.trKeys,
     trStatKeys: opts.trStatKeys,
     memberConvs: opts.memberConvs,
@@ -5615,15 +6032,14 @@ function cacheSwarmSummary(opts) {
   return entry;
 }
 
-function buildSwarmSummaryOnly(appData, id, now = Date.now()) {
-  const dir = swarmDir(appData, id);
-  const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
-  if (membersFile.text == null) return null;
+function buildSwarmSummaryOnly(appData, id, now = Date.now(), appDataDirs = [appData]) {
+  const loaded = loadRosterWithExternalRuns(appData, id, appDataDirs, now);
+  if (!loaded) return null;
+  const { dir, membersFile, roster, runsKey, virtual } = loaded;
   const boardPath = join(dir, 'board.jsonl');
   const boardStat = statOf(boardPath);
-  const membersKey = `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
+  const membersKey = virtual ? 'virtual' : `${membersFile.ino}:${membersFile.mtime}:${membersFile.size}`;
   const boardKey = `${boardStat.ino}:${boardStat.mtime}:${boardStat.size}`;
-  const roster = parseRoster(membersFile.text) || { title: '', members: {} };
   const title = roster.title || id;
   const names = Object.keys(roster.members).filter((n) => roster.members[n] && typeof roster.members[n] === 'object');
   const { plan, statKey: planStatKey } = readPlan(dir);
@@ -5719,18 +6135,20 @@ function buildSwarmSummaryOnly(appData, id, now = Date.now()) {
   let totalOutputTokens = 0;
   const swarmByModel = {};
   const trKeysArr = [];
-  const memberConvs = [];
+  const memberSpecs = [];
 
   const members = names.map((name) => {
     const m = roster.members[name];
     const convId = typeof m.conversation_id === 'string' ? m.conversation_id : '';
-    if (convId) memberConvs.push(convId);
-    const trRes = summarizeTranscript(appData, convId);
+    const memberAppData = m._appData || appData;
+    if (convId) memberSpecs.push({ appData: memberAppData, convId });
+    const trRes = summarizeTranscript(memberAppData, convId);
     trKeysArr.push(`${name}:${trRes.key}`);
     const tr = trRes.summary;
     const role = roleOf(name, m);
-    const status = statusOf(m, tr);
-    const failure = stepFailure(tr, now);
+    const resolvedExt = resolveExternalMemberState(m, statusOf(m, tr), stepFailure(tr, now), tr?.activity || '');
+    const status = resolvedExt.status;
+    const failure = resolvedExt.failure;
     const usage = tr?.usage || { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0 };
     totalInputTokens += usage.inputTokens;
     totalCacheReadTokens += usage.cacheReadTokens;
@@ -5774,8 +6192,10 @@ function buildSwarmSummaryOnly(appData, id, now = Date.now()) {
       narrator: narratorRank(name, m) >= 0,
       roleWorker: isRoleWorker(name, m),
       failure,
-      transcriptMtime: tr?.mtime || 0,
+      transcriptMtime: tr?.mtime || m._startedAtMs || 0,
       cost,
+      ...(typeof m.runtime === 'string' && m.runtime ? { runtime: m.runtime } : {}),
+      ...(m.externalRun ? { externalRun: true } : {}),
       ...(posts.get(name) || { lastPostSeq: 0, lastPostTs: null }),
     };
   });
@@ -5814,9 +6234,10 @@ function buildSwarmSummaryOnly(appData, id, now = Date.now()) {
     boardKey,
     planKey,
     stateKey: stateMeta.stateKey,
+    runsKey,
     trKeys: trKeysArr.join(','),
-    trStatKeys: computeTranscriptStatKeys(appData, memberConvs),
-    memberConvs,
+    trStatKeys: computeTranscriptStatKeys(appData, memberSpecs),
+    memberConvs: memberSpecs,
     etag: '',
     title,
     head,
@@ -5861,10 +6282,10 @@ function streamBoardLines(boardPath, prevMeta) {
  * Build full snapshot of a swarm WITHOUT retaining large message arrays in JS heap cache.
  * Stores compact swarm summary in `summaryMetaCache` for `listSwarms()`.
  */
-export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees = null } = {}) {
+export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees = null, appDataDirs = [appData] } = {}) {
   const cacheKey = `${appData}\0${id}`;
   const now = Date.now();
-  const meta = readSwarmMeta(appData, id, now);
+  const meta = readSwarmMeta(appData, id, now, appDataDirs);
   if (!meta) {
     summaryMetaCache.delete(cacheKey);
     boardTailCache.delete(swarmDir(appData, id));
@@ -5891,6 +6312,7 @@ export function buildSwarmSnapshot(appData, id, { includeRaw = false, worktrees 
     opsKey,
     stateKey: meta.stateMeta?.stateKey || '',
     framesKey: meta.framesKey || '',
+    runsKey: meta.runsKey || '',
   });
   meta.etag = etag;
 
@@ -5993,19 +6415,20 @@ export function getBoardTailStats(appData, id) {
 /**
  * Build incremental swarm delta or full snapshot using byte-offset `board.jsonl` tail caching.
  */
-export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag = '' } = {}) {
+export function buildSwarmDelta({ appData, appDataDirs = null, conversationId, since = 0, prevEtag = '' } = {}) {
   if (!appData || !isValidSwarmId(conversationId)) return null;
+  const dirs = Array.isArray(appDataDirs) && appDataDirs.length ? appDataDirs : [appData];
 
   let swarmId = conversationId;
   let resolvedMember = null;
   let now = Date.now();
-  let meta = readSwarmMeta(appData, swarmId, now);
+  let meta = readSwarmMeta(appData, swarmId, now, dirs);
   if (!meta) {
-    const resolved = resolveConversationSwarm([appData], conversationId);
+    const resolved = resolveConversationSwarm(dirs, conversationId);
     if (!resolved.swarm || !resolved.appData) return null;
     swarmId = resolved.swarm;
     resolvedMember = resolved.member;
-    meta = readSwarmMeta(appData, swarmId, now);
+    meta = readSwarmMeta(resolved.appData, swarmId, now, dirs);
     if (!meta) return null;
   } else {
     resolvedMember = meta.member;
@@ -6050,7 +6473,7 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
       };
     }
     // Cold cache with matching etag: populate tail cache once to obtain exact head
-    const snap = buildSwarmSnapshot(appData, swarmId);
+    const snap = buildSwarmSnapshot(appData, swarmId, { appDataDirs: dirs });
     if (!snap) return null;
     return {
       ok: true,
@@ -6064,7 +6487,7 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
   }
 
   const returnFull = () => {
-    const snap = buildSwarmSnapshot(appData, swarmId);
+    const snap = buildSwarmSnapshot(appData, swarmId, { appDataDirs: dirs });
     if (!snap) return null;
     return {
       ok: true,
@@ -6197,6 +6620,7 @@ export function buildSwarmDelta({ appData, conversationId, since = 0, prevEtag =
     opsKey,
     stateKey: meta.stateMeta?.stateKey || '',
     framesKey: meta.framesKey || '',
+    runsKey: meta.runsKey || '',
   });
   meta.etag = finalEtag;
 
@@ -6302,41 +6726,88 @@ function listQualifiedIds(appData, matchLeaf = null) {
   return out;
 }
 
+const MAX_SCANNED_PER_ROOT = 200;
+const SCAN_CAP_TRIGGER = 600;
+
 function scanSwarmIds(appDataDirs) {
   const rootKey = appDataDirs.join('\0');
   const now = Date.now();
   const hit = swarmIdsScanCache.get(rootKey);
-  if (hit && now - hit.at < SWARM_SCAN_TTL_MS) return hit.entries;
-
-  const seen = new Set();
-  const entries = [];
-  for (const appData of appDataDirs) {
-    const brainPath = join(appData, 'brain');
-    const checkCandidate = (id) => {
-      if (seen.has(id) || !isValidSwarmId(id)) return;
-      try {
-        const swRoot = safeBrainSubpath(appData, id);
-        if (!swRoot || lstatSync(swRoot).isSymbolicLink()) return;
-        const memPath = join(swarmDir(appData, id), 'members.json');
-        const memLst = lstatSync(memPath);
-        if (memLst.isSymbolicLink() || !memLst.isFile()) return;
-        seen.add(id);
-        entries.push({ appData, id });
-      } catch {}
-    };
-    for (const id of safeReaddir(brainPath)) {
-      if (id === 'v1') {
-        for (const qid of listQualifiedIds(appData)) checkCandidate(qid);
-        continue;
+  let baseEntries;
+  if (hit && now - hit.at < SWARM_SCAN_TTL_MS) {
+    baseEntries = hit.entries;
+  } else {
+    const seen = new Set();
+    baseEntries = [];
+    for (const appData of appDataDirs) {
+      const brainPath = join(appData, 'brain');
+      const rootCandidates = [];
+      const checkCandidate = (id) => {
+        if (seen.has(id) || !isValidSwarmId(id)) return;
+        try {
+          const swRoot = safeBrainSubpath(appData, id);
+          if (!swRoot || lstatSync(swRoot).isSymbolicLink()) return;
+          const memPath = join(swarmDir(appData, id), 'members.json');
+          const memLst = lstatSync(memPath);
+          if (memLst.isSymbolicLink() || !memLst.isFile()) return;
+          seen.add(id);
+          rootCandidates.push({ appData, id, memPath, mtime: memLst.mtimeMs || 0 });
+        } catch {}
+      };
+      for (const id of safeReaddir(brainPath)) {
+        if (id === 'v1') {
+          for (const qid of listQualifiedIds(appData)) checkCandidate(qid);
+          continue;
+        }
+        checkCandidate(id);
       }
-      checkCandidate(id);
+      if (rootCandidates.length > SCAN_CAP_TRIGGER) {
+        rootCandidates.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id));
+        rootCandidates.length = MAX_SCANNED_PER_ROOT;
+      }
+      for (const c of rootCandidates) {
+        baseEntries.push({ appData: c.appData, id: c.id });
+      }
+    }
+    lruSet(swarmIdsScanCache, rootKey, { at: now, entries: baseEntries }, 16);
+  }
+
+  const { runs } = loadExternalRuns(appDataDirs, now);
+  if (!runs.length) return baseEntries;
+
+  const entries = [...baseEntries];
+  const seenIds = new Set(entries.map((e) => e.id));
+  const nativeMemberConvs = new Set();
+  for (const { appData, id } of baseEntries) {
+    const mf = readSmallCached(join(swarmDir(appData, id), 'members.json'), smallFileCache, 1024 * 1024);
+    if (!mf.text) continue;
+    const roster = parseRoster(mf.text);
+    for (const m of Object.values(roster?.members || {})) {
+      if (m && typeof m === 'object' && m.conversation_id) nativeMemberConvs.add(m.conversation_id);
     }
   }
-  lruSet(swarmIdsScanCache, rootKey, { at: now, entries }, 16);
+
+  let hasUnlinked = false;
+  let unlinkedAppData = '';
+  for (const r of runs) {
+    const p = r.parent_conversation_id;
+    if (!p) {
+      hasUnlinked = true;
+      if (!unlinkedAppData) unlinkedAppData = r.appData;
+      continue;
+    }
+    if (!isValidSwarmId(p) || seenIds.has(p) || nativeMemberConvs.has(p)) continue;
+    const hostDir = appDataDirs.find((d) => existsSync(join(d, 'brain', p))) || r.appData;
+    seenIds.add(p);
+    entries.push({ appData: hostDir, id: p });
+  }
+  if (hasUnlinked && !seenIds.has('opencode-runs') && unlinkedAppData) {
+    entries.push({ appData: unlinkedAppData, id: 'opencode-runs' });
+  }
   return entries;
 }
 
-/** Resolve which swarm a conversation belongs to (coordinator dir or member roster). */
+/** Resolve which swarm a conversation belongs to (coordinator dir, member roster, or attached external runs). */
 export function resolveConversationSwarm(appDataDirs, conv) {
   if (!isValidSwarmId(conv)) return { appData: null, swarm: null, member: null };
   for (const appData of appDataDirs) {
@@ -6371,6 +6842,28 @@ export function resolveConversationSwarm(appDataDirs, conv) {
     const member = Object.entries(roster?.members || {}).find(([, m]) => m?.conversation_id === conv)?.[0] || null;
     if (member) return { appData, swarm: id, member };
   }
+
+  const { runs } = loadExternalRuns(appDataDirs);
+  if (runs.length) {
+    if (conv === 'opencode-runs') {
+      const unlinked = runs.find((r) => !r.parent_conversation_id);
+      if (unlinked) return { appData: unlinked.appData, swarm: 'opencode-runs', member: null, virtual: true };
+    }
+    const matching = runs.filter((r) => r.parent_conversation_id === conv);
+    if (matching.length) {
+      const hostDir = appDataDirs.find((d) => existsSync(join(d, 'brain', conv))) || matching[0].appData;
+      return { appData: hostDir, swarm: conv, member: 'coordinator', virtual: true };
+    }
+    const runMatch = runs.find((r) => r.run_id === conv);
+    if (runMatch) {
+      if (runMatch.parent_conversation_id) {
+        const parentRes = resolveConversationSwarm(appDataDirs, runMatch.parent_conversation_id);
+        if (parentRes.swarm) return parentRes;
+      } else {
+        return { appData: runMatch.appData, swarm: 'opencode-runs', member: null, virtual: true };
+      }
+    }
+  }
   return { appData: null, swarm: null, member: null };
 }
 
@@ -6380,7 +6873,7 @@ export function listSwarms(appDataDirs, onSnapshot = null) {
   const now = Date.now();
   for (const { appData, id } of scanSwarmIds(appDataDirs)) {
     const cacheKey = `${appData}\0${id}`;
-    const keys = getSwarmMetaKeys(appData, id);
+    const keys = getSwarmMetaKeys(appData, id, appDataDirs);
     if (!keys) {
       summaryMetaCache.delete(cacheKey);
       continue;
@@ -6391,7 +6884,8 @@ export function listSwarms(appDataDirs, onSnapshot = null) {
       hit.membersKey === keys.membersKey &&
       hit.boardKey === keys.boardKey &&
       hit.planKey === keys.planKey &&
-      hit.stateKey === keys.stateKey
+      hit.stateKey === keys.stateKey &&
+      (hit.runsKey || '') === (keys.runsKey || '')
     ) {
       lruSet(summaryMetaCache, cacheKey, hit, SUMMARY_CACHE_LIMIT);
       if (now - hit.checkedAt < SNAPSHOT_TRANSCRIPT_TTL_MS) {
@@ -6413,7 +6907,7 @@ export function listSwarms(appDataDirs, onSnapshot = null) {
     if (onSnapshot) {
       const stateMeta = readFleetStateMeta(swarmDir(appData, id));
       if (!stateMeta.state.archived) {
-        const snap = buildSwarmSnapshot(appData, id);
+        const snap = buildSwarmSnapshot(appData, id, { appDataDirs });
         if (!snap) continue;
         onSnapshot(appData, id, snap, keys);
         const entry = summaryMetaCache.get(cacheKey);
@@ -6422,7 +6916,7 @@ export function listSwarms(appDataDirs, onSnapshot = null) {
       }
     }
 
-    const entry = buildSwarmSummaryOnly(appData, id, now);
+    const entry = buildSwarmSummaryOnly(appData, id, now, appDataDirs);
     if (entry) list.push(entry.summary);
   }
   list.sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || b.activeCount - a.activeCount || b.lastActivityTs - a.lastActivityTs);
@@ -6466,15 +6960,15 @@ export function getPortfolio(appDataDirs) {
 }
 
 /** Validate and resolve a screenshot frame path listed on the board/view under `<appData>/brain/` or a workspace git repo. */
-export function resolveAllowedFrame(appData, swarmId, targetPath) {
+export function resolveAllowedFrame(appData, swarmId, targetPath, appDataDirs = [appData]) {
   if (!appData || !isValidSwarmId(swarmId) || typeof targetPath !== 'string' || !targetPath) return null;
   const extMatch = targetPath.match(/\.[a-z]+$/i);
   const contentType = extMatch ? FRAME_EXT[extMatch[0].toLowerCase()] : null;
   if (!contentType) return null;
 
   const dir = swarmDir(appData, swarmId);
-  const membersFile = readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024);
-  const roster = parseRoster(membersFile.text || '');
+  const loaded = loadRosterWithExternalRuns(appData, swarmId, appDataDirs);
+  const roster = loaded ? loaded.roster : parseRoster(readSmallCached(join(dir, 'members.json'), smallFileCache, 1024 * 1024).text || '');
   const narratorName = pickNarrator(roster);
   const vf = readView(appData, swarmId, dir, narratorName ? roster?.members?.[narratorName] : null);
   const { plan } = readPlan(dir);
@@ -6488,7 +6982,7 @@ export function resolveAllowedFrame(appData, swarmId, targetPath) {
       const transcripts = new Map(
         Object.entries(roster?.members || {})
           .filter(([, m]) => m && typeof m === 'object' && m.conversation_id)
-          .map(([n, m]) => [n, summarizeTranscript(appData, m.conversation_id)]),
+          .map(([n, m]) => [n, summarizeTranscript(m._appData || appData, m.conversation_id)]),
       );
       listed = collectLiveBrainFrames(appData, swarmId, roster, {
         transcripts,
@@ -6501,7 +6995,14 @@ export function resolveAllowedFrame(appData, swarmId, targetPath) {
   }
   if (!listed) return null;
 
-  return resolveServableFrame(appData, targetPath, allowedRepoRoots);
+  const frameSearchDirs = [
+    ...new Set([
+      appData,
+      ...(Array.isArray(appDataDirs) ? appDataDirs : []),
+      ...Object.values(roster?.members || {}).map((m) => m?._appData).filter(Boolean),
+    ]),
+  ];
+  return resolveServableFrame(frameSearchDirs, targetPath, allowedRepoRoots);
 }
 
 export function unseenBy(snap, member) {
@@ -6699,25 +7200,35 @@ function checkConfinedSegment(segPath, expectedReal, brainRoot) {
   return 'ok';
 }
 
-function resolveConfinedTranscriptPath(appData, swarmId, memberConv) {
+function resolveConfinedTranscriptPath(appData, swarmId, memberConv, { memberAppData = appData, allowVirtual = false } = {}) {
+  const targetAppData = memberAppData || appData;
   let brainReal;
   try {
-    brainReal = realpathSync(join(appData, 'brain'));
+    brainReal = realpathSync(join(targetAppData, 'brain'));
   } catch {
     return { ok: false, status: 404, error: 'Swarm not found' };
   }
   const brainRoot = brainReal.endsWith(sep) ? brainReal : brainReal + sep;
-  try {
-    const membersReal = realpathSync(join(swarmDir(appData, swarmId), 'members.json'));
-    if (!membersReal.startsWith(brainRoot)) {
-      return { ok: false, status: 400, error: 'Transcript path confinement violation' };
+  if (!allowVirtual) {
+    let swarmBrainReal;
+    try {
+      swarmBrainReal = realpathSync(join(appData, 'brain'));
+    } catch {
+      return { ok: false, status: 404, error: 'Swarm not found' };
     }
-  } catch {
-    return { ok: false, status: 404, error: 'Swarm not found' };
+    const swarmBrainRoot = swarmBrainReal.endsWith(sep) ? swarmBrainReal : swarmBrainReal + sep;
+    try {
+      const membersReal = realpathSync(join(swarmDir(appData, swarmId), 'members.json'));
+      if (!membersReal.startsWith(swarmBrainRoot)) {
+        return { ok: false, status: 400, error: 'Transcript path confinement violation' };
+      }
+    } catch {
+      return { ok: false, status: 404, error: 'Swarm not found' };
+    }
   }
 
   const convParts = memberConv.split('/');
-  const memberDir = join(appData, 'brain', ...convParts);
+  const memberDir = join(targetAppData, 'brain', ...convParts);
   const sysDir = join(memberDir, '.system_generated');
   const logsDir = join(sysDir, 'logs');
   const trPath = join(logsDir, 'transcript.jsonl');
@@ -7195,7 +7706,7 @@ export function readTranscriptSteps(appDataDirs, opts = {}) {
     return { ok: false, status: 404, error: 'Swarm not found' };
   }
 
-  const roster = getSwarmRoster(resolved.appData, resolved.swarm);
+  const roster = getSwarmRoster(resolved.appData, resolved.swarm, dirs);
   if (!roster || !roster.members || !Object.hasOwn(roster.members, member)) {
     return { ok: false, status: 404, error: 'Member not found' };
   }
@@ -7206,7 +7717,11 @@ export function readTranscriptSteps(appDataDirs, opts = {}) {
     return { ok: false, status: 400, error: 'Invalid member conversationId' };
   }
 
-  const confined = resolveConfinedTranscriptPath(resolved.appData, resolved.swarm, memberConv);
+  const memberAppData = mObj?._appData || resolved.appData;
+  const confined = resolveConfinedTranscriptPath(resolved.appData, resolved.swarm, memberConv, {
+    memberAppData,
+    allowVirtual: Boolean(resolved.virtual || mObj?.externalRun),
+  });
   if (!confined.ok) return confined;
 
   if (confined.missing || confined.stat.size === 0) {
@@ -7222,7 +7737,7 @@ export function readTranscriptSteps(appDataDirs, opts = {}) {
     };
   }
 
-  const trSummary = summarizeTranscript(resolved.appData, memberConv);
+  const trSummary = summarizeTranscript(memberAppData, memberConv);
   const totalSteps = trSummary?.summary?.steps || 0;
 
   if (before === 0) {

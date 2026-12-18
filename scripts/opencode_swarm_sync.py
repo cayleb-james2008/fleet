@@ -189,12 +189,20 @@ def model_str(session: dict) -> str:
     return model_str(meta) if meta else ""
 
 
-def is_busy(session: dict) -> bool:
+def is_busy(session: dict, active_ids: set[str] | None = None, now_ms: int | None = None) -> bool:
+    sid = str(session.get("id") or "")
+    if active_ids is not None and sid in active_ids:
+        return True
     times = session.get("time") or {}
-    if times.get("archived"):
-        return False
     busy, idle = times.get("busy") or 0, times.get("idle") or 0
-    return bool(busy) and busy > idle
+    busy_clock = bool(busy) and busy > idle
+    if times.get("archived"):
+        if not busy_clock:
+            return False
+        if now_ms is not None and (now_ms - _session_updated_ms(session)) > 15 * 60 * 1000:
+            return False
+        return True
+    return busy_clock
 
 
 def root_of(session: dict, by_id: dict[str, dict]) -> str:
@@ -234,7 +242,12 @@ def _session_updated_ms(session: dict) -> int:
         return 0
 
 
-def select_sessions(sessions: list[dict], now_ms: int, window_days: float = WINDOW_DAYS) -> dict[str, dict]:
+def select_sessions(
+    sessions: list[dict],
+    now_ms: int,
+    window_days: float = WINDOW_DAYS,
+    active_ids: set[str] | None = None,
+) -> dict[str, dict]:
     """Retention window: recent or busy sessions, closed over ancestors/descendants."""
     by_id: dict[str, dict] = {}
     for s in sessions:
@@ -244,7 +257,7 @@ def select_sessions(sessions: list[dict], now_ms: int, window_days: float = WIND
     window_ms = window_days * DAY_MS
     seeds = set()
     for sid, s in by_id.items():
-        if (s.get("time") or {}).get("archived"):
+        if (s.get("time") or {}).get("archived") and not is_busy(s, active_ids=active_ids, now_ms=now_ms):
             continue
         if (now_ms - _session_updated_ms(s)) <= window_ms:
             seeds.add(sid)
@@ -277,7 +290,8 @@ def canonical_members_payload(title: str, members: dict) -> str:
 
 def member_entry(session: dict, root_id: str, busy: bool, last_read_seq: int = 0) -> dict:
     sid = str(session.get("id") or "")
-    killed = bool((session.get("time") or {}).get("archived"))
+    is_archived = bool((session.get("time") or {}).get("archived"))
+    killed = is_archived and not busy
     running = busy and not killed
     return {
         "conversation_id": sid,
@@ -754,9 +768,10 @@ def terminalize_steps(steps: list[dict], *, busy: bool, updated_ms: int) -> list
 
 
 def derive_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None, *, active: bool | None = None) -> bool:
-    if (session.get("time") or {}).get("archived"):
-        return False
+    is_archived = bool((session.get("time") or {}).get("archived"))
     if active is False:
+        return False
+    if is_archived and active is not True and not is_busy(session, now_ms=now_ms):
         return False
     if not messages:
         return True if active is True else is_busy(session)
@@ -787,12 +802,13 @@ def derive_busy(session: dict, messages: list[dict] | None, now_ms: int | None =
 
 def effective_busy(session: dict, messages: list[dict] | None, now_ms: int | None = None, *, active: bool | None = None) -> bool:
     """Message-derived busy, converged with the JS bridge's session-clock busy."""
-    if (session.get("time") or {}).get("archived"):
-        return False
+    is_archived = bool((session.get("time") or {}).get("archived"))
     if active is False:
         return False
     if active is True:
         return True
+    if is_archived and not is_busy(session, now_ms=now_ms):
+        return False
     if derive_busy(session, messages, now_ms, active=active):
         return True
     if messages and _msg_kind(messages[-1]) == "user":
@@ -1205,7 +1221,7 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
     if not sessions:
         # A successful-but-empty session list must never GC the whole brain.
         return 0, 0, 0
-    kept = select_sessions(sessions, now_ms)
+    kept = select_sessions(sessions, now_ms, active_ids=active_ids)
     writes = 0
     messages_by_id: dict[str, list[dict] | None] = {}
     fetch_window_ms = MESSAGE_FETCH_WINDOW_HOURS * 3600 * 1000
@@ -1218,7 +1234,7 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
         if fetched.get(sid) == upd and not _transcript_conflicts(root, sid, session, active=active, now_ms=now_ms):
             continue
         tstate = _transcript_state(root, sid) if sid not in fetched else "other"
-        if active is True or is_busy(session) or now_ms - upd <= 3600 * 1000:
+        if active is True or is_busy(session, active_ids=active_ids, now_ms=now_ms) or now_ms - upd <= 3600 * 1000:
             urgent.append((upd, sid, session, upd))
         elif now_ms - upd <= fetch_window_ms or tstate in ("missing", "working", "other"):
             backlog.append((upd, sid, session, upd))
@@ -1317,6 +1333,38 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
                     payload = json.dumps({"title": doc["title"], "goal": doc["title"], "workstreams": workstreams}, indent=1, ensure_ascii=False) + "\n"
                     if write_if_changed(ppath, payload):
                         writes += 1
+    for sid, s in by_all.items():
+        if sid in kept or not (s.get("time") or {}).get("archived"):
+            continue
+        mpath = root / "brain" / sid / ".system_generated" / "swarm" / "members.json"
+        if not mpath.is_file():
+            continue
+        upd = _session_updated_ms(s)
+        tpath = root / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+        if tpath.is_file() and _transcript_state(root, sid) in ("working", "other"):
+            try:
+                existing_steps = [json.loads(ln) for ln in tpath.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+            except (OSError, ValueError):
+                existing_steps = []
+            term_steps = terminalize_steps(existing_steps, busy=False, updated_ms=upd)
+            if term_steps:
+                if write_if_changed(tpath, "".join(json.dumps(st, ensure_ascii=False) + "\n" for st in term_steps)):
+                    writes += 1
+        try:
+            doc = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("members"), dict):
+            changed_m = False
+            for m_obj in doc["members"].values():
+                if isinstance(m_obj, dict) and not m_obj.get("killed"):
+                    m_obj["killed"] = True
+                    m_obj["phase"] = "KILLED"
+                    m_obj["desired_state"] = "KILLED"
+                    m_obj["wake_mode"] = "mentions"
+                    changed_m = True
+            if changed_m and write_if_changed(mpath, canonical_members_payload(str(doc.get("title") or ""), doc["members"])):
+                writes += 1
     gc = gc_stale(root, set(kept.keys()), now_ms, fetched_ids=set(by_all.keys()))
     return len(groups), writes, gc
 

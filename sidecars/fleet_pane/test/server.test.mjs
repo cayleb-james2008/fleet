@@ -3629,3 +3629,92 @@ test('GET /api/frame serves workspace screenshots, sets versioned ETag/Cache-Con
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sidecar mode auto-attaches external OpenCode runs to active chat, serves cross-root /api/transcript and /api/frame, and keeps empty chats isolated', async () => {
+  const dir = makeScratchDir('srv-ext-opencode-');
+  const prevExec = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  const prevXdg = process.env.XDG_DATA_HOME;
+  const prevDisable = process.env.FLEET_DISABLE_OPENCODE_SWARM;
+  try {
+    const agAppData = join(dir, 'ag');
+    const xdgData = join(dir, 'xdg');
+    const ocAppData = join(xdgData, 'unified-agent-harness', 'opencode-swarm');
+    const distDir = join(dir, 'dist');
+    const chatId = '55555555-5555-4555-8555-555555555555';
+    const otherEmpty = '66666666-6666-4666-8666-666666666666';
+    const runId = 'ocrun_srv_1';
+    mkdirSync(join(agAppData, 'brain', chatId), { recursive: true });
+    mkdirSync(join(agAppData, 'brain', otherEmpty), { recursive: true });
+    mkdirSync(join(ocAppData, 'runs'), { recursive: true });
+    mkdirSync(join(ocAppData, 'brain', runId, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(ocAppData, 'brain', runId, 'screenshots'), { recursive: true });
+    mkdirSync(distDir, { recursive: true });
+    writeFileSync(join(distDir, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    const shotPath = join(ocAppData, 'brain', runId, 'screenshots', 'shot-1796908250816-proof-12345678.png');
+    writeFileSync(shotPath, pngBytes);
+    writeFileSync(
+      join(ocAppData, 'brain', runId, '.system_generated', 'logs', 'transcript.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 0, created_at: '2026-12-17T11:05:00.000Z', content: 'Verify E2E' }) + '\n',
+    );
+    writeFileSync(
+      join(ocAppData, 'runs', `${runId}.json`),
+      JSON.stringify({
+        run_id: runId,
+        parent_conversation_id: chatId,
+        name: 'ember-proof',
+        title: 'Ember Proof',
+        agent: 'verifier',
+        pid: process.pid,
+        status: 'running',
+        started_at_ms: Date.now() - 1000,
+        updated_at_ms: Date.now(),
+        last_activity: 'Running tests',
+      }),
+    );
+
+    process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = join(agAppData, 'sidecar_data', 'fleet');
+    process.env.XDG_DATA_HOME = xdgData;
+    delete process.env.FLEET_DISABLE_OPENCODE_SWARM;
+
+    const handlers = createFleetHandlers({
+      store,
+      distDir,
+      defaultConversationId: chatId,
+      isSidecar: true,
+    });
+
+    const swRes = JSON.parse(handlers.getSwarmPacked({}).raw.toString('utf8'));
+    assert.equal(swRes.swarm, chatId);
+    const worker = swRes.members.find((m) => m.conversation_id === runId);
+    assert.ok(worker);
+    assert.equal(worker.runtime, 'opencode');
+    assert.equal(worker.status, 'working');
+
+    const trRes = handlers.getTranscript({ conversationId: chatId, member: 'ember-proof' });
+    assert.equal(trRes.status, 200);
+    const trJson = JSON.parse(trRes.packed.raw.toString('utf8'));
+    assert.equal(trJson.steps.length, 1);
+
+    const frRes = handlers.getFrame({ conversationId: chatId, path: shotPath });
+    assert.equal(frRes.status, 200);
+    assert.equal(frRes.contentType, 'image/png');
+
+    const badFr = handlers.getFrame({ conversationId: chatId, path: join(ocAppData, 'brain', runId, 'screenshots', '..', '..', '..', 'etc', 'passwd.png') });
+    assert.equal(badFr.status, 404);
+
+    // Unrelated empty chat remains isolated
+    const emptyRes = JSON.parse(handlers.getSwarmPacked({ conversationId: otherEmpty }).raw.toString('utf8'));
+    assert.equal(emptyRes.swarm, null);
+    assert.deepEqual(emptyRes.swarms, []);
+  } finally {
+    if (prevExec === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevExec;
+    if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdg;
+    if (prevDisable === undefined) delete process.env.FLEET_DISABLE_OPENCODE_SWARM;
+    else process.env.FLEET_DISABLE_OPENCODE_SWARM = prevDisable;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

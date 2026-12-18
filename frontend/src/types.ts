@@ -71,6 +71,10 @@ export interface SwarmMember {
   byModel?: Record<string, ModelUsageEntry>;
   workspace_mode?: string;
   workspace?: string;
+  runtime?: string;
+  externalRun?: boolean;
+  runTitle?: string;
+  cwd?: string;
   posts: number;
   lastPostSeq: number;
   lastPostTime: string;

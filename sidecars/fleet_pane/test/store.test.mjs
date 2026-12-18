@@ -26,6 +26,7 @@ import {
   computeOwnershipChain,
   computeSwarmEconomics,
   createCheckpoint,
+  findAppDataDirs,
   findCoordinatorConvId,
   getBoardTailStats,
   getModelSpec,
@@ -34,6 +35,7 @@ import {
   getSwarmOpContext,
   listCheckpoints,
   resolveAllowedFrame,
+  resolveConversationSwarm,
   listSwarms,
   normalizePlan,
   readFleetState,
@@ -3403,6 +3405,253 @@ test('replyQuestion ignores markdown table rows/headings, working peek avoids Id
     assert.notEqual(coord.activityPeek?.label, 'Idle on turn');
     assert.equal(scout.replyAsk, '');
     assert.equal(snap.frames[0]?.caption, 'thumb 6 raw');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('external OpenCode runs auto-attach to native swarms and non-swarm chats, resolve cross-root frames, and clear dead PIDs', () => {
+  const dir = makeScratchDir('oc-runs-');
+  const prevExec = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  const prevXdg = process.env.XDG_DATA_HOME;
+  const prevDisable = process.env.FLEET_DISABLE_OPENCODE_SWARM;
+  try {
+    const agAppData = join(dir, 'ag');
+    const xdgData = join(dir, 'xdg');
+    const ocAppData = join(xdgData, 'unified-agent-harness', 'opencode-swarm');
+    process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = agAppData;
+    process.env.XDG_DATA_HOME = xdgData;
+    process.env.FLEET_DISABLE_OPENCODE_SWARM = '0';
+
+    const coord = '99999999-1111-4111-8111-111111111111';
+    const swDir = join(agAppData, 'brain', coord, '.system_generated', 'swarm');
+    mkdirSync(swDir, { recursive: true });
+    writeFileSync(
+      join(swDir, 'members.json'),
+      JSON.stringify({
+        title: 'Native With OpenCode',
+        members: {
+          coordinator: { conversation_id: coord, role: 'coordinator', killed: false },
+        },
+      }),
+    );
+
+    const run1 = 'ocrun_nat_1';
+    const run1Logs = join(ocAppData, 'brain', run1, '.system_generated', 'logs');
+    mkdirSync(run1Logs, { recursive: true });
+    writeFileSync(
+      join(run1Logs, 'transcript.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 0, created_at: '2026-12-17T11:00:00.000Z', content: 'Audit Kairos' }) + '\n',
+    );
+    mkdirSync(join(ocAppData, 'runs'), { recursive: true });
+    writeFileSync(
+      join(ocAppData, 'runs', `${run1}.json`),
+      JSON.stringify({
+        run_id: run1,
+        parent_conversation_id: coord,
+        name: 'kairos-audit',
+        title: 'Kairos Audit',
+        agent: 'general',
+        pid: process.pid,
+        status: 'running',
+        started_at_ms: Date.now() - 2000,
+        updated_at_ms: Date.now(),
+        last_activity: 'Checking Kairos',
+      }),
+    );
+
+    const discovered = findAppDataDirs();
+    const nativeSnap = buildSwarmSnapshot(agAppData, coord, { appDataDirs: discovered });
+    assert.ok(nativeSnap);
+    assert.ok(nativeSnap.members.some((m) => m.conversation_id === run1 && m.runtime === 'opencode' && m.status === 'working'));
+
+    const chatId = '88888888-2222-4222-8222-222222222222';
+    const run2 = 'ocrun_virt_2';
+    const run2Logs = join(ocAppData, 'brain', run2, '.system_generated', 'logs');
+    mkdirSync(run2Logs, { recursive: true });
+    writeFileSync(
+      join(run2Logs, 'transcript.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 0, created_at: '2026-12-17T11:01:00.000Z', content: 'Audit UACG' }) + '\n',
+    );
+    writeFileSync(
+      join(ocAppData, 'runs', `${run2}.json`),
+      JSON.stringify({
+        run_id: run2,
+        parent_conversation_id: chatId,
+        name: 'ember-uacg',
+        title: 'Ember UACG G1',
+        agent: 'general',
+        pid: process.pid,
+        status: 'running',
+        started_at_ms: Date.now() - 2000,
+        updated_at_ms: Date.now(),
+        last_activity: 'Starting Ember UACG G1',
+      }),
+    );
+
+    const resolvedChat = resolveConversationSwarm(discovered, chatId);
+    assert.equal(resolvedChat.swarm, chatId);
+    assert.equal(resolvedChat.virtual, true);
+    const delta = buildSwarmDelta({ appData: resolvedChat.appData, appDataDirs: discovered, conversationId: chatId, since: 0 });
+    assert.equal(delta.mode, 'full');
+    assert.ok(delta.members.some((m) => m.conversation_id === run2 && m.status === 'working'));
+    const trRes = readTranscriptSteps(discovered, { conversationId: chatId, member: 'ember-uacg' });
+    assert.equal(trRes.ok, true);
+    assert.equal(trRes.steps.length, 1);
+
+    const runDead = 'ocrun_dead_3';
+    writeFileSync(
+      join(ocAppData, 'runs', `${runDead}.json`),
+      JSON.stringify({
+        run_id: runDead,
+        parent_conversation_id: chatId,
+        name: 'dead-worker',
+        title: 'Dead Worker',
+        agent: 'general',
+        pid: 999999999,
+        status: 'running',
+        started_at_ms: Date.now() - 1000,
+        updated_at_ms: Date.now(),
+      }),
+    );
+    const delta2 = buildSwarmDelta({ appData: resolvedChat.appData, appDataDirs: discovered, conversationId: chatId, since: 0 });
+    const deadMember = delta2.members.find((m) => m.conversation_id === runDead);
+    assert.ok(deadMember);
+    assert.equal(deadMember.status, 'waiting');
+  } finally {
+    if (prevExec === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevExec;
+    if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdg;
+    if (prevDisable === undefined) delete process.env.FLEET_DISABLE_OPENCODE_SWARM;
+    else process.env.FLEET_DISABLE_OPENCODE_SWARM = prevDisable;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[stall] monitor prompts do not trigger false blocked alerts or gate blockers', () => {
+  const dir = makeScratchDir('stall-nudge-');
+  try {
+    const coord = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const mon = 'bbbbbbbb-2222-4222-8222-222222222222';
+    const sw = join(dir, 'brain', coord, '.system_generated', 'swarm');
+    mkdirSync(sw, { recursive: true });
+    writeFileSync(
+      join(sw, 'members.json'),
+      JSON.stringify({
+        title: 'Stall Nudge Test',
+        members: {
+          coordinator: { conversation_id: coord, role: 'coordinator', killed: false },
+          'monitor-2': { conversation_id: mon, role: 'worker', killed: false },
+        },
+      }),
+    );
+    writeFileSync(
+      join(sw, 'board.jsonl'),
+      [
+        JSON.stringify({
+          seq: 1,
+          agent: 'monitor-2',
+          text: '@builder [stall] is for you (no post since / at 18:22). Everyone is waiting; please post status or [done] / [blocked].',
+        }),
+        JSON.stringify({
+          seq: 2,
+          agent: 'monitor-2',
+          text: '[stall] Everyone is waiting: builder has not answered; mark [done] or [blocked].',
+        }),
+      ].join('\n') + '\n',
+    );
+    const snap = buildSwarmSnapshot(dir, coord);
+    assert.ok(snap);
+    assert.equal(snap.triage.filter((t) => t.kind === 'blocked').length, 0);
+    assert.notEqual(snap.gateReadiness?.state, 'blocked');
+    const summary = listSwarms([dir]).find((s) => s.id === coord);
+    assert.equal(summary?.blockedCount, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('listSwarms caps large roots at 200 newest swarms while buildSwarmSnapshot still resolves older IDs directly', () => {
+  const dir = makeScratchDir('cap-root-');
+  try {
+    const oldestId = '00000000-0000-4000-8000-000000000001';
+    for (let i = 1; i <= 615; i++) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      const sw = join(dir, 'brain', id, '.system_generated', 'swarm');
+      mkdirSync(sw, { recursive: true });
+      const memFile = join(sw, 'members.json');
+      writeFileSync(
+        memFile,
+        JSON.stringify({
+          title: `Swarm ${i}`,
+          members: { coordinator: { conversation_id: id, role: 'coordinator', killed: false } },
+        }),
+      );
+      const tSec = 1700000000 + i * 10;
+      utimesSync(memFile, tSec, tSec);
+    }
+    const listed = listSwarms([dir]);
+    assert.equal(listed.length, 200);
+    assert.equal(listed.some((s) => s.id === oldestId), false);
+    const directSnap = buildSwarmSnapshot(dir, oldestId);
+    assert.ok(directSnap);
+    assert.equal(directSnap.id, oldestId);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('native .system_generated/subagents attach cleanly without duplicating roster members', () => {
+  const dir = makeScratchDir('native-sub-');
+  try {
+    const coord = 'cccccccc-3333-4333-8333-333333333333';
+    const subNew = 'dddddddd-4444-4444-8444-444444444444';
+    const subDup = 'eeeeeeee-5555-4555-8555-555555555555';
+    const sw = join(dir, 'brain', coord, '.system_generated', 'swarm');
+    const subDir = join(dir, 'brain', coord, '.system_generated', 'subagents');
+    mkdirSync(sw, { recursive: true });
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(
+      join(sw, 'members.json'),
+      JSON.stringify({
+        title: 'Native Subagents Test',
+        members: {
+          coordinator: { conversation_id: coord, role: 'coordinator', killed: false },
+          'existing-worker': { conversation_id: subDup, role: 'worker', killed: false },
+        },
+      }),
+    );
+    const subLogs = join(dir, 'brain', subNew, '.system_generated', 'logs');
+    mkdirSync(subLogs, { recursive: true });
+    writeFileSync(
+      join(subLogs, 'transcript.jsonl'),
+      JSON.stringify({ type: 'USER_INPUT', step_index: 0, created_at: new Date().toISOString(), content: 'Verify fixes' }) + '\n',
+    );
+    writeFileSync(
+      join(subDir, `${subNew}.json`),
+      JSON.stringify({
+        conversationId: subNew,
+        subagentDescriptor: { typeName: 'verifier', role: 'Cold Verifier' },
+        state: 'SUBAGENT_STATE_ALIVE',
+      }),
+    );
+    writeFileSync(
+      join(subDir, `${subDup}.json`),
+      JSON.stringify({
+        conversationId: subDup,
+        subagentDescriptor: { typeName: 'worker', role: 'Duplicate Worker' },
+        state: 'SUBAGENT_STATE_ALIVE',
+      }),
+    );
+
+    const snap = buildSwarmSnapshot(dir, coord);
+    assert.ok(snap);
+    const attached = snap.members.filter((m) => m.conversation_id === subNew);
+    assert.equal(attached.length, 1);
+    assert.equal(attached[0].runtime, 'subagent');
+    assert.equal(attached[0].status, 'working');
+    assert.equal(snap.members.filter((m) => m.conversation_id === subDup).length, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

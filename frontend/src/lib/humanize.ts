@@ -121,6 +121,9 @@ export function humanizeTaskStatus(status: SimpleTaskItem["status"]): string {
   }
 }
 
+const STATUS_KEYWORD_RE =
+  /^(?:done|verified|completed|complete|running|in_progress|active|working|blocked|failed|error|pending|queued|todo)$/i;
+
 export function extractTaskItems(snap: SwarmSnapshot | null | undefined): SimpleTaskItem[] {
   const plan = snap?.plan;
   if (plan) {
@@ -136,12 +139,48 @@ export function extractTaskItems(snap: SwarmSnapshot | null | undefined): Simple
     if (plan.tasks && typeof plan.tasks === "object") {
       const entries = Object.entries(plan.tasks);
       if (entries.length > 0) {
-        return entries.map(([title, val], idx) => ({
-          id: `plan-task-${idx}`,
-          title: maskHome(title),
-          owner: "",
-          status: normalizeStatus(val),
-        }));
+        const doneOrVerifiedAgents = new Set<string>();
+        for (const msg of snap?.messages || []) {
+          if (!msg || msg.control || String(msg.kind || "").toLowerCase() === "brief") continue;
+          const clean = String(msg.text || "")
+            .replace(/```[\s\S]*?```/g, " ")
+            .replace(/`+[^`\n]*`+/g, " ");
+          if (/\[stall\]/i.test(clean)) continue;
+          if (/\[(?:done|verified|scale-verified)\]/i.test(clean) && msg.agent) {
+            doneOrVerifiedAgents.add(msg.agent);
+          }
+        }
+        const memberByName = new Map((snap?.members || []).map((m) => [m.name, m]));
+        return entries.map(([key, val], idx) => {
+          const valStr = typeof val === "string" ? val.trim() : "";
+          if (STATUS_KEYWORD_RE.test(valStr)) {
+            return {
+              id: `plan-task-${idx}`,
+              title: maskHome(key),
+              owner: "",
+              status: normalizeStatus(val),
+            };
+          }
+          const member = memberByName.get(key);
+          let status: SimpleTaskItem["status"] = "pending";
+          if (member?.failure && !member?.killed) {
+            status = "blocked";
+          } else if (!member?.killed && member?.status === "working") {
+            status = "running";
+          } else if (
+            member?.killed ||
+            doneOrVerifiedAgents.has(key) ||
+            (member?.status === "waiting" && (member?.posts || 0) > 0)
+          ) {
+            status = "done";
+          }
+          return {
+            id: `plan-task-${idx}`,
+            title: maskHome(valStr || key),
+            owner: key,
+            status,
+          };
+        });
       }
     }
 
@@ -173,6 +212,16 @@ export function extractTaskItems(snap: SwarmSnapshot | null | undefined): Simple
         status: normalizeStatus(th.status ?? th.state),
       }));
     }
+  }
+
+  const workers = (snap?.members || []).filter((m) => !m.killed && m.role !== "coordinator");
+  if (workers.length > 0) {
+    return workers.map((m) => ({
+      id: `worker-${m.conversation_id || m.name}`,
+      title: maskHome(m.runTitle || m.name),
+      owner: m.name,
+      status: m.failure ? "blocked" : m.status === "working" ? "running" : "done",
+    }));
   }
 
   return [];

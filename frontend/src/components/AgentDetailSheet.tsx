@@ -76,6 +76,9 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="truncate text-[14px] font-medium text-ink">{member.name}</span>
             <Pill variant="secondary">{rankMeta.label}</Pill>
+            {member.runtime === "opencode" && (
+              <Pill variant="outline">OpenCode</Pill>
+            )}
             {ownerCue && (
               <span className="truncate text-[12px] text-ink-3">{ownerCue}</span>
             )}
@@ -103,6 +106,9 @@ export function AgentDetailSheet({ member, swarmId, canSendMessage, messages, ow
                 {member.name}
               </slots.Title>
               <Pill variant="secondary">{rankMeta.label}</Pill>
+              {member.runtime === "opencode" && (
+                <Pill variant="outline">OpenCode</Pill>
+              )}
             </div>
             <slots.Sub className="text-[13px] text-ink-2 tabular-nums">
               {isWorking ? "Working right now" : "Standing by"}

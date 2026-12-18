@@ -5,24 +5,35 @@ Usage:
   fleet opencode-agent list [--json]
   fleet opencode-agent run --agent <name> (--prompt TEXT | --prompt-file PATH)
                            [--cwd DIR] [--model PROVIDER/MODEL] [--worktree NAME]
-                           [--session ID] [--title TEXT] [--auto] [--archived]
-                           [--standalone] [--timeout SEC] [--json]
+                           [--session ID] [--title TEXT] [--parent-conversation ID]
+                           [--run-id ID] [--auto] [--archived] [--standalone]
+                           [--timeout SEC] [--json]
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from typing import Any
+import urllib.parse
 
 PLUGIN = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(PLUGIN) not in sys.path:
     sys.path.insert(0, str(PLUGIN))
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import opencode_swarm_sync as oc_sync  # noqa: E402
 
 BUILTIN_AGENTS: tuple[dict[str, str], ...] = (
     {
@@ -208,53 +219,390 @@ def _validate_title(title: str | None) -> str | None:
     return cleaned[:160]
 
 
-def _parse_events(stdout: str) -> dict[str, Any]:
-    texts: list[str] = []
-    errors: list[str] = []
-    session_id = ""
-    tools = 0
-    steps = 0
-    tokens = 0
-    cost = 0.0
-    for line in stdout.splitlines():
-        raw = line.strip()
-        if not raw:
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$")
+PARENT_CONV_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,127}$")
+
+
+def _validate_parent_conversation(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("parent_conversation_id must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if ".." in cleaned or CONTROL_CHAR_RE.search(cleaned) or not PARENT_CONV_RE.match(cleaned):  # proposed(antigravity, 2026-12-17): validate parent conversation id
+        raise ValueError(f"invalid parent_conversation_id: {value!r}")
+    return cleaned
+
+
+def _validate_run_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("run_id must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if ".." in cleaned or CONTROL_CHAR_RE.search(cleaned) or not RUN_ID_RE.match(cleaned):  # proposed(antigravity, 2026-12-17): validate run_id format
+        raise ValueError(f"invalid run_id: {value!r}")
+    return cleaned
+
+
+def _slug_name(title: str | None, agent: str, run_id: str) -> str:
+    base_src = title.strip() if isinstance(title, str) and title.strip() else agent
+    slug = re.sub(r"[^a-z0-9_-]+", "-", base_src.lower()).strip("-_")
+    if not slug:
+        slug = agent
+    return slug[:40] if title else f"{slug[:32]}-{run_id[-4:]}"
+
+
+def _detect_parent_conversation(
+    title: str | None,
+    cwd: Path,
+    brain_root: Path | None = None,
+) -> str:
+    for env_key in ("FLEET_PARENT_CONVERSATION_ID", "ANTIGRAVITY_CONVERSATION_ID", "OPENCODE_SESSION_ID"):
+        raw = os.environ.get(env_key, "").strip()
+        if raw and ".." not in raw and PARENT_CONV_RE.match(raw):
+            return raw
+
+    root = brain_root if brain_root is not None else (Path.home() / ".gemini" / "antigravity" / "brain")
+    if not root.is_dir():
+        return ""
+
+    now = time.time()
+    best_score: tuple[int, int, int, float] | None = None
+    best_id = ""
+    title_needle = title.strip() if isinstance(title, str) and title.strip() else ""
+    cwd_str = str(cwd)
+
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return ""
+
+    for conv_dir in entries:
+        if not conv_dir.is_dir() or conv_dir.is_symlink() or not PARENT_CONV_RE.match(conv_dir.name):
+            continue
+        tr = conv_dir / ".system_generated" / "logs" / "transcript.jsonl"
+        try:
+            st = tr.stat()
+        except OSError:
+            continue
+        if now - st.st_mtime > 180.0 or st.st_size <= 0:
             continue
         try:
-            ev = json.loads(raw)
+            with tr.open("rb") as fh:
+                fh.seek(max(0, st.st_size - 65536))
+                tail = fh.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+
+        matches_title = 1 if (title_needle and title_needle in tail) else 0
+        matches_opencode = 1 if ("opencode-agent" in tail or "opencode_agent_run" in tail or "opencode_agent" in tail) else 0
+        matches_cwd = 1 if (cwd_str and cwd_str in tail) else 0
+        if not (matches_title or matches_opencode):
+            continue
+        has_swarm = 1 if (conv_dir / ".system_generated" / "swarm" / "members.json").is_file() else 0
+        score = (has_swarm, matches_title, matches_opencode + matches_cwd, st.st_mtime)
+        if best_score is None or score > best_score:
+            best_score = score
+            best_id = conv_dir.name
+
+    return best_id
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _is_under_any(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    for root in roots:
+        try:
+            if candidate == root or candidate.is_relative_to(root):
+                return True
         except ValueError:
             continue
-        if not isinstance(ev, dict):
-            continue
-        if not session_id and isinstance(ev.get("sessionID"), str):
-            session_id = ev["sessionID"]
+    return False
+
+
+class _RunLedger:
+    """Streams live OpenCode agent progress into opencode-swarm runs/ and brain/ logs."""
+
+    def __init__(
+        self,
+        *,
+        swarm_root: Path,
+        run_id: str,
+        parent_conversation_id: str,
+        agent: str,
+        model: str,
+        cwd: Path,
+        worktree: str | None,
+        title: str | None,
+        session_id: str | None,
+    ) -> None:
+        self.swarm_root = swarm_root
+        self.run_id = run_id
+        self.parent_conversation_id = parent_conversation_id
+        self.agent = agent
+        self.model = model
+        self.cwd = cwd
+        self.worktree = worktree or ""
+        self.title = title or ""
+        self.name = _slug_name(title, agent, run_id)
+        self.session_id = session_id or ""
+        self.pid = os.getpid()
+        self.child_pid: int | None = None
+        self.started_at_ms = int(time.time() * 1000)
+        self.updated_at_ms = self.started_at_ms
+        self.finished_at_ms: int | None = None
+        self.status = "running"
+        self.exit_code: int | None = None
+        self.last_activity = f"Starting {self.title or self.agent}"
+
+        self.texts: list[str] = []
+        self.errors: list[str] = []
+        self.tools = 0
+        self.steps = 0
+        self.tokens = 0
+        self.cost = 0.0
+
+        self._step_index = 0
+        self._last_step_type = ""
+        self._last_flush_monotonic = 0.0
+        self._seen_shot_hashes: set[str] = set()
+        self._allowed_shot_roots = (
+            cwd.resolve(),
+            (Path.home() / "Work" / "scratch").resolve(),
+        )
+
+        self._run_file = swarm_root / "runs" / f"{run_id}.json"
+        self._brain_dir = swarm_root / "brain" / run_id
+        self._transcript_path = self._brain_dir / ".system_generated" / "logs" / "transcript.jsonl"
+        self._screenshots_dir = self._brain_dir / "screenshots"
+
+    def _append_step(self, step: dict[str, Any]) -> None:
+        self._transcript_path.parent.mkdir(parents=True, exist_ok=True)
+        entry = dict(step)
+        entry["step_index"] = self._step_index
+        self._step_index += 1
+        self._last_step_type = str(entry.get("type") or "")
+        with self._transcript_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            fh.flush()
+
+    def _flush_manifest(self, *, force: bool = False, error: str = "") -> None:
+        now_mono = time.monotonic()
+        if not force and (now_mono - self._last_flush_monotonic) < 1.0:
+            return
+        self._last_flush_monotonic = now_mono
+        self.updated_at_ms = int(time.time() * 1000)
+        payload = {
+            "run_id": self.run_id,
+            "session_id": self.session_id,
+            "parent_conversation_id": self.parent_conversation_id,
+            "name": self.name,
+            "title": self.title,
+            "agent": self.agent,
+            "model": self.model,
+            "cwd": str(self.cwd),
+            "worktree": self.worktree,
+            "pid": self.pid,
+            "child_pid": self.child_pid,
+            "status": self.status,
+            "started_at_ms": self.started_at_ms,
+            "updated_at_ms": self.updated_at_ms,
+            "finished_at_ms": self.finished_at_ms,
+            "exit_code": self.exit_code,
+            "tools": self.tools,
+            "steps": self.steps,
+            "tokens": self.tokens,
+            "cost": round(self.cost, 6),
+            "last_activity": self.last_activity,
+            "error": error,
+        }
+        _atomic_write_json(self._run_file, payload)
+
+    def _capture_screenshots(self, text: str, created_ms: int, fallback_slug: str = "capture") -> None:
+        if not text or not any(ext in text.lower() for ext in (".png", ".jpg", ".jpeg", ".webp")):
+            return
+        for match in oc_sync._FILE_IMG_RE.finditer(text):
+            raw_uri = match.group(1)
+            clean = raw_uri[7:] if raw_uri.lower().startswith("file://") else raw_uri
+            clean = urllib.parse.unquote(clean)
+            try:
+                resolved = Path(clean).resolve()
+            except OSError:
+                continue
+            if not _is_under_any(resolved, self._allowed_shot_roots):
+                continue
+            data = oc_sync._read_safe_image_file(raw_uri)
+            if not data:
+                continue
+            ext = oc_sync._image_ext_from_magic(data)
+            if not ext:
+                continue
+            digest = hashlib.sha256(data).hexdigest()[:10]
+            if digest in self._seen_shot_hashes:
+                continue
+            self._seen_shot_hashes.add(digest)
+            slug = oc_sync._shot_slug(raw_uri, fallback_slug)
+            mid_part = f"{slug}-{digest[:8]}" if slug else digest
+            fname = f"shot-{max(1, created_ms):013d}-{mid_part}.{ext}"
+            self._screenshots_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self._screenshots_dir / f".{fname}.{self.pid}.tmp"
+            tmp.write_bytes(data)
+            ts = max(1, created_ms) / 1000.0
+            os.utime(tmp, (ts, ts))
+            os.replace(tmp, self._screenshots_dir / fname)
+
+    def start(self, prompt: str) -> None:
+        self._flush_manifest(force=True)
+        now_iso = oc_sync._iso_from_ms(self.started_at_ms)
+        self._append_step({
+            "type": "USER_INPUT",
+            "created_at": now_iso,
+            "content": oc_sync._redact(prompt)[:4000],
+        })
+        start_step: dict[str, Any] = {
+            "type": "PLANNER_RESPONSE",
+            "created_at": now_iso,
+            "tool_calls": [{"name": "opencode_agent", "args": {"toolSummary": self.last_activity}}],
+        }
+        if self.model and self.model != "session-default":
+            start_step["model"] = self.model
+        self._append_step(start_step)
+
+    def handle_event(self, ev: dict[str, Any]) -> None:
+        now_ms = int(time.time() * 1000)
+        now_iso = oc_sync._iso_from_ms(now_ms)
+        sid = ev.get("sessionID")
+        saw_new_session = False
+        if isinstance(sid, str) and sid.strip() and sid.strip() != self.session_id:
+            self.session_id = sid.strip()
+            saw_new_session = True
+
         ev_type = ev.get("type")
         part = ev.get("part") if isinstance(ev.get("part"), dict) else {}
-        if ev_type == "text" and isinstance(part.get("text"), str):
-            texts.append(part["text"])
-        elif ev_type == "tool_use":
-            tools += 1
+        model_label = self.model if self.model and self.model != "session-default" else ""
+
+        if ev_type == "tool_use":
+            self.tools += 1
+            tname = str(part.get("tool") or part.get("name") or ev.get("tool") or "tool")
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            inp = state.get("input") if isinstance(state.get("input"), dict) else (
+                part.get("input") if isinstance(part.get("input"), dict) else {}
+            )
+            title_hint = str(state.get("title") or "").strip()
+            summary = oc_sync._redact(title_hint) if title_hint else oc_sync.tool_summary(tname, inp)
+            self.last_activity = oc_sync._one_line(summary, 110)
+            step: dict[str, Any] = {
+                "type": "PLANNER_RESPONSE",
+                "created_at": now_iso,
+                "tool_calls": [{"name": tname, "args": {"toolSummary": self.last_activity}}],
+            }
+            if model_label:
+                step["model"] = model_label
+            self._append_step(step)
+            out_txt = state.get("output")
+            if isinstance(out_txt, str):
+                self._capture_screenshots(out_txt, now_ms, tname)
+            for key_txt in (inp.get("path"), inp.get("filePath"), inp.get("file_path")):
+                if isinstance(key_txt, str):
+                    self._capture_screenshots(key_txt, now_ms, tname)
+        elif ev_type == "reasoning" and isinstance(part.get("text"), str) and part["text"].strip():
+            step = {
+                "type": "PLANNER_RESPONSE",
+                "created_at": now_iso,
+                "thinking": oc_sync._redact(part["text"])[:8000],
+            }
+            if model_label:
+                step["model"] = model_label
+            self._append_step(step)
+        elif ev_type == "text" and isinstance(part.get("text"), str):
+            text_val = part["text"]
+            self.texts.append(text_val)
+            self._capture_screenshots(text_val, now_ms, self.agent)
+            if text_val.strip():
+                self.last_activity = oc_sync._one_line(oc_sync._redact(text_val), 110)
+                step = {
+                    "type": "PLANNER_RESPONSE",
+                    "created_at": now_iso,
+                    "content": oc_sync._redact(text_val)[:8000],
+                }
+                if model_label:
+                    step["model"] = model_label
+                self._append_step(step)
         elif ev_type == "step_finish":
-            steps += 1
+            self.steps += 1
             tok = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
-            tokens += int(tok.get("input") or 0) + int(tok.get("output") or 0) + int(tok.get("reasoning") or 0)
-            cost += float(part.get("cost") or 0.0)
+            in_tok = int(tok.get("input") or 0)
+            out_tok = int(tok.get("output") or 0)
+            reas_tok = int(tok.get("reasoning") or 0)
+            cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+            cache_read = int(cache.get("read") or 0)
+            self.tokens += in_tok + out_tok + reas_tok
+            self.cost += float(part.get("cost") or 0.0)
+            if isinstance(part.get("model"), str) and part["model"].strip():
+                model_label = part["model"].strip()
+            step = {
+                "type": "PLANNER_RESPONSE",
+                "created_at": now_iso,
+                "usage": {
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok + reas_tok,
+                    "cache_read_tokens": cache_read,
+                },
+            }
+            if model_label:
+                step["model"] = model_label
+            self._append_step(step)
         elif ev_type == "error":
             err = ev.get("error")
             if isinstance(err, dict):
                 msg = str(err.get("message") or err.get("type") or json.dumps(err))
             else:
                 msg = str(err or json.dumps(ev))
-            errors.append(msg[:300])
-    return {
-        "session_id": session_id,
-        "reply": texts[-1] if texts else "",
-        "errors": errors,
-        "tools": tools,
-        "steps": steps,
-        "tokens": tokens,
-        "cost": round(cost, 6),
-    }
+            redacted = oc_sync._redact(msg)[:300]
+            self.errors.append(redacted)
+            self.last_activity = oc_sync._one_line(redacted, 110)
+            self._append_step({
+                "type": "ERROR_MESSAGE",
+                "created_at": now_iso,
+                "error": redacted,
+            })
+
+        self._flush_manifest(force=saw_new_session)
+
+    def finish(self, *, exit_code: int | None, error_summary: str, ok: bool) -> None:
+        now_ms = int(time.time() * 1000)
+        now_iso = oc_sync._iso_from_ms(now_ms)
+        self.exit_code = exit_code
+        self.finished_at_ms = now_ms
+        self.status = "done" if ok else "error"
+        if not ok and error_summary and self._last_step_type != "ERROR_MESSAGE":
+            self._append_step({
+                "type": "ERROR_MESSAGE",
+                "created_at": now_iso,
+                "error": oc_sync._redact(error_summary)[:300],
+            })
+        elif ok:
+            idle_step: dict[str, Any] = {
+                "type": "PLANNER_RESPONSE",
+                "created_at": now_iso,
+                "finish": "idle",
+            }
+            if self.model and self.model != "session-default":
+                idle_step["model"] = self.model
+            self._append_step(idle_step)
+        if error_summary:
+            self.last_activity = oc_sync._one_line(oc_sync._redact(error_summary), 110)
+        self._flush_manifest(force=True, error=error_summary)
 
 
 def run_agent(
@@ -266,12 +614,16 @@ def run_agent(
     worktree: str | None = None,
     session_id: str | None = None,
     title: str | None = None,
+    parent_conversation_id: str | None = None,
+    run_id: str | None = None,
     auto: bool = False,
     archived: bool = False,
     standalone: bool = False,
     timeout: int = 600,
     xdg_config_home: Path | None = None,
     plugin_root: Path | None = None,
+    swarm_root: Path | None = None,
+    brain_root: Path | None = None,
 ) -> dict[str, Any]:
     """Run an OpenCode Fleet agent cleanly via `opencode run`, defaulting to the active session model."""
     if not isinstance(prompt, str) or not prompt.strip():
@@ -289,9 +641,16 @@ def run_agent(
     validated_worktree = _validate_worktree(worktree)
     validated_session = _validate_session_id(session_id)
     validated_title = _validate_title(title)
+    validated_parent = _validate_parent_conversation(parent_conversation_id)
+    validated_run_id = _validate_run_id(run_id) or f"ocrun_{int(time.time()):x}_{secrets.token_hex(4)}"
 
     if not shutil.which("opencode"):
         raise RuntimeError("opencode binary not found on PATH")
+
+    resolved_parent = validated_parent or _detect_parent_conversation(
+        validated_title, resolved_cwd, brain_root=brain_root
+    )
+    resolved_swarm_root = Path(swarm_root).expanduser() if swarm_root is not None else oc_sync.swarm_root()
 
     cmd: list[str] = ["opencode", "run", "--format", "json", "--agent", validated_agent]
     if standalone:
@@ -313,38 +672,165 @@ def run_agent(
     if xdg_config_home is not None:
         env["XDG_CONFIG_HOME"] = str(Path(xdg_config_home).expanduser().resolve())
 
-    proc = subprocess.run(
-        cmd,
-        input=prompt,
-        cwd=str(resolved_cwd),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        shell=False,
+    ledger = _RunLedger(
+        swarm_root=resolved_swarm_root,
+        run_id=validated_run_id,
+        parent_conversation_id=resolved_parent,
+        agent=validated_agent,
+        model=validated_model or "session-default",
+        cwd=resolved_cwd,
+        worktree=validated_worktree,
+        title=validated_title,
+        session_id=validated_session,
     )
-    parsed = _parse_events(proc.stdout)
-    errors = list(parsed["errors"])
-    if proc.returncode != 0 and not errors and proc.stderr.strip():
-        errors.append(proc.stderr.strip()[-400:])
-    if not errors and (proc.returncode != 0 or not parsed["reply"].strip()):
-        errors.append(f"opencode exited {proc.returncode} with no reply text")
-    error_summary = "; ".join(errors)[:600]
-    ok = (proc.returncode == 0) and bool(parsed["reply"].strip()) and (not parsed["errors"])
-    return {
-        "ok": ok,
-        "agent": validated_agent,
-        "model": validated_model or "session-default",
-        "cwd": str(resolved_cwd),
-        "session_id": parsed["session_id"] or validated_session or "",
-        "exit_code": proc.returncode,
-        "reply": parsed["reply"],
-        "error": error_summary,
-        "tools": parsed["tools"],
-        "steps": parsed["steps"],
-        "tokens": parsed["tokens"],
-        "cost": parsed["cost"],
-    }
+    ledger.start(prompt)
+
+    stderr_chunks: list[str] = []
+    stderr_len = 0
+    timed_out = threading.Event()
+    proc: subprocess.Popen[str] | None = None
+    timer: threading.Timer | None = None
+    exit_code: int | None = None
+    ok = False
+    error_summary = ""
+    finished = False
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(resolved_cwd),
+            env=env,
+            text=True,
+            bufsize=1,
+            shell=False,
+        )
+        ledger.child_pid = getattr(proc, "pid", None)
+        ledger._flush_manifest(force=True)
+
+        def _write_stdin() -> None:
+            assert proc is not None
+            if proc.stdin is None:
+                return
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.flush()
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        def _drain_stderr() -> None:
+            nonlocal stderr_len
+            assert proc is not None
+            if proc.stderr is None:
+                return
+            try:
+                for line in proc.stderr:
+                    if stderr_len < 32768:
+                        stderr_chunks.append(line)
+                        stderr_len += len(line)
+            except OSError:
+                pass
+
+        stdin_thread = threading.Thread(target=_write_stdin, daemon=True)
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stdin_thread.start()
+        stderr_thread.start()
+
+        deadline = time.monotonic() + timeout
+        timer = threading.Timer(timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
+        if proc.stdout is not None:
+            for raw_line in proc.stdout:
+                if timed_out.is_set() or time.monotonic() > deadline:
+                    _on_timeout()
+                    break
+                raw = raw_line.strip()
+                if not raw:
+                    continue
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    ledger.handle_event(ev)
+
+        remaining = max(0.1, deadline - time.monotonic())
+        try:
+            exit_code = proc.wait(timeout=2.0 if timed_out.is_set() else remaining)
+        except subprocess.TimeoutExpired:
+            _on_timeout()
+            exit_code = proc.wait(timeout=2.0)
+
+        stdin_thread.join(timeout=1.0)
+        stderr_thread.join(timeout=1.0)
+        stderr_text = "".join(stderr_chunks)
+
+        if timed_out.is_set():
+            error_summary = f"opencode timed out after {timeout}s"
+            ledger.finish(exit_code=exit_code, error_summary=error_summary, ok=False)
+            finished = True
+            raise subprocess.TimeoutExpired(cmd, timeout, output="\n".join(ledger.texts), stderr=stderr_text)
+
+        errors = list(ledger.errors)
+        if exit_code != 0 and not errors and stderr_text.strip():
+            errors.append(oc_sync._redact(stderr_text.strip()[-400:]))
+        reply = ledger.texts[-1] if ledger.texts else ""
+        if not errors and (exit_code != 0 or not reply.strip()):
+            errors.append(f"opencode exited {exit_code} with no reply text")
+        error_summary = "; ".join(errors)[:600]
+        ok = (exit_code == 0) and bool(reply.strip()) and (not ledger.errors)
+        ledger.finish(exit_code=exit_code, error_summary=error_summary, ok=ok)
+        finished = True
+        return {
+            "ok": ok,
+            "run_id": ledger.run_id,
+            "parent_conversation_id": ledger.parent_conversation_id,
+            "agent": validated_agent,
+            "model": validated_model or "session-default",
+            "cwd": str(resolved_cwd),
+            "session_id": ledger.session_id or validated_session or "",
+            "exit_code": exit_code,
+            "reply": reply,
+            "error": error_summary,
+            "tools": ledger.tools,
+            "steps": ledger.steps,
+            "tokens": ledger.tokens,
+            "cost": round(ledger.cost, 6),
+        }
+    except subprocess.TimeoutExpired:
+        raise
+    except Exception as exc:
+        if not finished:
+            ledger.finish(exit_code=exit_code, error_summary=str(exc)[:600], ok=False)
+            finished = True
+        raise
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        if not finished:
+            ledger.finish(exit_code=exit_code, error_summary=error_summary or "aborted", ok=False)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -364,6 +850,8 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--worktree", default=None, help="Optional git worktree name for isolated edits")
     rn.add_argument("--session", dest="session_id", default=None, help="Optional OpenCode session ID to resume")
     rn.add_argument("--title", default=None, help="Optional OpenCode session title")
+    rn.add_argument("--parent-conversation", "--swarm", dest="parent_conversation_id", default=None, help="Parent Antigravity or OpenCode conversation ID")
+    rn.add_argument("--run-id", dest="run_id", default=None, help="Optional external run ID for Fleet telemetry")
     rn.add_argument("--auto", action="store_true", help="Auto-approve non-denied permissions")
     rn.add_argument("--archived", action="store_true", help="Create session archived out of main list")
     rn.add_argument("--standalone", action="store_true", help="Run with a private OpenCode server")
@@ -397,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
                 worktree=args.worktree,
                 session_id=args.session_id,
                 title=args.title,
+                parent_conversation_id=args.parent_conversation_id,
+                run_id=args.run_id,
                 auto=bool(args.auto),
                 archived=bool(args.archived),
                 standalone=bool(args.standalone),
