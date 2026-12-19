@@ -205,11 +205,47 @@ class RunTests(unittest.TestCase):
             self.assertFalse(result['ok'])
             self.assertEqual(len([p for p in result['problems'] if 'could not be checked' in p]), 2)
 
-    def test_a_used_up_claude_plan_is_not_a_failure(self):
+    def test_a_used_up_claude_plan_is_surfaced_not_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             result, vault = self.run_guard(tmp, [{'app': 'claude-desktop', 'ok': None, 'used_up': True, 'detail': 'used up'}])
-            self.assertTrue(result['ok'], result['problems'])
+            self.assertFalse(result['ok'], result['problems'])
+            self.assertTrue(any('claude-desktop: could not be checked: used up' in p for p in result['problems']), result['problems'])
+            self.assertIn('claude-desktop: used up', result['unchecked'])
             self.assertEqual(result['fleet_commit'], 'abc1234')
+
+    def test_a_crashing_status_is_a_wiring_problem_not_an_empty_pass(self):
+        seq = iter([(1, '', 'Traceback: boom'), (0, '', ''), (0, 'within budget', '')])
+        with mock.patch.object(guard, 'sh', lambda *a, **k: next(seq)), \
+                mock.patch.object(guard, 'stale_copies', lambda: []):
+            problems = guard.check_wiring()
+        self.assertTrue(any('harness status failed (exit 1)' in p for p in problems), problems)
+        healthy = iter([(0, '  claude          ok      fine\n', ''), (0, '', ''), (0, 'within budget', '')])
+        with mock.patch.object(guard, 'sh', lambda *a, **k: next(healthy)), \
+                mock.patch.object(guard, 'stale_copies', lambda: []):
+            self.assertEqual(guard.check_wiring(), [])
+
+    def test_a_timer_that_is_not_exactly_active_is_a_problem(self):
+        for state in ('error', '', 'inactive'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                state_dir_path, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
+                vault.mkdir()
+                (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
+
+                def fake_sh(command, **kwargs):
+                    if command[:2] == ['systemctl', '--user']:
+                        return (1, state + '\n' if state else '', '')
+                    return (0, 'abc1234\n', '')
+
+                with mock.patch.multiple(guard, state_dir=lambda: state_dir_path, vault_root=lambda: vault,
+                                         sh=fake_sh, check_wiring=lambda: [],
+                                         check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
+                                         check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
+                                         probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
+                                         probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
+                                         check_evolve=lambda: [], run_intake=lambda: ({}, '')):
+                    result = guard.run_guard()
+                self.assertFalse(result['ok'], result['problems'])
+                self.assertTrue(any('the daily guard timer is off' in p for p in result['problems']), result['problems'])
 
     def test_drift_is_repaired_once_and_a_lasting_problem_reaches_the_inbox_once_a_day(self):
         with tempfile.TemporaryDirectory() as tmp:

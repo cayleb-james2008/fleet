@@ -80,7 +80,16 @@ def _project_folders() -> list[Path]:
 
 def measure(kernel: Path = KERNEL, cwds=None) -> dict:
     import decisions_hook
-    text = kernel.read_text(encoding='utf-8') if kernel.is_file() else ''
+    missing = []
+
+    def _required(path: Path, label: str) -> str:
+        try:
+            return path.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            missing.append(f'{label}: {path}')
+            return ''
+
+    text = _required(kernel, 'kernel')
     if cwds is None:
         cwds = [Path.home()] + _project_folders()
     reserve = _bytes(decisions_hook.PANE_NOTE) + 2
@@ -102,15 +111,15 @@ def measure(kernel: Path = KERNEL, cwds=None) -> dict:
     config_root = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     vault_owner = vault_root() / 'rules' / 'owner.md'
     owner_path = vault_owner if vault_owner.is_file() else config_root / 'unified-harness' / 'owner.md'
-    core_bytes = _bytes(core_path.read_text(encoding='utf-8')) if core_path.is_file() else 0
-    owner_bytes = _bytes(owner_path.read_text(encoding='utf-8')) if owner_path.is_file() else 0
+    core_bytes = _bytes(_required(core_path, 'core'))
+    owner_bytes = _bytes(_required(owner_path, 'owner'))
     always_on_core_bytes = core_bytes + worst
     report = {'kernel': str(kernel), 'kernel_bytes': _bytes(text), 'kernel_lines': text.count('\n'),
               'core_bytes': core_bytes, 'owner_bytes': owner_bytes,
               'injected_bytes': inj, 'opencode_injected_bytes': opencode, 'game_preset_bytes': presets,
               'always_on_bytes': _bytes(text) + worst, 'always_on_core_bytes': always_on_core_bytes,
               'app_note_bytes': app_notes,
-              'opencode_total_bytes': _bytes(text) + max(opencode.values() or [0]) + opencode_notes, 'budget': BUDGET}
+              'opencode_total_bytes': _bytes(text) + max(opencode.values() or [0]) + opencode_notes, 'budget': BUDGET, 'missing': missing}
     report['over'] = [k for k, v in (('core_bytes', core_bytes), ('kernel_lines', report['kernel_lines']),
                                      ('injected_bytes', worst), ('always_on_core_bytes', always_on_core_bytes)) if v > BUDGET[k]]
     return report
@@ -925,8 +934,9 @@ def main(argv=None) -> int:
               f"always-on {report['always_on_bytes']} bytes (core+inj {report['always_on_core_bytes']}B); "
               + (f"game presets add up to {max(report['game_preset_bytes'].values())} bytes in their own folders; " if report['game_preset_bytes'] else '')
               + f"OpenCode loads {report['opencode_total_bytes']} bytes with its app notes; "
-              + ('over budget: ' + ', '.join(report['over']) if report['over'] else 'within budget'))
-        return 1 if report['over'] else 0
+              + (('missing/unreadable: ' + ', '.join(report.get('missing') or []) + '; ') if report.get('missing') else '')
+              + ('over budget: ' + ', '.join(report['over']) if report['over'] else 'within budget' if not report.get('missing') else 'not measured'))
+        return 1 if report['over'] or report.get('missing') else 0
     if args.cmd == 'scout':
         print(json.dumps(scout(), indent=1))
         return 0

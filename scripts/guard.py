@@ -299,6 +299,9 @@ def stale_copies():
 def check_wiring():
     problems = []
     code, out, err = sh([sys.executable, str(PLUGIN / 'harness.py'), 'status'], timeout=300)
+    if code:
+        detail = ' '.join(err.strip().splitlines())[:300]
+        problems.append(f'harness status failed (exit {code})' + (f': {detail}' if detail else ''))
     for line in out.splitlines():
         match = re.match(r'^\s{2}(\w[\w-]*)\s+(MISSING|FAIL|STALE|OFF|DRIFT|BROKEN)\b\s*(.*)$', line)
         if match and match.group(1) != 'guard':  # the guard's own row reports the last run, not the wiring
@@ -493,14 +496,15 @@ def run_guard(live=True, claude=False):
     if claude:
         apps.append(_safe('claude-live', probe_claude))
     problems = [f'wiring: {p}' for p in wiring] + [f"{a['app']}: {a['detail']}" for a in apps if a['ok'] is False]
-    # An installed app that could not be checked is not a pass; a used-up Claude plan only means "not checked today".
+    # An installed app that could not be checked is not a pass, including a used-up plan: it was not checked today.
     problems += [f"{a['app']}: could not be checked: {a['detail']}" for a in apps
-                 if a['ok'] is None and 'not installed' not in a['detail'] and not a.get('used_up')]
+                 if a['ok'] is None and 'not installed' not in a['detail']]
     evolve_check = _safe('evolve', lambda: {'app': 'evolve', 'ok': None, 'problems': check_evolve()})
     problems += evolve_check['problems'] if 'problems' in evolve_check else [f"self-improvement: {evolve_check['detail']}"]
     code, out, err = sh(['systemctl', '--user', 'is-active', 'fleet-guard.timer'], timeout=10)
-    if out.strip() in ('inactive', 'failed'):
-        problems.append('the daily guard timer is off: `fleet guard install-timer`')
+    timer_state = out.strip()
+    if code != 0 or timer_state != 'active':
+        problems.append(f'the daily guard timer is off ({timer_state or "no output"}): `fleet guard install-timer`')
     try:
         report, intake_problem = run_intake()
     except Exception as error:

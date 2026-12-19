@@ -80,10 +80,19 @@ def sha(text: str) -> str:
 def gate_hashes(paths):
     out = {}
     lines = {}
+    problems = []
     for p in paths:
-        if not p.is_file() or p.is_symlink():
+        if p.is_symlink():
+            problems.append(f"{p}: symlink not scanned for gates (points to {p.resolve()})")
             continue
-        text = p.read_text(encoding="utf-8", errors="replace")
+        if not p.is_file():
+            problems.append(f"{p}: missing or not a regular file; not scanned for gates")
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            problems.append(f"{p}: unreadable: {exc}")
+            continue
         if text.startswith("---\n"):
             end = text.find("\n---\n", 4)
             if end != -1:
@@ -99,7 +108,7 @@ def gate_hashes(paths):
             h = sha(line)
             out[h] = f"{p}:{n}"
             lines[h] = line.strip()
-    return out, lines
+    return out, lines, problems
 
 
 def permission_entries():
@@ -132,6 +141,7 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     bad = []
     for p, kind, limit in TARGETS:
         if not p.exists() and not p.is_symlink():
+            bad.append(f"{p}: missing")
             continue
         if kind == "link":
             if not p.is_symlink() or p.resolve() != CANONICAL.resolve():
@@ -171,10 +181,12 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
 
     # 3. gate provenance
     scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")] + CODE_GATES
-    gates, gate_text = gate_hashes(scan)
+    gates, gate_text, scan_problems = gate_hashes(scan)
     untagged = [gate_text[h] for h in gates if h not in known_gates and not TAG_RE.search(gate_text[h])]
     report["new_untagged_gates"] = untagged
+    report["gate_scan_problems"] = scan_problems
     findings += [f"new gate without owner(...) or proposed(...): {t}" for t in untagged]
+    findings += scan_problems
 
     # 4. permission provenance
     perms = permission_entries()
@@ -195,6 +207,9 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     findings += [f"adapter drift: {d}" for d in drift]
 
     if update:
+        if scan_problems:
+            print("refusing to bless an incomplete gate scan: " + "; ".join(scan_problems), file=sys.stderr)
+            return 1
         if untagged and not owner_ok:
             print("refusing to bless untagged gates without --owner-ok", file=sys.stderr)
             return 1
@@ -214,7 +229,7 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
         print("harness authority check")
         print(f"  single source      {'PASS' if not report['single_source'] else 'FAIL'} ({len(report['single_source'])} problems)")
         print(f"  second standard    {'PASS' if not report.get('second_standard') else 'FAIL'}")
-        print(f"  gate provenance    {'PASS' if not untagged else 'FAIL'} ({len(gates)} gate lines, {len(untagged)} new untagged)")
+        print(f"  gate provenance    {'PASS' if not untagged and not scan_problems else 'FAIL'} ({len(gates)} gate lines, {len(untagged)} new untagged, {len(scan_problems)} unscanned)")
         print(f"  permission origin  {'PASS' if not new_perms else 'FAIL'} ({len(perms)} entries, {len(new_perms)} new untagged)")
         print(f"  adapter drift      {'PASS' if not drift else 'FAIL'} ({len(drift)})")
         for f in findings:

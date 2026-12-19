@@ -508,6 +508,35 @@ class RatchetV5HardeningTest(unittest.TestCase):
                 self.assertIn('owner ', buf.getvalue())
                 self.assertIn('within budget', buf.getvalue())
 
+    def test_measure_missing_required_files_are_findings_not_within_budget(self):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vault = root / 'vault'
+            (vault / 'rules').mkdir(parents=True)
+            (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
+            (vault / 'rules' / 'owner.md').write_text('# Owner\n', encoding='utf-8')
+            missing_kernel = root / 'missing-kernel.md'
+            with mock.patch.object(ratchet, 'vault_root', lambda: vault):
+                rep = ratchet.measure(kernel=missing_kernel, cwds=[root])
+                self.assertTrue(any(m.startswith('kernel:') for m in rep['missing']), rep)
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = ratchet.main(['measure', '--kernel', str(missing_kernel)])
+                self.assertEqual(code, 1)
+                self.assertIn('missing/unreadable', buf.getvalue())
+                self.assertNotIn('within budget', buf.getvalue())
+            kernel = root / 'kernel.md'
+            kernel.write_text('# Kernel\n', encoding='utf-8')
+            with mock.patch.object(ratchet, 'vault_root', lambda: root / 'missing-vault'), \
+                    mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'cfg')}):
+                rep = ratchet.measure(kernel=kernel, cwds=[root])
+                self.assertTrue(any(m.startswith('owner:') for m in rep['missing']), rep)
+
     def test_default_model_empty_and_omits_m_flag(self):
         import json
         import os
