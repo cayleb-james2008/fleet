@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, watch } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { SECURITY_HEADERS } from './security_headers.mjs';
 
 if (!process.env.UV_THREADPOOL_SIZE) {
   process.env.UV_THREADPOOL_SIZE = '1';
@@ -36,13 +37,6 @@ const SIDE_ID_RE = /^[a-z0-9._-]{3,128}$/i;
 const BIND_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_WORKTREE_ACTION_BYTES = 16 * 1024;
-
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy':
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-src 'none'; child-src 'none'; base-uri 'self'; form-action 'self'",
-};
 
 const STANDALONE_PRELOAD_JS = `(function(){
   var params = new URLSearchParams(window.location.search);
