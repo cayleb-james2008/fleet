@@ -97,6 +97,7 @@ cp "${SRC_DIR}/sidecars/fleet_pane/package.json" "${STAGE_DIR}/sidecars/fleet_pa
 cp "${SRC_DIR}/sidecars/fleet_pane/sidecar.json" "${STAGE_DIR}/sidecars/fleet_pane/sidecar.json"
 cp "${SRC_DIR}/sidecars/fleet_pane/main.mjs" "${STAGE_DIR}/sidecars/fleet_pane/main.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/server_core.mjs" "${STAGE_DIR}/sidecars/fleet_pane/server_core.mjs"
+cp "${SRC_DIR}/sidecars/fleet_pane/security_headers.mjs" "${STAGE_DIR}/sidecars/fleet_pane/security_headers.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/channels.mjs" "${STAGE_DIR}/sidecars/fleet_pane/channels.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/git_probe.mjs" "${STAGE_DIR}/sidecars/fleet_pane/git_probe.mjs"
 cp "${SRC_DIR}/sidecars/fleet_pane/swarm_store.mjs" "${STAGE_DIR}/sidecars/fleet_pane/swarm_store.mjs"
