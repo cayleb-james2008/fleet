@@ -17,6 +17,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install_freebuff  # noqa: E402
 PLUGIN = Path(__file__).resolve().parent.parent
 MARKET_ROOT = PLUGIN
 NAME = 'fleet'
@@ -26,7 +27,7 @@ MARKET = 'fleet-local'
 PLUGIN_ID = f'{NAME}@{MARKET}'
 LEGACY_IDS = ('pharos@unified-harness-local', 'unified-agent-harness@unified-harness-local')
 LEGACY_AGY_PLUGINS = ('pharos', 'unified-agent-harness')
-APPS = ('claude', 'codex', 'antigravity', 'opencode')
+APPS = ('claude', 'codex', 'antigravity', 'opencode', 'freebuff')
 REPLACED_SKILLS = ('100x', 'codeguard', 'cold-scale-security-audit', 'github-hygiene', 'harness-squared',
                    'house-frontend', 'hyper-rsi-engine', 'omni-loop', 'pharos', 'sota-radar',
                    'swarm-ship-protocol', 'ultra-design', 'ultra-loop')
@@ -61,6 +62,13 @@ BUNDLE_ITEMS = (
 def desktop_config(home):
     """Claude Desktop (Chat and Cowork) reads MCP servers from here; it has no plugins."""
     return Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config') / 'Claude' / 'claude_desktop_config.json'
+
+
+def rules_target(home, where, app):
+    """The instruction file each app reads; Freebuff reads the hidden file in the home folder."""
+    if app == 'freebuff':
+        return install_freebuff.rules_path(home)
+    return where[app] / ('CLAUDE.md' if app == 'claude' else 'AGENTS.md')
 
 
 def mentions(path, text):
@@ -251,6 +259,7 @@ def locations(home):
     config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
     data = Path(os.environ.get('XDG_DATA_HOME') or home / '.local' / 'share')
     return {
+        'home': home,
         'shared': home / '.agents' / 'AGENTS.md',
         'shared_skills': home / '.agents' / 'skills',
         'owner': _owner_overlay(config),
@@ -259,6 +268,7 @@ def locations(home):
         'codex_market': data / LEGACY / 'codex-marketplace',
         'antigravity': home / '.gemini' / 'config',
         'opencode': config / 'opencode',
+        'freebuff': config / 'freebuff-desktop',
     }
 
 
@@ -369,17 +379,22 @@ def install(journal, where, apps, retire):
     skills = sorted(path.name for path in (PLUGIN / 'skills').iterdir() if (path / 'SKILL.md').is_file())
     for name in skills:
         shared_skill = where['shared_skills'] / name
-        if shared_skill.is_symlink() and LEGACY in os.readlink(shared_skill):
-            journal.replace(shared_skill, link=PLUGIN / 'skills' / name)
+        if exists(shared_skill) and not shared_skill.is_symlink():
+            continue  # an app's own real folder of the same name is left alone
+        target = PLUGIN / 'skills' / name
+        if shared_skill.is_symlink() and shared_skill.resolve() == target.resolve():
+            continue
+        journal.replace(shared_skill, link=target)
     link_shared_skills(journal, where, apps)
     for app in apps:
         home = where[app]
-        binary = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode'}[app]
+        binary = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode',
+                  'freebuff': 'freebuff-desktop'}[app]
         if not shutil.which(binary):
             print(f'skip {app}: {binary} is not on PATH')
             continue
         print(f'== {app}')
-        journal.replace(home / ('CLAUDE.md' if app == 'claude' else 'AGENTS.md'), link=shared)
+        journal.replace(rules_target(where['home'], where, app), link=shared)
         if app == 'claude':
             journal.run(['claude', 'plugin', 'marketplace', 'add', str(MARKET_ROOT)],
                         undo=['claude', 'plugin', 'marketplace', 'remove', MARKET])
@@ -442,9 +457,12 @@ def install(journal, where, apps, retire):
             elif not any(str(PLUGIN / 'harness.py') in path.read_text(encoding='utf-8') for path in existing):
                 print(f'MANUAL: add this to {existing[0]} (not edited, so comments and keys stay intact):')
                 print(json.dumps(snippet, indent=2))
-        if not retire:
+        elif app == 'freebuff':
+            install_freebuff.merge_mcp(journal, install_freebuff.mcp_path(where['home']), PLUGIN)
+        if not retire or app == 'freebuff':
             continue
-        shared_old = [name for name in REPLACED_SKILLS if (where['shared_skills'] / name / 'SKILL.md').exists()]
+        shared_old = [name for name in REPLACED_SKILLS
+                      if name not in skills and (where['shared_skills'] / name / 'SKILL.md').exists()]
         if app == 'codex':
             for name in shared_old:
                 skill = where['shared_skills'] / name / 'SKILL.md'

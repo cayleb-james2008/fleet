@@ -84,6 +84,10 @@ Or download `fleet-antigravity-plugin-<version>.tar.gz` from [Releases](https://
 
 If you keep an existing `opencode.json` or `opencode.jsonc`, add the printed `mcp.servers.fleet` snippet if it is not already present, then restart OpenCode.
 
+### Freebuff Desktop
+
+`scripts/install.py` links `~/.AGENTS.md` to the shared rules, links all 11 Fleet skills into `~/.agents/skills`, and adds the `fleet` stdio MCP entry to `~/.agents/mcp.json` (other servers stay). Freebuff Desktop reads those on its next start. It does not get hooks: its hooks get no user prompt and can only pass or block a tool call.
+
 ### Claude Desktop (Chat & Cowork)
 
 `scripts/install.py` adds the `fleet` stdio MCP entry (`harness.py mcp`) to your `claude_desktop_config.json` without touching existing servers. Restart Claude Desktop to expose `harness_context`, `lessons_list`, `lessons_record`, `memory_*`, `library_*`, and `research_*`.

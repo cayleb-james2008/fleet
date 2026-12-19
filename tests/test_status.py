@@ -103,6 +103,19 @@ class StatusTests(unittest.TestCase):
         out = self.run_script('status.py').stdout
         self.assertNotRegex(out, r'different copy of demo-skill')
 
+    def test_freebuff_is_ok_when_wired_and_missing_when_mcp_entry_drops(self):
+        self.env['PATH'] = f'{self.bin}:{self.home}/.local/bin'
+        fb = self.bin / 'freebuff-desktop'
+        fb.write_text(FAKE)
+        fb.chmod(0o755)
+        done = self.run_script('install.py', '--apps', 'freebuff', '--no-memory', '--backup-dir', str(self.home / 'backup'))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'freebuff\s+ok\s+rules \+ 11 shared skills')
+        (self.home / '.agents' / 'mcp.json').write_text('{"mcpServers": {}}')
+        out = self.run_script('status.py').stdout
+        self.assertRegex(out, r'freebuff\s+MISSING\s+memory server not set')
+
     def test_swarm_drift_gets_its_own_advice(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
         import status

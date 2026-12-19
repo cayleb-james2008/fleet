@@ -45,6 +45,7 @@ git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && 
 | Claude Desktop (Chat & Cowork) | `claude_desktop_config.json` (`fleet` MCP) | `harness_context`, `lessons_*`, `memory_*` |
 | OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet-opencode}` | `/fleet <goal>`, native Fleet GUI panel, in-app updater |
 | Codex CLI | `fleet@fleet-local` marketplace + `AGENTS.md` | `$fleet <goal>` |
+| Freebuff Desktop | 11 shared skills in `~/.agents/skills`, `fleet` MCP in `~/.agents/mcp.json`, `~/.AGENTS.md` | shared `fleet` skill + `fleet skills "<ask>"` |
 
 <details>
 <summary>Claude Code plugin marketplace install</summary>

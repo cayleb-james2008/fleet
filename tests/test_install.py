@@ -31,7 +31,7 @@ class InstallTests(unittest.TestCase):
         self.backup = base / 'backup'
         bin_dir = base / 'bin'
         bin_dir.mkdir()
-        for name in ('claude', 'codex', 'agy', 'opencode'):
+        for name in ('claude', 'codex', 'agy', 'opencode', 'freebuff-desktop'):
             (bin_dir / name).write_text(FAKE)
             (bin_dir / name).chmod(0o755)
         self.log = base / 'calls.log'
@@ -176,6 +176,26 @@ class InstallTests(unittest.TestCase):
         self.assertIn('unified-guard', ag_hooks)
         self.assertNotIn('stop-verification-gate', ag_hooks)
 
+
+    def test_freebuff_gets_shared_skills_rules_and_mcp_and_restore_undoes_it(self):
+        mcp = self.home / '.agents/mcp.json'
+        mcp.write_text(json.dumps({'mcpServers': {'other': {'command': 'x'}}, 'keep': 1}))
+        before = snapshot(self.home)
+        done = self.run_installer('--apps', 'freebuff', '--backup-dir', str(self.backup))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        shared = self.home / '.agents/AGENTS.md'
+        self.assertEqual(os.readlink(self.home / '.AGENTS.md'), str(shared))
+        for skill in ('fleet', 'build-and-verify', 'memory-and-improvement'):
+            link = self.home / '.agents/skills' / skill
+            self.assertTrue(link.is_symlink(), link)
+            self.assertTrue((link / 'SKILL.md').is_file())
+        servers = json.loads(mcp.read_text())
+        self.assertEqual(servers['mcpServers']['other'], {'command': 'x'})
+        self.assertEqual(servers['keep'], 1)
+        self.assertIn('harness.py', json.dumps(servers['mcpServers']['fleet']))
+        self.assertFalse((self.home / '.agents/hooks.json').exists())
+        self.assertEqual(self.run_installer('--restore', str(self.backup)).returncode, 0)
+        self.assertEqual(snapshot(self.home), before)
 
     def test_a_failing_app_cli_is_reported_and_not_journalled_as_done(self):
         done = self.run_installer('--apps', 'claude', '--backup-dir', str(self.backup), FAKE_FAIL='1')

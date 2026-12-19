@@ -45,6 +45,7 @@ Size the swarm to the job—never ceremony for a 1-file fix. Keep it flat: one t
 | **Claude Desktop (Code) / Claude Code** | `Agent` tool (`isolation: "worktree"`) + Fleet `architect` / `verifier` agents | Fleet plugin `SessionStart` + `Stop` hooks + `fleet` MCP |
 | **Claude Desktop (Chat / Cowork)** | Structured plan, draft review, or handoff to Code/Antigravity | `fleet` MCP (`harness_context`, `forge_*`, `feedback_*`, `lessons_*`, `memory_*`, `library_*`) |
 | **OpenCode** | `subagent({ agent })` with synced `architect` / `verifier` + `~/Work/scratch/` git worktrees | Fleet OpenCode plugin (`plugins/fleet.ts`) + `fleet` MCP |
+| **Freebuff Desktop** | Sub-agent spawn tools (parallel, no per-agent worktree setting; isolate with branches/threads) | Shared skills in `~/.agents/skills`, project `AGENTS.md`, `fleet` MCP; no hooks (Freebuff hooks only pass or block, and get no prompt) |
 
 Every worker brief quotes the ask, names owned files/worktree, uses sparse context pointers, cites `fleet lessons`, and requires real proof before `[done]`.
 - **Model policy**: Fleet configures no default subagent models — leave model unset so subagents inherit the active session model unless the user specifies models per session.

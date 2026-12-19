@@ -17,17 +17,20 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hindsight_setup  # noqa: E402
 import install  # noqa: E402
+import install_freebuff  # noqa: E402
 import swarm_upstream  # noqa: E402
 
 PLUGIN = install.PLUGIN
 sys.path.insert(0, str(PLUGIN))
 from harness_runtime.core import state_dir  # noqa: E402
-BINARY = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode'}
+BINARY = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode',
+          'freebuff': 'freebuff-desktop'}
 LABELS = {
     'claude': 'Claude Code',
     'codex': 'Codex',
     'antigravity': 'Antigravity',
     'opencode': 'OpenCode',
+    'freebuff': 'Freebuff Desktop',
 }
 
 
@@ -136,7 +139,7 @@ def checks():
     present = {app: bool(shutil.which(BINARY[app]) or where[app].is_dir()) for app in install.APPS}
 
     stale = [app for app in install.APPS if present[app]
-             and core not in read(where[app] / ('CLAUDE.md' if app == 'claude' else 'AGENTS.md'))]
+             and core not in read(install.rules_target(home, where, app))]
     yield 'rules', not stale and core in read(where['shared']), \
         'the core rules are in every app\'s instruction file' if not stale else 'not in: ' + ', '.join(stale)
 
@@ -178,6 +181,28 @@ def checks():
             'memory server missing from opencode.json'
         )
         yield 'opencode', oc_ok, oc_detail
+    if not present['freebuff']:
+        yield 'freebuff', None, 'not installed'
+    else:
+        rules = install_freebuff.rules_path(home)
+        rules_ok = rules.is_symlink() and rules.resolve() == where['shared'].resolve()
+        shared_links = [name for name in skills
+                        if install.exists(where['shared_skills'] / name)
+                        and (where['shared_skills'] / name).resolve() == (src / 'skills' / name).resolve()]
+        try:
+            servers = json.loads(read(install_freebuff.mcp_path(home)) or '{}').get('mcpServers')
+        except (ValueError, AttributeError):
+            servers = None
+        entry = servers.get(install.NAME) if isinstance(servers, dict) else None
+        args = entry.get('args') if isinstance(entry, dict) else None
+        mcp_ok = isinstance(args, list) and bool(args) and Path(str(args[0])).is_file()
+        fb_ok = rules_ok and len(shared_links) == len(skills) and mcp_ok
+        yield 'freebuff', fb_ok, (
+            f'rules + {len(shared_links)} shared skills + memory tools set (restart the app after updates)' if fb_ok else
+            f'rules file at ~/.AGENTS.md is not a link to {where["shared"]}' if not rules_ok else
+            f'{len(shared_links)} of {len(skills)} Fleet skills linked in {where["shared_skills"]}' if len(shared_links) != len(skills) else
+            'memory server not set in ~/.agents/mcp.json'
+        )
     shared_dir = where['shared_skills']
     shared_names = sorted(p.name for p in shared_dir.iterdir() if (p / 'SKILL.md').is_file() and p.name not in skills) \
         if shared_dir.is_dir() else []
@@ -305,7 +330,7 @@ def build_json_report():
         rows.append({'name': name, 'ok': ok, 'status': 'skip' if ok is None else ('ok' if ok else 'missing'), 'detail': detail})
     by_name = {r['name']: r for r in rows}
     harnesses = []
-    for app_id in ('antigravity', 'claude', 'codex', 'opencode'):
+    for app_id in ('antigravity', 'claude', 'codex', 'opencode', 'freebuff'):
         row = by_name.get(app_id, {'ok': None, 'detail': 'not installed'})
         rules_ok = bool(by_name.get('rules', {}).get('ok'))
         synced = bool(row['ok'] is True and rules_ok)
