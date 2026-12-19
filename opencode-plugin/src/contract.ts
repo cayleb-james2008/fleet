@@ -10,6 +10,14 @@ export const FleetPane = Ipc.define({
   },
 })
 
+// Window -> main: ensure this window's Fleet IDE embed shows the Agentic IDE, and return the embed id for ctx.embeds.View.
+export const FleetIdePane = Ipc.define({
+  id: "fleet.idePane",
+  methods: {
+    show: { input: Schema.String, output: Schema.String },
+  },
+})
+
 export const UpdaterState = Schema.Struct({
   status: Schema.Literals([
     "idle",

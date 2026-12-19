@@ -1,12 +1,14 @@
 import { Command, MenuItem, Panel, Plugin, usePlugin, type PanelTab } from "@opencode/plugin/gui"
 import { Show, createEffect, createSignal, on } from "solid-js"
 import { WebContentsView } from "electron"
-import { FleetPane } from "./contract"
+import { FleetIdePane, FleetPane } from "./contract"
 import { registerUsagePill } from "./usage-pill"
 import { registerUpdaterMain, registerUpdaterUI } from "./updater"
 
 const UI_BASE = "http://127.0.0.1:18430"
 const uiUrl = (sessionID: string) => `${UI_BASE}/?conversationId=${encodeURIComponent(sessionID)}`
+const IDE_BASE = "http://127.0.0.1:4780"
+const ideUrl = () => `${IDE_BASE}/`
 const RETRY_DELAYS_MS = [500, 1000, 1500, 2500, 4000, 6000]
 
 function FleetView(props: { session: { id: string } }) {
@@ -35,6 +37,32 @@ function FleetView(props: { session: { id: string } }) {
   )
 }
 
+function FleetIdeView(props: { session: { id: string } }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ctx: any = usePlugin()
+  const [embedId, setEmbedId] = createSignal<string | undefined>(undefined)
+  createEffect(
+    on(
+      () => props.session?.id,
+      (sessionID) => {
+        if (!sessionID) return
+        void ctx
+          .main(FleetIdePane)
+          .show(sessionID)
+          .then((id: string) => setEmbedId(id))
+          .catch(() => setEmbedId(undefined))
+      },
+    ),
+  )
+  return (
+    <div style="height:100%;width:100%">
+      <Show when={embedId()} fallback={<div style="padding:12px">Starting Fleet IDE…</div>}>
+        <ctx.embeds.View id={embedId()} visible page={ideUrl()} radius={8} class="h-full w-full" />
+      </Show>
+    </div>
+  )
+}
+
 export default Plugin.define({
   i18n: {
     en: {
@@ -51,6 +79,12 @@ export default Plugin.define({
       closable: false,
       fallback: true,
     }
+    const ideTab: PanelTab = {
+      id: "ide",
+      title: "IDE",
+      closable: false,
+      draggable: false,
+    }
     try {
       ctx.add(Panel, {
         id: "main",
@@ -60,8 +94,8 @@ export default Plugin.define({
           order: 45,
           kind: "menu",
         },
-        list: () => [mainTab],
-        render: (props) => <FleetView session={props.session} />,
+        list: () => [mainTab, ideTab],
+        render: (props) => (props.tab.id === "ide" ? <FleetIdeView session={props.session} /> : <FleetView session={props.session} />),
       })
     } catch (err) {
       console.error("fleet gui: panel registration failed", err)
@@ -122,83 +156,91 @@ export default Plugin.define({
     } catch (err) {
       console.error("fleet gui: updater main registration failed", err)
     }
-    const views = new Map<
-      number,
-      {
-        view: WebContentsView
-        embed: { id: string; show: (v: boolean) => void; dispose: () => void }
-        url: string
-        retryTimer: ReturnType<typeof setTimeout> | null
-        retries: number
-      }
-    >()
+    type PaneRec = {
+      view: WebContentsView
+      embed: { id: string; show: (v: boolean) => void; dispose: () => void }
+      url: string
+      retryTimer: ReturnType<typeof setTimeout> | null
+      retries: number
+    }
+    const panes = new Map<string, Map<number, PaneRec>>()
     const clearRetry = (rec: { retryTimer: ReturnType<typeof setTimeout> | null }) => {
       if (rec.retryTimer) {
         clearTimeout(rec.retryTimer)
         rec.retryTimer = null
       }
     }
-    ctx.provide(FleetPane, {
-      show: (sessionID: unknown, caller: { window: number }) => {
-        const sid = typeof sessionID === "string" ? sessionID : ""
-        const win = ctx.windows.get(caller.window)
-        if (!win) throw new Error("fleet pane: window gone")
-        const url = uiUrl(sid)
-        let rec = views.get(caller.window)
-        if (!rec) {
-          const view = new WebContentsView()
-          const embed = ctx.embeds.create(view, win)
-          rec = { view, embed, url, retryTimer: null, retries: 0 }
-          views.set(caller.window, rec)
-          const ownRec = rec
-          view.webContents.on("did-finish-load", () => {
-            if (views.get(caller.window) !== ownRec) return
-            ownRec.retries = 0
-            clearRetry(ownRec)
-          })
-          view.webContents.on(
-            "did-fail-load",
-            (_ev: unknown, errorCode: number, _desc: string, validatedURL: string, isMainFrame: boolean) => {
-              if (views.get(caller.window) !== ownRec || !isMainFrame || errorCode === -3) return
-              if (!String(validatedURL || "").startsWith(UI_BASE)) return
-              if (ownRec.retries >= RETRY_DELAYS_MS.length) return
-              const delay = RETRY_DELAYS_MS[ownRec.retries++]
+    const registerPane = (kind: string, base: string, urlOf: (sid: string) => string) => {
+      const views = new Map<number, PaneRec>()
+      panes.set(kind, views)
+      return {
+        show: (sessionID: unknown, caller: { window: number }) => {
+          const sid = typeof sessionID === "string" ? sessionID : ""
+          const win = ctx.windows.get(caller.window)
+          if (!win) throw new Error(kind + " pane: window gone")
+          const url = urlOf(sid)
+          let rec = views.get(caller.window)
+          if (!rec) {
+            const view = new WebContentsView()
+            const embed = ctx.embeds.create(view, win)
+            rec = { view, embed, url, retryTimer: null, retries: 0 }
+            views.set(caller.window, rec)
+            const ownRec = rec
+            view.webContents.on("did-finish-load", () => {
+              if (views.get(caller.window) !== ownRec) return
+              ownRec.retries = 0
               clearRetry(ownRec)
-              ownRec.retryTimer = setTimeout(() => {
-                if (views.get(caller.window) !== ownRec) return
-                ownRec.retryTimer = null
-                void ownRec.view.webContents.loadURL(ownRec.url).catch(() => undefined)
-              }, delay)
-            },
-          )
-          void view.webContents.loadURL(url).catch(() => undefined)
-        } else if (rec.url !== url) {
-          rec.url = url
-          rec.retries = 0
-          clearRetry(rec)
-          void rec.view.webContents.loadURL(url).catch(() => undefined)
-        }
-        rec.embed.show(true)
-        return rec.embed.id
-      },
-    } as any)
+            })
+            view.webContents.on(
+              "did-fail-load",
+              (_ev: unknown, errorCode: number, _desc: string, validatedURL: string, isMainFrame: boolean) => {
+                if (views.get(caller.window) !== ownRec || !isMainFrame || errorCode === -3) return
+                if (!String(validatedURL || "").startsWith(base)) return
+                if (ownRec.retries >= RETRY_DELAYS_MS.length) return
+                const delay = RETRY_DELAYS_MS[ownRec.retries++]
+                clearRetry(ownRec)
+                ownRec.retryTimer = setTimeout(() => {
+                  if (views.get(caller.window) !== ownRec) return
+                  ownRec.retryTimer = null
+                  void ownRec.view.webContents.loadURL(ownRec.url).catch(() => undefined)
+                }, delay)
+              },
+            )
+            void view.webContents.loadURL(url).catch(() => undefined)
+          } else if (rec.url !== url) {
+            rec.url = url
+            rec.retries = 0
+            clearRetry(rec)
+            void rec.view.webContents.loadURL(url).catch(() => undefined)
+          }
+          rec.embed.show(true)
+          return rec.embed.id
+        },
+      }
+    }
+    ctx.provide(FleetPane, registerPane("fleet", UI_BASE, uiUrl) as any)
+    ctx.provide(FleetIdePane, registerPane("ide", IDE_BASE, () => ideUrl()) as any)
     const offClose = ctx.windows.on("close", (win) => {
-      const rec = views.get(win.id)
-      if (rec) {
-        clearRetry(rec)
-        rec.embed.dispose()
-        rec.view.webContents.close()
-        views.delete(win.id)
+      for (const views of panes.values()) {
+        const rec = views.get(win.id)
+        if (rec) {
+          clearRetry(rec)
+          rec.embed.dispose()
+          rec.view.webContents.close()
+          views.delete(win.id)
+        }
       }
     })
     ctx.onCleanup(() => {
       offClose()
-      for (const rec of views.values()) {
-        clearRetry(rec)
-        rec.embed.dispose()
-        rec.view.webContents.close()
+      for (const views of panes.values()) {
+        for (const rec of views.values()) {
+          clearRetry(rec)
+          rec.embed.dispose()
+          rec.view.webContents.close()
+        }
+        views.clear()
       }
-      views.clear()
     })
   },
 })
