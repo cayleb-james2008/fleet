@@ -224,6 +224,22 @@ class RunTests(unittest.TestCase):
                 mock.patch.object(guard, 'stale_copies', lambda: []):
             self.assertEqual(guard.check_wiring(), [])
 
+    def test_the_guards_own_failed_run_does_not_count_as_broken_wiring(self):
+        shown = ('  claude          ok      fine\n'
+                 '  guard           MISSING  last run 2026-12-19: opencode could not be checked\n')
+        seq = iter([(1, shown, ''), (0, '', ''), (0, 'within budget', '')])
+        with mock.patch.object(guard, 'sh', lambda *a, **k: next(seq)), \
+                mock.patch.object(guard, 'stale_copies', lambda: []):
+            self.assertEqual(guard.check_wiring(), [])
+
+    def test_another_missing_row_is_still_broken_wiring_while_the_guard_row_fails(self):
+        shown = ('  claude          MISSING hook is off\n'
+                 '  guard           MISSING  last run 2026-12-19: opencode could not be checked\n')
+        seq = iter([(1, shown, ''), (0, '', ''), (0, 'within budget', '')])
+        with mock.patch.object(guard, 'sh', lambda *a, **k: next(seq)), \
+                mock.patch.object(guard, 'stale_copies', lambda: []):
+            self.assertEqual(guard.check_wiring(), ['claude: hook is off'])
+
     def test_a_timer_that_is_not_exactly_active_is_a_problem(self):
         for state in ('error', '', 'inactive'):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:

@@ -299,13 +299,15 @@ def stale_copies():
 def check_wiring():
     problems = []
     code, out, err = sh([sys.executable, str(PLUGIN / 'harness.py'), 'status'], timeout=300)
-    if code:
-        detail = ' '.join(err.strip().splitlines())[:300]
-        problems.append(f'harness status failed (exit {code})' + (f': {detail}' if detail else ''))
     for line in out.splitlines():
         match = re.match(r'^\s{2}(\w[\w-]*)\s+(MISSING|FAIL|STALE|OFF|DRIFT|BROKEN)\b\s*(.*)$', line)
         if match and match.group(1) != 'guard':  # the guard's own row reports the last run, not the wiring
             problems.append(f'{match.group(1)}: {match.group(3).strip()}')
+    # status exits 1 for any failed row, including the guard's own last run; that row must not lock the guard out.
+    guard_row_failed = any(re.match(r'^\s{2}guard\s+MISSING\b', line) for line in out.splitlines())
+    if code and not problems and not guard_row_failed:
+        detail = ' '.join(err.strip().splitlines())[:300]
+        problems.append(f'harness status failed (exit {code})' + (f': {detail}' if detail else ''))
     problems += [f'{app}: its copy of the Fleet skills is out of date' for app in stale_copies()]
     code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'authority_check.py')], timeout=120)
     if code:
