@@ -15,6 +15,7 @@ def suite(passes, kernel_text=KERNEL, tokens=1000):
         for trial, ok in enumerate(outcomes):
             results.append({'task': task, 'slice': slice_name, 'trial': trial, 'pass': ok, 'tokens': tokens})
     return {'kernel_bytes': len(kernel_text.encode()), 'kernel_text': kernel_text,
+            'eval_manifest_sha256': 'test-manifest-sha256',
             'trials': len(next(iter(passes.values()))[1]), 'results': results}
 
 
@@ -404,6 +405,41 @@ class RatchetV5HardeningTest(unittest.TestCase):
         only_one = suite(WIN, kernel_text=KERNEL + 'line four\n')
         only_one['eval_manifest_sha256'] = 'aaa111'
         self.assertFalse(ratchet.compare(suite(BASE), only_one)['keep'])
+
+    def test_compare_rejects_missing_eval_manifest_sha256(self):
+        # run_suite always emits the SHA on both sides; a keep needs it on both, equal.
+        for mutate in ('pop_base', 'pop_cand', 'pop_both', 'blank_cand', 'nonstring_cand'):
+            base = suite(BASE)
+            cand = suite(WIN, kernel_text=KERNEL + 'line four\n')
+            if mutate in ('pop_base', 'pop_both'):
+                base.pop('eval_manifest_sha256')
+            if mutate in ('pop_cand', 'pop_both'):
+                cand.pop('eval_manifest_sha256')
+            if mutate == 'blank_cand':
+                cand['eval_manifest_sha256'] = ''
+            if mutate == 'nonstring_cand':
+                cand['eval_manifest_sha256'] = 123
+            verdict = ratchet.compare(base, cand)
+            self.assertFalse(verdict['keep'], mutate)
+            self.assertTrue(any('eval_manifest_sha256' in r for r in verdict['reasons']), (mutate, verdict['reasons']))
+
+    def test_forged_core_bytes_is_recomputed_from_kernel_text(self):
+        huge = 'x' * (ratchet.BUDGET['core_bytes'] + 500) + '\n'
+        cand = suite(WIN, kernel_text=huge)
+        cand['core_bytes'] = 10
+        verdict = ratchet.compare(suite(BASE), cand)
+        self.assertFalse(verdict['keep'])
+        self.assertTrue(any(f"core {len(huge.encode())} bytes >" in r for r in verdict['reasons']), verdict['reasons'])
+
+    def test_non_numeric_pass_tokens_and_trial_are_refused(self):
+        cases = [('pass', 'yes'), ('pass', 1), ('pass', None), ('tokens', 'lots'), ('tokens', -1),
+                 ('tokens', True), ('tokens', 1.5), ('trial', '0'), ('trial', -1)]
+        for field, bad_value in cases:
+            cand = suite(WIN, kernel_text=KERNEL + 'line four\n')
+            cand['results'][0][field] = bad_value
+            verdict = ratchet.compare(suite(BASE), cand)
+            self.assertFalse(verdict['keep'], (field, bad_value))
+            self.assertTrue(any(field in r for r in verdict['reasons']), (field, bad_value, verdict['reasons']))
 
     def test_holdout_dir_and_env_run_as_heldout_slice(self):
         import json

@@ -733,6 +733,16 @@ def _problems(summary: dict, side: str) -> list[str]:
         missing = sum(1 for r in rows if not isinstance(r, dict) or key not in r)
         if missing:
             found.append(f'{side} rows lack "{key}" ({missing})')
+    # run_task (the producer) emits pass as a bool and trial/tokens as non-negative ints.
+    def _count(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    bad_pass = sum(1 for r in rows if isinstance(r, dict) and 'pass' in r and not isinstance(r['pass'], bool))
+    if bad_pass:
+        found.append(f'{side} rows have non-boolean "pass" ({bad_pass})')
+    for key in ('trial', 'tokens'):
+        bad = sum(1 for r in rows if isinstance(r, dict) and key in r and not _count(r[key]))
+        if bad:
+            found.append(f'{side} rows have invalid "{key}" ({bad})')
     if not found:
         repeated = [k for k, n in Counter((r['task'], r['trial']) for r in rows).items() if n > 1]
         if repeated:
@@ -770,8 +780,11 @@ def compare(base: dict, cand: dict) -> dict:
     slices = {r['task']: r['slice'] for r in base['results']}
     reasons = []
     b_sha, c_sha = base.get('eval_manifest_sha256'), cand.get('eval_manifest_sha256')
-    if (b_sha is not None or c_sha is not None) and b_sha != c_sha:
-        # proposed(antigravity, 2026-12-17): frozen evaluator SHA-256 anti-reward-hacking check
+    if not (isinstance(b_sha, str) and b_sha and isinstance(c_sha, str) and c_sha):
+        # proposed(antigravity, 2026-12-17): frozen evaluator SHA-256 anti-reward-hacking check; run_suite always
+        # emits it on both sides, so a missing/blank/non-string SHA cannot prove the evaluator was unchanged.
+        reasons.append('eval_manifest_sha256 missing on base and/or candidate; evaluator unchanged cannot be verified')
+    elif b_sha != c_sha:
         reasons.append('eval_manifest_sha256 mismatch between base and candidate; evaluator files changed')
     extra = sorted(set(c) - set(b))
     if extra:
@@ -825,11 +838,9 @@ def compare(base: dict, cand: dict) -> dict:
         per_b, per_c = _tokens_per_run(base), _tokens_per_run(cand)
         if per_b and per_c and per_c > per_b * 1.5:
             reasons.append(f'tokens per run rose {per_b:.0f} -> {per_c:.0f} (over 1.5x)')
-    raw_cand_core = cand.get('core_bytes')
-    if isinstance(raw_cand_core, int) and not isinstance(raw_cand_core, bool) and 0 <= raw_cand_core <= cand_bytes:
-        cand_core_bytes = raw_cand_core
-    else:
-        cand_core_bytes = _bytes(_extract_core_text(cand_text))
+    # Never trust a candidate-supplied core_bytes: always recompute it from the candidate kernel text,
+    # exactly as run_suite does when it writes a summary.
+    cand_core_bytes = _bytes(_extract_core_text(cand_text))
     if cand_core_bytes > BUDGET['core_bytes']:
         reasons.append(f'core {cand_core_bytes} bytes > {BUDGET["core_bytes"]}')
     if cand_text.count('\n') > BUDGET['kernel_lines']:
