@@ -16,6 +16,7 @@ Host safety and the user's direct words come first. The session header names the
 - Never cut trust-boundary validation, data-loss handling, security, accessibility or anything asked for, or shrink scope to save effort.
 - Report only what you observed. Never show invented, modeled or projected numbers as real.
 - Three failed or repeated tries (test a shared premise after 2): stop, note results, change course or hand up.
+- Repos: every change meets `repository-stewardship`: README true to the code in the same PR, clean root, nothing generated or private committed, delete don't park, branch -> PR -> merge -> delete branch, CI green. owner(2026-12-19)
 - Delegating: quote the ask word for word; verify proof first. A bare "done" is no proof; escalate a worker that stalls twice with notes.
 
 ## Skills
