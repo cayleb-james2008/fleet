@@ -32,12 +32,12 @@ import time
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 sys.path.insert(0, str(PLUGIN / 'scripts'))
-from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from harness_runtime.core import CORE_LIMIT, state_dir, vault_root  # noqa: E402
 
 GOLDEN = PLUGIN / 'evals' / 'golden'
 MODEL = os.environ.get('RATCHET_MODEL', '').strip()
 # owner(2026-12-17): "Lets 100% go ahead with all of those" — enforce core_bytes separately from owner_bytes so owner rules growth never breaks guard/ratchet
-BUDGET = {'core_bytes': 3500, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_core_bytes': 9500}
+BUDGET = {'core_bytes': CORE_LIMIT, 'kernel_lines': 100, 'injected_bytes': 6000, 'always_on_core_bytes': 9500}
 KERNEL = Path.home() / '.agents' / 'AGENTS.md'
 
 

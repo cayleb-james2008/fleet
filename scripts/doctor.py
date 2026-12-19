@@ -9,11 +9,12 @@ import shutil
 import subprocess
 import sys
 
-CORE_LIMIT = 3500
+PLUGIN = Path(__file__).resolve().parent.parent
+if str(PLUGIN) not in sys.path:
+    sys.path.insert(0, str(PLUGIN))
+from harness_runtime.core import CORE_LIMIT, EDITABLE_RE  # noqa: E402
+
 BODY_LIMIT = 24000
-EDITABLE_RE = re.compile(
-    r'^(CORE\.md|agents/[a-z0-9-]+\.md|skills/[a-z0-9-]+/(SKILL\.md|references/[A-Za-z0-9_./-]+\.md))$'
-)
 
 
 def check_budgets(root: Path) -> list[str]:
@@ -22,9 +23,9 @@ def check_budgets(root: Path) -> list[str]:
     core = root / 'CORE.md'
     if core.is_file():
         size = core.stat().st_size
-        if size >= CORE_LIMIT:
+        if size > CORE_LIMIT:
             errs.append(
-                f'CORE.md: {size} bytes >= {CORE_LIMIT} limit — move detail into an on-demand skill or encode rules in checks'
+                f'CORE.md: {size} bytes > {CORE_LIMIT} limit — move detail into an on-demand skill or encode rules in checks'
             )
     cfg_path = root / 'evolve' / 'config.json'
     if cfg_path.is_file():

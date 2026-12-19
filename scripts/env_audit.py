@@ -24,6 +24,11 @@ import subprocess
 import sys
 from typing import Any
 
+PLUGIN = Path(__file__).resolve().parent.parent
+if str(PLUGIN) not in sys.path:
+    sys.path.insert(0, str(PLUGIN))
+from harness_runtime.core import EDITABLE_RE, SKILL_CALL_RE  # noqa: E402
+
 SKIP_DIRS = {
     '.git', 'node_modules', 'target', 'dist', 'dist-live-web', 'build',
     '__pycache__', '.venv', 'venv', '.next', '.nuxt', '.out', '.pytest_cache',
@@ -108,7 +113,6 @@ STANDARDS_SIGNAL_RE = re.compile(
     r'\b(?:coding standards?|naming conventions?|type annotations?|lint rules?|line cap|file cap|code smells?|formatting rules?)\b',
     re.I,
 )
-SKILL_CALL_RE = re.compile(r'\bcall\s+the\s+skill\s+tool\b[^\n.]{0,160}', re.I)
 SKILL_QUOTED_ARG_RE = re.compile(r'["`\']([a-z0-9][a-z0-9-]{1,60})["`\']', re.I)
 SKILL_BARE_ARG_RE = re.compile(r'\b(?:with|for)\s+([a-z0-9][a-z0-9-]{1,60})\b', re.I)
 TMP_PATH_RE = re.compile(r'(?<![.\w])(?:/tmp(?:/|\b)|\$TMPDIR\b|%TEMP%\b)')
@@ -117,9 +121,6 @@ HOTSPOT_LINE_THRESHOLD = 500
 DEFAULT_SIZE_CAP = 545000
 SKILL_BODY_LIMIT = 24000
 OVERSIZED_SKILL_FILE_BYTES = 20000
-EDITABLE_RE = re.compile(
-    r'^(CORE\.md|agents/[a-z0-9-]+\.md|skills/[a-z0-9-]+/(SKILL\.md|references/[A-Za-z0-9_./-]+\.md))$'
-)
 MD_LINK_RE = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
 
 

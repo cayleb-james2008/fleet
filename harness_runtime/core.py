@@ -1,8 +1,18 @@
 """Shared paths and interfaces for the local harness runtime."""
 from pathlib import Path
-import os
-import sys
 import json
+import os
+import re
+import sys
+
+# Single source for budgets/patterns shared by doctor, ratchet, env_audit, evolve, signals, feedback.
+# Budget rule: over the limit fails, exactly at the limit passes (core_bytes <= 3500).
+CORE_LIMIT = 3500
+EDITABLE_RE = re.compile(
+    r'^(CORE\.md|agents/[a-z0-9-]+\.md|skills/[a-z0-9-]+/(SKILL\.md|references/[A-Za-z0-9_./-]+\.md))$'
+)
+HOME_PATH_RE = re.compile(r"/(?:home|Users)/[A-Za-z0-9_.-]+")
+SKILL_CALL_RE = re.compile(r'\bcall\s+the\s+skill\s+tool\b[^\n.]{0,160}', re.I)
 
 
 def state_dir():

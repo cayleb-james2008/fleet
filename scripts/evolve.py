@@ -32,11 +32,9 @@ PLUGIN = Path(__file__).resolve().parent.parent
 REPO = PLUGIN
 REL = ''
 sys.path.insert(0, str(PLUGIN))
-from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from harness_runtime.core import EDITABLE_RE as EDITABLE, state_dir, vault_root  # noqa: E402
 
 CONFIG = json.loads((PLUGIN / 'evolve' / 'config.json').read_text(encoding='utf-8'))
-EDITABLE = re.compile(
-    r'^(CORE\.md|agents/[a-z0-9-]+\.md|skills/[a-z0-9-]+/(SKILL\.md|references/[A-Za-z0-9_./-]+\.md))$')
 DENIED = (
     (r'(curl|wget)[^\n]*\|\s*(ba|z)?sh\b', 'pipes a download into a shell'),
     (r'\b(pip3?|npm|pnpm|yarn|cargo|brew|gem)\s+(install|add|i)\b', 'installs a package'),

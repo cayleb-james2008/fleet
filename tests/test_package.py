@@ -38,7 +38,7 @@ class PackageTests(unittest.TestCase):
 
     def test_core_is_short_and_keeps_the_hard_lines(self):
         core = (ROOT / 'CORE.md').read_text(encoding='utf-8')
-        self.assertLess(len(core.encode()), 3500)
+        self.assertLessEqual(len(core.encode()), 3500)
         self.assertIn('question it yourself', core)
         self.assertIn('repeated tries', core)
         self.assertIn('word for word', core)
@@ -81,6 +81,11 @@ class PackageTests(unittest.TestCase):
             self.assertIn('size_cap', joined)
             (fake / 'evolve' / 'config.json').write_text('[]', encoding='utf-8')
             self.assertIsInstance(doctor.check_budgets(fake), list)
+            # Boundary aligns with ratchet: exactly at the budget passes, one byte over fails.
+            (fake / 'CORE.md').write_text('x' * doctor.CORE_LIMIT, encoding='utf-8')
+            self.assertNotIn('CORE.md', '\n'.join(doctor.check_budgets(fake)))
+            (fake / 'CORE.md').write_text('x' * (doctor.CORE_LIMIT + 1), encoding='utf-8')
+            self.assertIn('CORE.md', '\n'.join(doctor.check_budgets(fake)))
             (fake / 'CORE.md').write_text('x' * 100, encoding='utf-8')
             (fake / 'evolve' / 'config.json').write_text('{"size_cap": true}', encoding='utf-8')
             self.assertEqual(doctor.check_budgets(fake), [])

@@ -25,7 +25,7 @@ import re
 import subprocess
 from typing import Any
 
-from .core import state_dir, vault_root
+from .core import HOME_PATH_RE, state_dir, vault_root
 
 SIGNALS_SUBDIR = "signals"
 SCOUT_MEMORY_MAX_BYTES = 8 * 1024
@@ -43,7 +43,6 @@ MAX_TITLE = 160
 MAX_BRIEF = 800
 MAX_EVIDENCE = 1200
 
-HOME_PATH_RE = re.compile(r"/(?:home|Users)/[A-Za-z0-9_.-]+")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SCOUT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
 

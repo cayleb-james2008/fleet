@@ -31,7 +31,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from harness_runtime.core import SKILL_CALL_RE as _SKILL_CALL_RE, state_dir, vault_root  # noqa: E402
 
 FRESH_SECONDS = 12 * 3600
 WAIT_SECONDS = 3
@@ -179,7 +179,6 @@ def match(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
 
 _FRONTMATTER_RE = re.compile(r'\A---\n(.*?)\n---', re.S)
 _DISABLE_MODEL_RE = re.compile(r'(?im)^disable-model-invocation:\s*true\s*$')
-_SKILL_CALL_RE = re.compile(r'\bcall\s+the\s+skill\s+tool\b[^\n.]{0,160}', re.I)
 _SKILL_QUOTED_ARG_RE = re.compile(r'["`\']([a-z0-9][a-z0-9-]{1,60})["`\']', re.I)
 _SKILL_BARE_ARG_RE = re.compile(r'\b(?:with|for)\s+([a-z0-9][a-z0-9-]{1,60})\b', re.I)
 

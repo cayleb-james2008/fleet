@@ -22,9 +22,8 @@ PLUGIN = Path(__file__).resolve().parent.parent
 if str(PLUGIN) not in sys.path:
     sys.path.insert(0, str(PLUGIN))
 
-from harness_runtime.core import state_dir  # noqa: E402
+from harness_runtime.core import HOME_PATH_RE, state_dir  # noqa: E402
 
-HOME_PATH_RE = re.compile(r'/(?:home|Users)/[A-Za-z0-9_.-]+')
 REFUSAL_RE = re.compile(r'permission|denied|rejected', re.I)
 CODE_SUFFIXES = frozenset({'.py', '.lua', '.luau'})
 SKIP_DIRS = frozenset({'.git', '__pycache__', 'node_modules', '.venv', 'venv', '.pytest_cache', 'dist-live-web'})

@@ -32,7 +32,7 @@ if str(PLUGIN) not in sys.path:
 if str(PLUGIN / 'scripts') not in sys.path:
     sys.path.insert(0, str(PLUGIN / 'scripts'))
 
-from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from harness_runtime.core import HOME_PATH_RE, state_dir, vault_root  # noqa: E402
 
 KINDS = ('correction', 'friction', 'tool_failure', 'missed_skill', 'regression')
 SOURCES = ('agent', 'hook', 'user', 'doctor')
@@ -44,7 +44,6 @@ MAX_EVIDENCE = 1000
 MAX_SCAN_FILES = 60
 MAX_SCAN_BYTES = 512 * 1024
 
-HOME_PATH_RE = re.compile(r'/(?:home|Users)/[A-Za-z0-9_.-]+')
 WORKAROUND_PIPE_RE = re.compile(r'\|\s*(head|tail|grep|rg|awk|sed)\b')
 PYTHON_INLINE_RE = re.compile(r'\bpython3?\s+-c\b')
 PUSHBACK_RE = re.compile(
