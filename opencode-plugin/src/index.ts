@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
-import { registerContextHooks } from "./context-hooks.mjs";
+import { registerContextHooks, registerTypedSkills } from "./context-hooks.mjs";
 import { Plugin } from "@opencode/plugin";
 
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
@@ -178,6 +178,7 @@ export default Plugin.define({
 
     if (ctx?.session?.hook) {
       await registerContextHooks(ctx.session, () => getSessionContext(cwd), (prompts, id) => getSkillNote(cwd, prompts, id));
+      await registerTypedSkills(ctx.session, async () => (await ctx.skill.list()).data);
     }
 
     const controller = new AbortController();
