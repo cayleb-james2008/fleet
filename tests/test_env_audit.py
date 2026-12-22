@@ -330,7 +330,7 @@ class EnvAuditTest(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             data = json.loads(res.stdout)
-            self.assertTrue(data['skills_root'].endswith('/fleet/skills'))
+            self.assertEqual(Path(data['skills_root']).resolve(), (ROOT / 'skills').resolve())
 
     def test_repo_spine_separation_and_hotspots_scanner(self):
         sys.path.insert(0, str(ROOT / 'scripts'))
