@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Improve the harness on its own, inside fixed limits.
+"""Improve the harness, inside fixed limits, when someone runs it. Nothing starts it on a schedule.
 
 One run: collect public signals and agents' lessons, let a web scout report findings, let an
 offline editor change a candidate copy in its own worktree, then keep the change only if a code
@@ -1100,32 +1100,6 @@ def evolve(candidate=None, why=None):
             record(home, state, outcome, detail)
         return 1 if outcome == 'FAILED' else 0
 
-# ---------------------------------------------------------------- timer
-
-def install_timer(dry_run=False):
-    units = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'systemd' / 'user'
-    path = f'{Path.home()}/.local/bin:/usr/local/bin:/usr/bin'
-    files = {
-        'harness-evolve.service': (
-            '[Unit]\nDescription=Harness self-improvement run\nAfter=network-online.target\n\n'
-            f'[Service]\nType=oneshot\nEnvironment=PATH={path}\n'
-            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=3h\n'),
-        'harness-evolve.timer': (
-            '[Unit]\nDescription=Harness self-improvement every three days\n\n'
-            '[Timer]\nOnCalendar=*-*-01/3 04:00\nPersistent=true\nRandomizedDelaySec=30m\n\n'
-            '[Install]\nWantedBy=timers.target\n'),
-    }
-    for name, text in files.items():
-        print(('would write ' if dry_run else 'write ') + str(units / name))
-        if not dry_run:
-            units.mkdir(parents=True, exist_ok=True)
-            (units / name).write_text(text, encoding='utf-8')
-    if not dry_run:
-        run(['systemctl', '--user', 'daemon-reload'])
-        run(['systemctl', '--user', 'enable', '--now', 'harness-evolve.timer'])
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -1136,8 +1110,6 @@ def main(argv=None):
     runner.add_argument('--reviewer-model', default=None, help='Optional OpenCode reviewer model override for this run')
     commands.add_parser('status', help='Show recent runs')
     commands.add_parser('rollback', help='Undo the last shipped change')
-    timer = commands.add_parser('install-timer', help='Run every three days from systemd')
-    timer.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
     home = state_dir() / 'evolve'
     if args.command == 'run':
@@ -1149,8 +1121,6 @@ def main(argv=None):
             return evolve(args.candidate, args.why)
         finally:
             _RUNTIME_MODEL_OVERRIDE, _RUNTIME_REVIEWER_OVERRIDE = prev_model, prev_rev
-    if args.command == 'install-timer':
-        return install_timer(args.dry_run)
     if args.command == 'status':
         log = home / 'log.md'
         text = log.read_text(encoding='utf-8') if log.is_file() else ''
