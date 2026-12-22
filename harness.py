@@ -7,6 +7,8 @@ import sqlite3
 import subprocess
 from pathlib import Path
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` leaves this folder off the path
 from harness_runtime.core import dispatch_research, memory_call, registry, review_callback, state_dir
 from harness_runtime.hindsight import HindsightError
 from harness_runtime.research import ResearchBusy
