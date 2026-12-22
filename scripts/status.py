@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import subprocess
 import sys
 import time
 import urllib.request
@@ -21,8 +20,6 @@ import install_freebuff  # noqa: E402
 import swarm_upstream  # noqa: E402
 
 PLUGIN = install.PLUGIN
-sys.path.insert(0, str(PLUGIN))
-from harness_runtime.core import state_dir  # noqa: E402
 BINARY = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode',
           'freebuff': 'freebuff-desktop'}
 LABELS = {

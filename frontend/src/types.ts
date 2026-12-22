@@ -966,7 +966,6 @@ export interface HarnessRuntimeHealthItem {
 
 export interface HarnessRuntimeHealth {
   memory?: HarnessRuntimeHealthItem | null;
-  updates?: HarnessRuntimeHealthItem | null;
 }
 
 export interface SwarmUpstreamState {

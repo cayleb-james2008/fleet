@@ -218,14 +218,6 @@ export function HarnessTab({ state, onStateUpdated, snap, onRefresh }: HarnessTa
               <span>Memory</span>
             </Pill>
           )}
-          {sync?.runtimeHealth?.updates && (
-            <Pill
-              variant={sync.runtimeHealth.updates.ok ? "success" : "secondary"}
-              title={maskHome(sync.runtimeHealth.updates.detail)}
-            >
-              <span>Auto-update</span>
-            </Pill>
-          )}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
