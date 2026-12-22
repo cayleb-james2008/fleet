@@ -2,8 +2,8 @@
 repair drift once, and tell the vault only once a day."""
 import json
 import os
-from datetime import datetime, timezone
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -142,36 +142,8 @@ class DesktopEdgeTests(unittest.TestCase):
         self.assertIn('not there', self.check({'command': '/no/such/python', 'args': [str(guard.PLUGIN / 'harness.py'), 'mcp']})['detail'])
 
 
-class EvolveHealthTests(unittest.TestCase):
-    def health(self, log_text, state=None):
-        now = datetime(2026, 12, 13, tzinfo=timezone.utc)
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / 'evolve'
-            folder.mkdir()
-            if log_text is not None:
-                (folder / 'log.md').write_text(log_text, encoding='utf-8')
-            if state is not None:
-                (folder / 'state.json').write_text(json.dumps(state), encoding='utf-8')
-            with mock.patch.object(guard, 'state_dir', lambda: Path(tmp)):
-                return guard.check_evolve(now)
-
-    def test_a_dead_or_stuck_improvement_loop_is_caught(self):
-        self.assertIn('never run', self.health(None)[0])
-        self.assertIn('failed (2026-12-10)', self.health('- 2026-12-10T09:03Z FAILED: RuntimeError: x\n')[0])
-        self.assertIn('failed (2026-12-12)', self.health('- 2026-12-12T09:03Z failed: lowercase\n')[0])
-        self.assertIn('could not be read', self.health('- 2026-12-12T09:03Z ???\n')[0])
-        self.assertIn('since 2026-12-04', self.health('- 2026-12-04T09:03Z NO CHANGE: 0 findings\n')[0])
-        waiting = {'pending': [{'diff': 'x', 'since': '20261206-010101'}]}
-        self.assertIn('waited 7 days', self.health('- 2026-12-12T09:03Z READY: waits\n', waiting)[0])
-        undated = {'pending': [{'diff': 'x'}]}
-        self.assertIn('no readable date', self.health('- 2026-12-12T09:03Z READY: waits\n', undated)[0])
-
-    def test_a_healthy_loop_passes_even_when_it_rejects_a_change(self):
-        self.assertEqual(self.health('- 2026-12-12T09:03Z REJECTED: reviewer m rejected: weak; unittest failed\n'), [])
-
-
 class RunTests(unittest.TestCase):
-    def run_guard(self, tmp, apps, wiring=([], []), evolve=(), setup_runs=None):
+    def run_guard(self, tmp, apps, wiring=([], []), setup_runs=None):
         state, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
         vault.mkdir(exist_ok=True)
         (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
@@ -183,8 +155,6 @@ class RunTests(unittest.TestCase):
         def fake_sh(command, **kwargs):
             if command[-1].endswith('install.py'):
                 setup_runs.append(command)
-            if command[:2] == ['systemctl', '--user']:
-                return (0, 'active\n', '')
             return (0, 'abc1234\n', '')
         live = {app['app']: app for app in apps}
         with mock.patch.multiple(guard, state_dir=lambda: state, vault_root=lambda: vault, sh=fake_sh,
@@ -193,7 +163,6 @@ class RunTests(unittest.TestCase):
                                  check_claude_desktop=lambda: live.get('claude-desktop', {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'}),
                                  probe_opencode=lambda: live.get('opencode', {'app': 'opencode', 'ok': True, 'detail': 'ok'}),
                                  probe_antigravity=lambda: live.get('antigravity', {'app': 'antigravity', 'ok': True, 'detail': 'ok'}),
-                                 check_evolve=lambda: list(evolve),
                                  run_intake=lambda: ({'intake': {'channels': 6, 'new': 1, 'errors': []}}, '')):
             return guard.run_guard(), vault
 
@@ -224,44 +193,11 @@ class RunTests(unittest.TestCase):
                 mock.patch.object(guard, 'stale_copies', lambda: []):
             self.assertEqual(guard.check_wiring(), [])
 
-    def test_the_guards_own_failed_run_does_not_count_as_broken_wiring(self):
-        shown = ('  claude          ok      fine\n'
-                 '  guard           MISSING  last run 2026-12-19: opencode could not be checked\n')
-        seq = iter([(1, shown, ''), (0, '', ''), (0, 'within budget', '')])
-        with mock.patch.object(guard, 'sh', lambda *a, **k: next(seq)), \
-                mock.patch.object(guard, 'stale_copies', lambda: []):
-            self.assertEqual(guard.check_wiring(), [])
-
-    def test_another_missing_row_is_still_broken_wiring_while_the_guard_row_fails(self):
-        shown = ('  claude          MISSING hook is off\n'
-                 '  guard           MISSING  last run 2026-12-19: opencode could not be checked\n')
-        seq = iter([(1, shown, ''), (0, '', ''), (0, 'within budget', '')])
+    def test_a_missing_row_is_broken_wiring(self):
+        seq = iter([(1, '  claude          MISSING hook is off\n', ''), (0, '', ''), (0, 'within budget', '')])
         with mock.patch.object(guard, 'sh', lambda *a, **k: next(seq)), \
                 mock.patch.object(guard, 'stale_copies', lambda: []):
             self.assertEqual(guard.check_wiring(), ['claude: hook is off'])
-
-    def test_a_timer_that_is_not_exactly_active_is_a_problem(self):
-        for state in ('error', '', 'inactive'):
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
-                state_dir_path, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
-                vault.mkdir()
-                (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
-
-                def fake_sh(command, **kwargs):
-                    if command[:2] == ['systemctl', '--user']:
-                        return (1, state + '\n' if state else '', '')
-                    return (0, 'abc1234\n', '')
-
-                with mock.patch.multiple(guard, state_dir=lambda: state_dir_path, vault_root=lambda: vault,
-                                         sh=fake_sh, check_wiring=lambda: [],
-                                         check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
-                                         check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
-                                         probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
-                                         probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                                         check_evolve=lambda: [], run_intake=lambda: ({}, '')):
-                    result = guard.run_guard()
-                self.assertFalse(result['ok'], result['problems'])
-                self.assertTrue(any('the daily guard timer is off' in p for p in result['problems']), result['problems'])
 
     def test_drift_is_repaired_once_and_a_lasting_problem_reaches_the_inbox_once_a_day(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -286,20 +222,25 @@ class RunTests(unittest.TestCase):
                 vault.mkdir()
                 (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
                 with mock.patch.multiple(guard, state_dir=lambda: state, vault_root=lambda: vault,
-                                         sh=lambda *a, **k: (0, 'active\n', ''), check_wiring=lambda: [],
+                                         sh=lambda *a, **k: (0, 'abc1234\n', ''), check_wiring=lambda: [],
                                          check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
                                          probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
                                          probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                                         check_evolve=lambda: [], run_intake=lambda: ({}, '')):
+                                         run_intake=lambda: ({}, '')):
                     result = guard.run_guard()
             self.assertFalse(result['ok'])
             self.assertTrue(any('the check crashed: KeyError' in p for p in result['problems']), result['problems'])
             self.assertTrue((state / 'guard' / 'last.json').is_file())
 
-    def test_a_dead_improvement_loop_fails_the_guard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result, vault = self.run_guard(tmp, [], evolve=['the last self-improvement run failed (2026-12-10): x'])
-            self.assertFalse(result['ok'])
+
+class NothingScheduledTests(unittest.TestCase):
+    def test_fleet_has_no_way_to_start_itself_later(self):
+        # owner(2026-12-22): "remove any scheduled/automated tasks, i dont always have usage available"
+        shipped = [guard.PLUGIN / 'harness.py', guard.PLUGIN / 'install.sh', *(guard.PLUGIN / 'scripts').glob('*'),
+                   *(guard.PLUGIN / 'harness_runtime').glob('*.py'), *(guard.PLUGIN / 'opencode-plugin' / 'src').glob('*')]
+        found = [path.name for path in shipped if path.is_file() and re.search(
+            r'OnCalendar|OnUnitActiveSec|OnBootSec|\.timer\b|\bcrontab\b|install-timer', path.read_text(encoding='utf-8', errors='replace'))]
+        self.assertEqual(found, [])
 
 
 class IntakeCheckTests(unittest.TestCase):
@@ -342,13 +283,12 @@ class DailyShortlistTests(unittest.TestCase):
                 guard,
                 state_dir=lambda: state,
                 vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'active\n', ''),
+                sh=lambda *a, **k: (0, 'abc1234\n', ''),
                 check_wiring=lambda: [],
                 check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
                 check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
                 probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
                 probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                check_evolve=lambda: [],
                 run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
             ):
                 result = guard.run_guard()
@@ -369,13 +309,12 @@ class DailyShortlistTests(unittest.TestCase):
                 guard,
                 state_dir=lambda: state,
                 vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'active\n', ''),
+                sh=lambda *a, **k: (0, 'abc1234\n', ''),
                 check_wiring=lambda: [],
                 check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
                 check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
                 probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
                 probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                check_evolve=lambda: [],
                 run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
             ), mock.patch.dict(sys.modules, {'harness_runtime.signals': None, 'ideate': None}):
                 result = guard.run_guard()

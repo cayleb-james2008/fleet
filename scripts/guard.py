@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Daily harness guard: prove every app still starts its sessions on the same rules, memory and skills.
+"""Harness guard: prove every app still starts its sessions on the same rules, memory and skills.
 
 owner(2026-12-12): "promise me (make absolutely sure) each and every session i work in the future across opencode,
 antigravity, and claude desktop will follow the same harness methods weve built here, an everexpanding/improving
 architecture."
 
-One run: `fleet status`, the authority check and the always-on budget; if the wiring is off, `fleet setup` once and
-check again. Then real sessions: OpenCode (on the active session model or `FLEET_GUARD_MODELS`) and Antigravity (`agy -p`) answer four questions that the
-harness context answers, with no tool calls allowed; an answer that came from reading files does not count. Claude Code
-and Claude Desktop are checked through the exact rule-file link, plugin hook, settings and MCP server they use; with
---claude, one real Claude Code session too (it spends a little Claude usage). The self-improvement loop must be alive,
-and the daily intake (`fleet ratchet scout`) runs last. An app that could not be checked is a problem, not a pass. A
-problem that setup could not repair adds one line to the vault inbox and at most one desktop notification a day.
+It runs only when someone runs it. owner(2026-12-22): "remove any scheduled/automated tasks, i dont always have usage
+available".
 
-Usage: guard.py run [--no-live] [--claude] | status | install-timer [--dry-run]
+One run: `fleet status`, the authority check and the always-on budget; if the wiring is off, `fleet setup` once and
+check again. Then real sessions: OpenCode (on the active session model or `FLEET_GUARD_MODELS`) and Antigravity
+(`agy -p`) answer four questions that the harness context answers, with no tool calls allowed; an answer that came from
+reading files does not count. Claude Code and Claude Desktop are checked through the exact rule-file link, plugin hook,
+settings and MCP server they use; with --claude, one real Claude Code session too (it spends a little Claude usage). The
+intake (`fleet ratchet scout`) runs last. An app that could not be checked is a problem, not a pass. A problem that setup
+could not repair adds one line to the vault inbox and at most one desktop notification a day.
+
+Usage: guard.py run [--no-live] [--claude] | status
 """
 from __future__ import annotations
 
@@ -301,11 +304,9 @@ def check_wiring():
     code, out, err = sh([sys.executable, str(PLUGIN / 'harness.py'), 'status'], timeout=300)
     for line in out.splitlines():
         match = re.match(r'^\s{2}(\w[\w-]*)\s+(MISSING|FAIL|STALE|OFF|DRIFT|BROKEN)\b\s*(.*)$', line)
-        if match and match.group(1) != 'guard':  # the guard's own row reports the last run, not the wiring
+        if match:
             problems.append(f'{match.group(1)}: {match.group(3).strip()}')
-    # status exits 1 for any failed row, including the guard's own last run; that row must not lock the guard out.
-    guard_row_failed = any(re.match(r'^\s{2}guard\s+MISSING\b', line) for line in out.splitlines())
-    if code and not problems and not guard_row_failed:
+    if code and not problems:
         detail = ' '.join(err.strip().splitlines())[:300]
         problems.append(f'harness status failed (exit {code})' + (f': {detail}' if detail else ''))
     problems += [f'{app}: its copy of the Fleet skills is out of date' for app in stale_copies()]
@@ -318,54 +319,20 @@ def check_wiring():
     return problems
 
 
-def check_evolve(now=None):
-    """The self-improvement loop is alive: its last run did not crash, it ran within four days, nothing waits too long."""
-    now = now or datetime.now(timezone.utc)
-    folder = state_dir() / 'evolve'
-    log = folder / 'log.md'
-    entries = [line for line in (log.read_text(encoding='utf-8', errors='replace').splitlines() if log.is_file() else [])
-               if re.match(r'^- \d{4}-\d\d-\d\dT', line)]
-    if not entries:
-        return ['the self-improvement loop has never run: `fleet evolve run`']
-    match = re.match(r'^- (\d{4}-\d\d-\d\d)T\S*\s+([A-Za-z][A-Za-z ]*?):', entries[-1])
-    if not match:
-        return [f'the last self-improvement log entry could not be read: {entries[-1][:120]}']
-    day, outcome = match.group(1), match.group(2).upper()
-    problems = []
-    if outcome == 'FAILED':
-        problems.append(f'the last self-improvement run failed ({day}): {entries[-1][len(match.group(0)):].strip()[:160]}')
-    if (now.date() - datetime.strptime(day, '%Y-%m-%d').date()).days > 4:
-        problems.append(f'no self-improvement run since {day}')
-    try:
-        pending = json.loads((folder / 'state.json').read_text(encoding='utf-8')).get('pending') or []
-    except (OSError, ValueError, AttributeError):
-        pending = []
-    for item in pending:
-        try:
-            waited = (now.date() - datetime.strptime(str(item.get('since', ''))[:8], '%Y%m%d').date()).days
-        except (ValueError, AttributeError):
-            problems.append('a saved self-improvement change has no readable date')
-            break
-        if waited > 4:
-            problems.append(f'a self-improvement change that passed every check has waited {waited} days for a clean Fleet checkout')
-            break
-    return problems
-
-
 def run_intake():
-    """The daily intake; returns (summary, problem or '')."""
+    """The intake; returns (summary, problem or '')."""
     code, out, err = sh([sys.executable, str(PLUGIN / 'scripts' / 'ratchet.py'), 'scout'], timeout=900)
     try:
         report = json.loads(out)
     except ValueError:
         report = {}
     if code != 0 or not report:
-        return {}, f'the daily intake did not finish (exit {code}): ' + ' '.join((err or out).split())[-160:]
+        return {}, f'the intake did not finish (exit {code}): ' + ' '.join((err or out).split())[-160:]
     intake = report.get('intake') or {}
     if not intake.get('channels'):
-        return report, 'the daily intake watches no channel (vault methods/intake.md)'
+        return report, 'the intake watches no channel (vault methods/intake.md)'
     if len(intake.get('errors') or []) >= intake['channels']:
-        return report, 'the daily intake could not read any watched channel'
+        return report, 'the intake could not read any watched channel'
     return report, ''
 
 
@@ -501,16 +468,10 @@ def run_guard(live=True, claude=False):
     # An installed app that could not be checked is not a pass, including a used-up plan: it was not checked today.
     problems += [f"{a['app']}: could not be checked: {a['detail']}" for a in apps
                  if a['ok'] is None and 'not installed' not in a['detail']]
-    evolve_check = _safe('evolve', lambda: {'app': 'evolve', 'ok': None, 'problems': check_evolve()})
-    problems += evolve_check['problems'] if 'problems' in evolve_check else [f"self-improvement: {evolve_check['detail']}"]
-    code, out, err = sh(['systemctl', '--user', 'is-active', 'fleet-guard.timer'], timeout=10)
-    timer_state = out.strip()
-    if code != 0 or timer_state != 'active':
-        problems.append(f'the daily guard timer is off ({timer_state or "no output"}): `fleet guard install-timer`')
     try:
         report, intake_problem = run_intake()
     except Exception as error:
-        report, intake_problem = {}, f'the daily intake crashed: {type(error).__name__}: {error}'[:300]
+        report, intake_problem = {}, f'the intake crashed: {type(error).__name__}: {error}'[:300]
     if intake_problem:
         problems.append(intake_problem)
     code, out, err = sh(['git', '-C', str(PLUGIN), 'rev-parse', '--short', 'HEAD'], timeout=10)
@@ -535,34 +496,6 @@ def run_guard(live=True, claude=False):
     return result
 
 
-def install_timer(dry_run=False):
-    units = Path(os.environ.get('XDG_CONFIG_HOME') or home() / '.config') / 'systemd' / 'user'
-    path = f'{home()}/.local/bin:/usr/local/bin:/usr/bin'
-    files = {
-        'fleet-guard.service': (
-            '[Unit]\nDescription=Fleet harness guard: every app still loads the same rules, memory and skills\n'
-            'After=network-online.target\n\n'
-            f'[Service]\nType=oneshot\nEnvironment=PATH={path}\n'
-            f'ExecStart={sys.executable} {Path(__file__).resolve()} run\nTimeoutStartSec=90min\n'),
-        'fleet-guard.timer': (
-            '[Unit]\nDescription=Fleet harness guard, daily\n\n'
-            '[Timer]\nOnCalendar=*-*-* 09:30\nPersistent=true\nRandomizedDelaySec=15m\n\n'
-            '[Install]\nWantedBy=timers.target\n'),
-    }
-    for name, text in files.items():
-        print(('would write ' if dry_run else 'write ') + str(units / name))
-        if not dry_run:
-            units.mkdir(parents=True, exist_ok=True)
-            (units / name).write_text(text, encoding='utf-8')
-    if not dry_run:
-        sh(['systemctl', '--user', 'daemon-reload'], timeout=60)
-        code, out, err = sh(['systemctl', '--user', 'enable', '--now', 'fleet-guard.timer'], timeout=60)
-        if code:
-            print(err.strip())
-            return 1
-    return 0
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -570,11 +503,7 @@ def main(argv=None) -> int:
     runner.add_argument('--no-live', action='store_true', help='Skip the real OpenCode and Antigravity sessions')
     runner.add_argument('--claude', action='store_true', help='Also run one real Claude Code session (spends a little Claude usage)')
     sub.add_parser('status', help='Show the last result')
-    timer = sub.add_parser('install-timer', help='Run the guard daily from systemd')
-    timer.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
-    if args.command == 'install-timer':
-        return install_timer(args.dry_run)
     if args.command == 'status':
         last = state_dir() / 'guard' / 'last.json'
         if not last.is_file():

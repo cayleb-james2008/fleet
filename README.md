@@ -84,7 +84,7 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 - **Synced across every project.** One rule file ([CORE.md](CORE.md) plus your optional private overlay), 9 skills, lifecycle hooks, and Hindsight memory are installed globally once. New repositories inherit the full setup without per-repo boilerplate.
 - **Dynamic swarms sized to the job.** Small fixes run with one agent directly. Multi-part or high-stakes tasks fan out into a Scout, Architect, isolated git-worktree Knights, and a cold Sentinel verifier who never wrote the code.
 - **Trust Pyramid environment audit (`fleet audit`).** Scans any repo across all four automatable layers — codebase weeds (workaround comments, timer quick-fixes, >1,000-line files), static checks & suppressions/`any` casts, verification feature maps & formal specs, and Turn-0 root prose token budgets — and ranks fixes from architecture down to prose.
-- **Efficiency-gated self-improvement (`fleet evolve`).** Every session loads standing decisions, ranked lessons, and `[3x+]` pyramid-level promotion alerts (`fleet lessons promote --level architecture|static|verification|hook`). Every three days `fleet evolve` researches updates in an isolated worktree, runs unit tests, blocks both accuracy regressions and >35% cost/turn spikes with no score gain, requires a cold reviewer, and syncs all four apps.
+- **Efficiency-gated self-improvement (`fleet evolve`).** Every session loads standing decisions, ranked lessons, and `[3x+]` pyramid-level promotion alerts (`fleet lessons promote --level architecture|static|verification|hook`). When you run it, `fleet evolve` researches updates in an isolated worktree, runs unit tests, blocks both accuracy regressions and >35% cost/turn spikes with no score gain, requires a cold reviewer, and syncs all four apps. Nothing in Fleet runs on a schedule, so it never spends your plan while you are away.
 
 ## How a goal runs
 
@@ -102,7 +102,7 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 | --- | --- |
 | `fleet` | Cross-app sync check, plain-goal runner, dynamic swarm coordination, sidecar UI |
 | `build-and-verify` | Define done, minimal diff, failing-then-passing checks, cold review |
-| `memory-and-improvement` | Recall, 4-line after-action review, ranked lessons, 3-day `evolve.py` loop |
+| `memory-and-improvement` | Recall, 4-line after-action review, ranked lessons, `fleet evolve` when you ask |
 | `agent-product` | Employee-facing agent apps with plain UI, approvals, and verifiable runs |
 | `agent-security` | Trust boundaries, secret hygiene, auth, DOM sinks, pre-release audits |
 | `house-frontend` | Application UI stack, tokens, and responsive render verification |

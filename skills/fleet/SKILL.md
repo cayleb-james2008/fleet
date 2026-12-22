@@ -5,7 +5,7 @@ description: Unified portable agent harness and multi-agent swarm command center
 
 # Fleet
 
-Fleet combines one shared rulebook, workflow skills, lifecycle hooks (`SessionStart` context + opt-in `Stop` contract gate), Hindsight memory, a **Universal Tool & Verifier Forge** (`fleet forge`), closed-loop feedback routing (`fleet feedback`), capability library, 3-day self-improvement, and dynamic per-task swarms across **Antigravity**, **Claude Desktop**, **Codex**, and **OpenCode**.
+Fleet combines one shared rulebook, workflow skills, lifecycle hooks (`SessionStart` context + opt-in `Stop` contract gate), Hindsight memory, a **Universal Tool & Verifier Forge** (`fleet forge`), closed-loop feedback routing (`fleet feedback`), capability library, self-improvement on request, and dynamic per-task swarms across **Antigravity**, **Claude Desktop**, **Codex**, and **OpenCode**.
 
 ## No goal: check and repair
 
@@ -56,7 +56,7 @@ Every worker brief quotes the ask, names owned files/worktree, uses sparse conte
 - **Feedback & Trust Pyramid (`fleet feedback`)**: Record corrections, friction, missed skills, and tool failures via `fleet feedback record` or `feedback_record` MCP. Repeats auto-route: forged tool failures -> `cases.json` regression cases; `2x` -> `lessons.py`; `3x` -> Trust Pyramid proposal + inbox.
 - **Session start**: `decisions_hook.py` (and `harness_context` MCP) loads global decisions, folder project note, and lessons under 6 KB.
 - **Measured changes**: `fleet ratchet` keeps harness or skill edits (`--skills-dir`) only when golden tasks score better inside the byte budget. `fleet audit --skills` enforces skill byte caps, trigger uniqueness, and anti-slop.
-- **Autonomous loops**: `harness-evolve.timer` runs `fleet evolve` every 3 days using the active session model unless overridden; `fleet-guard.timer` checks live sessions, skill drift, and `fleet ratchet scout` daily.
+- **Nothing runs by itself**: `fleet evolve run` (self-improvement) and `fleet guard run` (every app still loads the harness, then `fleet ratchet scout`) run only when the owner asks. A session's work ends with the session: never add a timer, cron job or automation. owner(2026-12-22): "remove any scheduled/automated tasks, i dont always have usage available"
 
 ## Sidecar UI & Non-Negotiables
 
