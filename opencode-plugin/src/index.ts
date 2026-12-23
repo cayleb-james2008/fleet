@@ -4,7 +4,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
-import { registerContextHooks, registerTypedSkills } from "./context-hooks.mjs";
+import { pinSessionContext, registerContextHooks, registerSessionContext, registerTypedSkills } from "./context-hooks.mjs";
 import { Plugin } from "@opencode/plugin";
 
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
@@ -176,8 +176,15 @@ export default Plugin.define({
     ensureLivePreview(true);
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
+    const pinnedSessions = new Map<string, string>();
     if (ctx?.session?.hook) {
-      await registerContextHooks(ctx.session, () => getSessionContext(cwd), (prompts, id) => getSkillNote(cwd, prompts, id));
+      await registerContextHooks(
+        ctx.session,
+        () => getSessionContext(cwd),
+        (prompts, id) => getSkillNote(cwd, prompts, id),
+        pinnedSessions,
+      );
+      await registerSessionContext(ctx.session, () => getSessionContext(cwd), pinnedSessions);
       await registerTypedSkills(ctx.session, async () => (await ctx.skill.list()).data);
     }
 
@@ -189,6 +196,12 @@ export default Plugin.define({
           const kind = typeof event?.type === "string" ? event.type : "";
           if (kind === "session.created" || kind === "session.status") {
             ensureLivePreview();
+          }
+          if (kind === "session.created") {
+            const createdSid = sessionOf(event);
+            if (createdSid !== "default" && ctx?.session) {
+              void pinSessionContext(ctx.session, createdSid, () => getSessionContext(cwd), pinnedSessions).catch(() => {});
+            }
           }
           try {
             const recorded = recordEvent(event) as { sessionID?: string } | null;

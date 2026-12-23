@@ -264,6 +264,7 @@ def _now_section(body: str) -> str:
 def _matching_notes(vault: Path, cwd: Path | None) -> list[tuple[str, Path, dict, str]]:
     if cwd is None:
         return []
+    cwd_common = _git_common_dir(cwd)
     found = []
     for note in sorted((vault / "projects").glob("*.md")):
         try:
@@ -278,6 +279,8 @@ def _matching_notes(vault: Path, cwd: Path | None) -> list[tuple[str, Path, dict
             except OSError:
                 continue
             if cwd == root or cwd.is_relative_to(root):
+                best = max(best, len(str(root)))
+            elif cwd_common is not None and (root / ".git").exists() and cwd_common == _git_common_dir(root):
                 best = max(best, len(str(root)))
         if best >= 0:
             found.append((best, -len(paths), meta.get("name") or note.stem, note, meta, body))
