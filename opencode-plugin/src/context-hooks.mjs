@@ -6,15 +6,57 @@ const userPrompts = (messages) =>
     .filter((text) => text.trim())
     .slice(-20);
 
-export async function registerContextHooks(session, getContext, getSkills = (_prompts, _sessionID) => "") {
+/**
+ * @param {any} session
+ * @param {() => string} getContext
+ * @param {(prompts: string[], sessionID: any) => string} [getSkills]
+ * @param {Map<string, string>} [pinnedSessions]
+ */
+export async function registerContextHooks(session, getContext, getSkills = (_prompts, _sessionID) => "", pinnedSessions = undefined) {
   const addContext = (event) => {
     if (!Array.isArray(event?.system)) return;
-    for (const text of [getContext(), getSkills(userPrompts(event.messages), event.sessionID)]) {
+    const ctx = pinnedSessions?.has(event?.sessionID) ? "" : getContext();
+    for (const text of [ctx, getSkills(userPrompts(event.messages), event.sessionID)]) {
       if (text) event.system.push({ type: "text", text });
     }
   };
   await session.hook("context", addContext);
   await session.hook("compaction", addContext);
+}
+
+/**
+ * Pin project/vault context as a session instruction so it reaches Claude Agent sessions and survives compaction.
+ * @param {any} session
+ * @param {string} sessionID
+ * @param {() => string} getContext
+ * @param {Map<string, string>} [pinnedSessions]
+ */
+export async function pinSessionContext(session, sessionID, getContext, pinnedSessions = undefined) {
+  if (!sessionID || !session?.instructions?.entry?.put) return false;
+  const text = getContext();
+  if (!text) return false;
+  if (pinnedSessions?.get(sessionID) === text) return true;
+  await session.instructions.entry.put({
+    sessionID,
+    key: "fleet-session-context",
+    value: text,
+  });
+  if (pinnedSessions) {
+    if (pinnedSessions.size > 500) pinnedSessions.clear();
+    pinnedSessions.set(sessionID, text);
+  }
+  return true;
+}
+
+/**
+ * @param {any} session
+ * @param {() => string} getContext
+ * @param {Map<string, string>} [pinnedSessions]
+ */
+export async function registerSessionContext(session, getContext, pinnedSessions = undefined) {
+  await session.hook("prompt", ({ sessionID }) => {
+    void pinSessionContext(session, sessionID, getContext, pinnedSessions).catch(() => {});
+  });
 }
 
 // Skill commands the owner typed: the command's own skill, then any `/name` directly after it. Only the start of the

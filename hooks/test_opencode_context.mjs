@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { registerContextHooks, registerTypedSkills, typedSkills } from "../opencode-plugin/src/context-hooks.mjs";
+import { pinSessionContext, registerContextHooks, registerSessionContext, registerTypedSkills, typedSkills } from "../opencode-plugin/src/context-hooks.mjs";
 
 const hooks = new Map();
 await registerContextHooks({ hook: async (name, handler) => hooks.set(name, handler) }, () => "game preset");
@@ -49,3 +49,36 @@ session.instructions.entry.put = async () => { throw new Error("down"); };
 assert.equal(onPrompt({ sessionID: "s", prompt: { text: "/fleet go" } }), undefined);
 await settle();
 console.log("OpenCode pins the skills the owner typed, and only those");
+
+const ctxPinned = [];
+const pinnedMap = new Map();
+let onCtxPrompt;
+const ctxSession = {
+  hook: async (name, handler) => { if (name === "prompt") onCtxPrompt = handler; },
+  instructions: { entry: { put: async (entry) => { ctxPinned.push(entry); } } },
+};
+await registerSessionContext(ctxSession, () => "vault context", pinnedMap);
+onCtxPrompt({ sessionID: "root" });
+onCtxPrompt({ sessionID: "child" });
+await settle();
+assert.deepEqual(ctxPinned.map((e) => [e.sessionID, e.key, e.value]), [
+  ["root", "fleet-session-context", "vault context"],
+  ["child", "fleet-session-context", "vault context"],
+]);
+assert.equal(await pinSessionContext(ctxSession, "root", () => "vault context", pinnedMap), true);
+assert.equal(ctxPinned.length, 2, "unchanged context should not be re-pinned");
+
+const dedupHooks = new Map();
+await registerContextHooks({ hook: async (name, handler) => dedupHooks.set(name, handler) }, () => "vault context", (p, id) => `${id}:${p.join("|")}`, pinnedMap);
+const pinnedTurn = { sessionID: "root", system: [], messages: [{ role: "user", content: "go" }] };
+dedupHooks.get("context")(pinnedTurn);
+assert.deepEqual(pinnedTurn.system, [{ type: "text", text: "root:go" }]);
+const unpinnedTurn = { sessionID: "fallback", system: [], messages: [{ role: "user", content: "go" }] };
+dedupHooks.get("context")(unpinnedTurn);
+assert.deepEqual(unpinnedTurn.system, [{ type: "text", text: "vault context" }, { type: "text", text: "fallback:go" }]);
+
+ctxSession.instructions.entry.put = async () => { throw new Error("down"); };
+assert.equal(onCtxPrompt({ sessionID: "failing" }), undefined);
+await settle();
+assert.equal(pinnedMap.has("failing"), false);
+console.log("OpenCode pins session context for root and child sessions without duplicating");

@@ -180,6 +180,19 @@ class VaultContextTest(unittest.TestCase):
         plain = self.run_hook(self.work / 'other')
         self.assertNotIn('REPO SPINE:', plain)
 
+    def test_worktree_matches_project_note_and_preset(self):
+        repo = self.work / 'game'
+        wt_git = repo / '.git' / 'worktrees' / 'wt-1'
+        wt_git.mkdir(parents=True)
+        (wt_git / 'commondir').write_text('../..\n', encoding='utf-8')
+        wt_dir = Path(self.tmp.name) / 'scratch' / 'wt-1'
+        wt_dir.mkdir(parents=True)
+        (wt_dir / '.git').write_text(f'gitdir: {wt_git}\n', encoding='utf-8')
+
+        text = self.run_hook(wt_dir, fmt='opencode')
+        self.assertIn('GAME-NOW', text)
+        self.assertIn('PRESET-BODY', text)
+
 
 if __name__ == '__main__':
     unittest.main()
