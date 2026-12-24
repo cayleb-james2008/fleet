@@ -57,6 +57,15 @@ class TurnTests(MakeCase):
         self.assertEqual(len(self.calls('new')), asked)
         self.until(lambda: self.job(second)['state'] == 'done', 30)
 
+    def test_a_model_that_only_runs_here_does_not_care_who_has_the_machine(self):
+        self.models(pretend={'gpus': [], 'local': {'ram_gb': 1}}, other={})
+        Turns(self.store, 'other').hold(name='m1', endpoint='e1')
+        Turns(self.store, 'pretend').refused()
+        self.assertEqual(Turns(self.store, 'pretend').crowded(), ['other'])
+        job = self.submit()
+        self.run_line()
+        self.assertEqual((self.job(job)['state'], self.job(job)['where'], self.job(job)['how']), ('done', 'this computer', ''))
+
     def test_the_longest_wait_that_fits_goes_first(self):
         self.models(pretend={}, big={'vram_gb': 60}, third={}, other={}, no_l4={'gpus': ['G4']})
         for model in ('big', 'no_l4', 'third', 'other', 'third', 'pretend'):

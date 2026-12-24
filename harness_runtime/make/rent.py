@@ -91,7 +91,7 @@ class Rent:
             if not self.shut(machine) or self.line.no_luck():
                 return None, tried
         busy = self.turns.crowded()
-        if busy:
+        if busy and entries.gpus_for(self.entry):
             tried.append(f'Google lets this account have {len(busy)} machine{"s" if len(busy) > 1 else ""} at a time, in use for {" and ".join(busy)} now')
         return self.here(tried), tried
 

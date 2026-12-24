@@ -7,7 +7,7 @@ The workflow is ComfyUI's API-format export (Workflow > Export (API)) with place
 "{{PROMPT}}", "{{SEED}}", "{{WIDTH}}" (any NAME works). A value that is exactly "{{NAME}}" keeps the type of what fills it, so
 numbers stay numbers. A value for a NAME ending in _IMAGE, _VIDEO or _AUDIO is a local file: it is uploaded first and the
 placeholder becomes its name on the server. Pictures, video, sound and 3D files all come back; previews do not.
-Standard library only. The same file serves Open-Ro (scripts/comfy_run.py) and Fleet (fleet make).
+Standard library only.
 """
 from __future__ import annotations
 
