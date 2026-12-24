@@ -1,0 +1,10 @@
+{
+ "model": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "{{MODEL}}"}},
+ "score": {"class_type": "AceMusicFlashGenerateABC", "inputs": {"clip": ["model", 1], "caption": "{{PROMPT}}", "lyrics": "{{LYRICS}}", "duration": "{{SECONDS}}", "seed": "{{SEED}}", "max_abc_tokens": 8192, "plan_mode": "generate", "plan_mode.plan_temperature": 1.0, "plan_mode.plan_top_k": 30, "plan_mode.plan_top_p": 0.9, "plan_mode.plan_repetition_penalty": 1.0, "plan_mode.plan_penalty_window": 0, "abc_temperature": 0.7, "abc_top_k": 30, "abc_top_p": 0.9, "abc_repetition_penalty": 1.005, "abc_penalty_window": 100, "loop_depth": 2}},
+ "song": {"class_type": "TextEncodeAceMusicFlash", "inputs": {"clip": ["model", 1], "caption": "{{PROMPT}}", "lyrics": "{{LYRICS}}", "duration": "{{SECONDS}}", "seed": "{{SEED}}", "use_abc": false, "plan_mode": "use supplied plan", "plan_mode.plan": ["score", 1], "abc": ["score", 0], "music_temperature": 1.0, "music_top_k": 100, "music_top_p": 0.95, "music_repetition_penalty": 1.2, "music_penalty_window": 50, "abc_temperature": 0.7, "abc_top_k": 30, "abc_top_p": 0.9, "abc_repetition_penalty": 1.005, "abc_penalty_window": 100, "loop_depth": 2}},
+ "canvas": {"class_type": "EmptyAceMusicFlashLatentAudio", "inputs": {"seconds": ["song", 1], "batch_size": 1}},
+ "unwanted": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["song", 0]}},
+ "play": {"class_type": "KSampler", "inputs": {"model": ["model", 0], "positive": ["song", 0], "negative": ["unwanted", 0], "latent_image": ["canvas", 0], "seed": "{{SEED}}", "steps": 15, "cfg": 1.0, "sampler_name": "ab3", "scheduler": "simple", "denoise": 1.0}},
+ "decode": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["play", 0], "vae": ["model", 2]}},
+ "save": {"class_type": "SaveAudioAdvanced", "inputs": {"audio": ["decode", 0], "filename_prefix": "make", "format": "{{FORMAT}}", "format.quality": "{{QUALITY}}"}}
+}

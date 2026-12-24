@@ -1,0 +1,20 @@
+{
+ "want width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "a if a * b > 0 else 1024", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "want height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "b if a * b > 0 else 1024", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "make width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a * sqrt(min(max(a * b, 1048576), 4194304) / (a * b)) / 16) * 16", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "make height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(b * sqrt(min(max(a * b, 1048576), 4194304) / (a * b)) / 16) * 16", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "model": {"class_type": "UNETLoader", "inputs": {"unet_name": "{{MODEL}}", "weight_dtype": "default"}},
+ "reader": {"class_type": "CLIPLoader", "inputs": {"clip_name": "{{READER}}", "type": "flux2", "device": "default"}},
+ "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
+ "wanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": "{{PROMPT}}"}},
+ "unwanted": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["wanted", 0]}},
+ "canvas": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": ["make width", 1], "height": ["make height", 1], "batch_size": 1}},
+ "steps": {"class_type": "Flux2Scheduler", "inputs": {"steps": "{{STEPS}}", "width": ["make width", 1], "height": ["make height", 1]}},
+ "guide": {"class_type": "CFGGuider", "inputs": {"model": ["model", 0], "positive": ["wanted", 0], "negative": ["unwanted", 0], "cfg": 1.0}},
+ "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": "{{SEED}}"}},
+ "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+ "paint": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["noise", 0], "guider": ["guide", 0], "sampler": ["sampler", 0], "sigmas": ["steps", 0], "latent_image": ["canvas", 0]}},
+ "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["paint", 0], "vae": ["vae", 0]}},
+ "exact size": {"class_type": "ImageScale", "inputs": {"image": ["decode", 0], "upscale_method": "lanczos", "width": ["want width", 1], "height": ["want height", 1], "crop": "center"}},
+ "save": {"class_type": "SaveImage", "inputs": {"images": ["exact size", 0], "filename_prefix": "make"}}
+}

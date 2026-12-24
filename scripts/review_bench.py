@@ -55,6 +55,8 @@ ONE_WAY_FILES = (
     'scripts/ratchet.py',
     'scripts/install.py',
     'harness_runtime/mcp_server.py',
+    'harness_runtime/mcp_calls.py',
+    'harness_runtime/mcp_tools.py',
 )
 ONE_WAY_CONTENT_RE = re.compile(
     r'(?:\.env\b|secret|token|cookie|credential|password|wallet|schema|publish|rm\s+-rf|force[- ]?push|Hard lines)',

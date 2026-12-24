@@ -1,0 +1,105 @@
+"""ComfyUI, headless on this machine: pictures, video, music, sound, voice and 3D all run as a saved graph plus its weights."""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import comfy_run
+import weights
+
+SOURCE = 'https://github.com/Comfy-Org/ComfyUI'
+KINDS = {'.wav': 'AUDIO', '.mp3': 'AUDIO', '.flac': 'AUDIO', '.ogg': 'AUDIO', '.mp4': 'VIDEO', '.webm': 'VIDEO', '.mov': 'VIDEO'}
+
+
+def graph_for(graph, count):
+    """The entry names one graph for every job, or one per number of input files: {"0": "words.json", "1": "picture.json"}."""
+    return graph if isinstance(graph, str) else graph[str(count)]
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+class Engine:
+    def __init__(self, worker):
+        self.worker, self.config = worker, worker.config
+        self.home = Path(self.config.get('comfy_home') or worker.root / 'ComfyUI')
+        self.port = free_port()
+        self.server = f'http://127.0.0.1:{self.port}'
+        self.process = None
+
+    def setup(self):
+        times = {}
+        with ThreadPoolExecutor(2) as pool:  # the packages and the weights do not wait for each other
+            packages = pool.submit(self.timed, times, 'install_s', self.install)
+            files = pool.submit(self.timed, times, 'download_s', lambda: weights.fetch(self.worker, self.home / 'models'))
+            packages.result()
+            times['download_gb'] = files.result()
+        self.timed(times, 'server_s', self.start)
+        return times
+
+    @staticmethod
+    def timed(times, name, work):
+        begun = time.time()
+        out = work()
+        times[name] = round(time.time() - begun, 1)
+        return out
+
+    def install(self):
+        if (self.home / 'main.py').is_file():
+            return
+        self.worker.say('Setting up ComfyUI.')
+        building = self.worker.root / 'comfy-new'  # the weights are already arriving in self.home/models
+        self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)])
+        self.worker.sh(f'cp -rn "{building}/." "{self.home}/"')
+        needs = [self.home / 'requirements.txt']
+        for address, commit in (self.config.get('nodes') or {}).items():
+            folder = self.home / 'custom_nodes' / address.rstrip('/').split('/')[-1]
+            self.worker.sh(['git', 'clone', '-q', address, str(folder)])
+            self.worker.sh(['git', '-C', str(folder), 'checkout', '-q', commit])
+            needs.append(folder / 'requirements.txt')
+        lists = [arg for path in needs if path.is_file() for arg in ('-r', str(path))]
+        self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *lists, *self.config.get('pip', [])])
+
+    def start(self):
+        self.worker.say('Starting ComfyUI.')
+        # --disable-metadata: prompts and graphs must not travel inside files that ship in a game.
+        command = [sys.executable, 'main.py', '--listen', '127.0.0.1', '--port', str(self.port), '--disable-auto-launch', '--disable-metadata',
+                   *self.config.get('comfy_flags', [])]
+        self.process = subprocess.Popen(command, cwd=self.home, stdout=open(self.worker.log, 'a'), stderr=subprocess.STDOUT,
+                                        env={**os.environ, 'PYTHONUNBUFFERED': '1'})
+        until = time.time() + 300
+        while time.time() < until:
+            if self.process.poll() is not None:
+                raise RuntimeError(f'ComfyUI stopped while starting:\n{self.worker.tail()}')
+            try:
+                urllib.request.urlopen(f'{self.server}/api/system_stats', timeout=5).read()
+                return
+            except OSError:
+                time.sleep(0.5)
+        raise RuntimeError(f'ComfyUI did not start:\n{self.worker.tail()}')
+
+    def run(self, job, inputs, out):
+        given = sorted(inputs.iterdir())
+        graph = json.loads((self.worker.root / graph_for(self.config['graph'], len(given))).read_text(encoding='utf-8'))
+        values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in job['options'].items()}}
+        for i, path in enumerate(given, 1):
+            values[f'IN{i}_{KINDS.get(path.suffix, "IMAGE")}'] = str(path)
+        try:
+            done = comfy_run.run(self.server, graph, values, out, timeout=self.config.get('job_max_s', 2700))
+        except SystemExit as exc:
+            raise RuntimeError(str(exc)) from None
+        return {'model_s': done['seconds']}
+
+    def close(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
