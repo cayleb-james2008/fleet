@@ -11,7 +11,7 @@ uv tool install 'google-colab-cli==0.8.1'   # Google's own command
 fleet make signin
 ```
 
-`signin` opens Google's page, takes the code you paste, then offers the license pages of the models that want your agreement. Google's command keeps the sign-in in your system keyring. Fleet never reads it, and no account of yours is used on the rented machine: the models are public files, fixed to one version each.
+`signin` opens Google's page, takes the code you paste, then offers the license pages of the models that want your agreement. Google's command keeps the sign-in in your system keyring. Fleet never reads it, and no account of yours is used on the rented machine: the models are public files, fixed to one version each. Every new machine fetches them from Hugging Face, because Google Drive would ask for a click in your browser each time.
 
 ## Ask for something
 

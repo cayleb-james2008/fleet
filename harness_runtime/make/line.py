@@ -19,7 +19,6 @@ SETTINGS = {
     'machine_max_s': 14400,  # a machine this old takes no new work; the job it is on may still finish
     'keep_free_gb': 16,      # memory a job on this computer must leave alone
     'cpus': '',              # cores a job on this computer may use, like 8-31
-    'weights_from': 'hf',    # hf or drive
     'comfy': 'v0.50.0',      # the ComfyUI version every graph here was checked against
 }
 UNSURE_RETRY_S = 10  # while a machine of ours may still be on, look again this often

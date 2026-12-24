@@ -27,7 +27,7 @@ look after it:
   fleet make numbers         measured startup, time and compute units per type
   fleet make stop            shut down every machine this tool started
   fleet make local [start|stop|status]   the LLM that stays on, on this computer
-  fleet make signin [--drive]            the owner's one-time Google sign-in
+  fleet make signin          the owner's one-time Google sign-in
 '''
 
 
@@ -42,7 +42,6 @@ def parser():
     p.add_argument('--set', dest='sets', action='append', default=[], metavar='OPTION=VALUE', help='Change one of the model\'s options')
     p.add_argument('--model', help='Use another model than the default for this type')
     p.add_argument('--no-wait', action='store_true', help='Hand the job in and return its id')
-    p.add_argument('--drive', action='store_true', help='With signin: also allow the owner\'s Google Drive')
     p.add_argument('--units', type=float, help='With numbers: compute units a month buys')
     return p
 
@@ -66,7 +65,7 @@ def main(root, argv):
     elif a.what == 'local':
         show(resident.act(root, a.prompt or 'status'))
     elif a.what == 'signin':
-        return sign_in(root, a.drive)
+        return sign_in(root)
     else:
         return follow(root, a)
     return 0
@@ -89,7 +88,7 @@ def follow(root, a):
     return 1 if job['state'] == 'failed' else 0
 
 
-def sign_in(root, drive):
+def sign_in(root):
     """The owner's part, in their own terminal. Google's command keeps the sign-in in the system keyring; Fleet never sees it."""
     colab = Colab(Path(root) / 'make')
     while not signed_in(colab):
@@ -98,17 +97,6 @@ def sign_in(root, drive):
         if wrong:
             print(f'\nThat did not work ({wrong}). A code only lives a few minutes, so take a fresh one.\n')
     print('\nGoogle Colab: signed in.', flush=True)
-    if drive:
-        name = 'fleet-drive-check'
-        print('\nNow Google Drive, where models could be kept closer to Colab. This starts a small machine for a minute.', flush=True)
-        try:
-            colab.new(name, None)
-            if subprocess.run(colab.argv('drivemount', '-s', name), env=colab.env()).returncode:
-                print('Google Drive is not connected. Everything works without it.')
-        except ColabError as exc:
-            print(f'{exc}\nIf you have never used Colab: open https://colab.research.google.com once, accept its terms, and run this again.', file=sys.stderr)
-        finally:
-            colab.stop(name)
     pages = {e['accept']: e['title'] for e in entries.load(root)['models'].values() if e.get('accept')}
     for page, title in pages.items():
         if input(f'\n{title} may be used once you agree to its license at {page}\nPress Enter to open that page, or type s if you already did. ').strip() != 's':

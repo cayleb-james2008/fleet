@@ -184,8 +184,7 @@ def stop(args, name, config, p):
     locked(config, lambda doc: doc.pop(name, None))
 
 
-COMMANDS = {'usage': usage, 'sessions': sessions, 'new': new, 'granted': granted, 'exec': execute, 'upload': move, 'download': move, 'stop': stop,
-            'drivemount': lambda *_: 0}
+COMMANDS = {'usage': usage, 'sessions': sessions, 'new': new, 'granted': granted, 'exec': execute, 'upload': move, 'download': move, 'stop': stop}
 
 if __name__ == '__main__':
     sys.exit(main())

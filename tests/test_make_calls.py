@@ -70,7 +70,7 @@ class CallerTests(MakeCase):
         browser.chmod(0o755)
         ours, theirs = pty.openpty()
         self.addCleanup(os.close, ours)
-        child = subprocess.Popen([sys.executable, str(ROOT / 'harness.py'), '--state', str(self.root), 'make', 'signin', '--drive'], stdin=theirs, stdout=theirs,
+        child = subprocess.Popen([sys.executable, str(ROOT / 'harness.py'), '--state', str(self.root), 'make', 'signin'], stdin=theirs, stdout=theirs,
                                  stderr=theirs, env={**os.environ, 'BROWSER': f'{browser} %s'}, start_new_session=True)
         self.addCleanup(child.kill)
         os.close(theirs)
@@ -89,8 +89,6 @@ class CallerTests(MakeCase):
                 os.write(ours, b's\n')
         self.assertEqual(child.wait(10), 0)
         self.assertEqual(opened.read_text().split(), ['https://accounts.google.com/o/oauth2/auth?x=1'] * 2)
-        self.assertEqual(len(self.calls('drivemount')), 1)
-        self.assertNothingLeftOn()
 
     def test_tokens_never_reach_a_message(self):
         with self.assertRaises(ColabError) as caught, mock.patch.object(time, 'sleep'):

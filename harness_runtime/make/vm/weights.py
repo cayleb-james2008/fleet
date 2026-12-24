@@ -1,4 +1,6 @@
-"""Bring a model's files to this machine: from Hugging Face or a web address, or from the owner's Google Drive when that measured faster."""
+"""Bring a model's files to this machine, from Hugging Face or a web address.
+
+A copy in the owner's Google Drive is no alternative: Google wants a click in the owner's browser on every new machine before it opens."""
 from __future__ import annotations
 
 import os
@@ -9,8 +11,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from worker import again
-
-DRIVE = Path('/content/drive/MyDrive/fleet-make')
 
 
 def wanted(config, listing=None):
@@ -45,10 +45,9 @@ def fetch(worker, models):
     if not rows:
         return 0
     worker.say(f'Loading the model files ({len(rows)}).')
-    take = from_drive if worker.config.get('weights_from') == 'drive' else from_source
     begun = time.time()
     with ThreadPoolExecutor(4) as pool:
-        sizes = list(pool.map(lambda row: again(lambda: take(models, *row)), rows))
+        sizes = list(pool.map(lambda row: again(lambda: from_source(models, *row)), rows))
     total = sum(sizes) / 1e9
     worker.emit('note', text=f'Model files are here: {total:.0f} GB in {time.time() - begun:.0f} seconds.')
     return round(total, 1)
@@ -78,19 +77,4 @@ def from_source(models, repo, revision, path, target):
     final = models / target
     final.parent.mkdir(parents=True, exist_ok=True)
     os.replace(got, final)
-    return final.stat().st_size
-
-
-def from_drive(models, repo, revision, path, target):
-    """Straight copies in big blocks; the first time a file is not in Drive yet, it comes from Hugging Face and is saved there."""
-    kept, final = DRIVE / repo.removeprefix('https://') / path, models / target
-    if not kept.is_file():
-        size = from_source(models, repo, revision, path, target)
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(final, kept.with_suffix('.part'))
-        kept.with_suffix('.part').rename(kept)
-        return size
-    final.parent.mkdir(parents=True, exist_ok=True)
-    with open(kept, 'rb') as source, open(final, 'wb') as sink:
-        shutil.copyfileobj(source, sink, 64 * 1024 * 1024)
     return final.stat().st_size

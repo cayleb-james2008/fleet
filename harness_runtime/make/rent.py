@@ -124,7 +124,7 @@ class Rent:
 
     def config(self, version, age=0):
         """What the worker has to know. Its own limits are a little longer than ours: they are for when nobody is left here."""
-        return {**version, 'comfy': self.settings['comfy'], 'weights_from': self.settings['weights_from'], 'idle_s': max(self.settings['linger_s'], LOST_S) + 60,
+        return {**version, 'comfy': self.settings['comfy'], 'idle_s': max(self.settings['linger_s'], LOST_S) + 60,
                 'max_s': self.settings['machine_max_s'] - age, 'setup_max_s': self.settings['setup_max_s'] + 120}
 
     def wrong_with(self, machine, version):
