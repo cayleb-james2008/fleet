@@ -40,6 +40,8 @@ def next_best(book, first, entry, job):
     found, names, tried = [], book['defaults'][entry['type']], set(entries.gpus_for(entry))
     for name in names[names.index(first) + 1:]:
         other = book['models'][name]
+        if other.get('english_only') and any(c.isalpha() and not c.isascii() for c in job[0]):
+            continue
         if other.get('local') or set(entries.gpus_for(other)) - tried:
             with contextlib.suppress(ValueError):  # it does not take these files or options
                 found.append({'model': name, 'options': handin.check(name, other, *job)[0], 'license': other['license']})
@@ -127,11 +129,12 @@ def stop(root):
     busy = lambda: sorted(flag.stem for flag in store.lines.glob('*.open') if store.runner_alive(flag.stem))  # noqa: E731
     with store.lock('stopping'):
         before, asked = markers(), time.time()
-        store.ask_stop()
-        for job in store.live():
-            if job['state'] == 'waiting':
-                job.update(state='failed', error='Stopped before it ran.', note='')
-                store.save(job)
+        with store.lock('moving'):
+            store.ask_stop()
+            for job in store.live():
+                if job['state'] == 'waiting':
+                    job.update(state='failed', error='Stopped before it ran.', note='')
+                    store.save(job)
         until = time.time() + STOP_S
         while time.time() < until and busy():
             time.sleep(0.5)  # the runners shut their own machines down; what is left after that is stopped here

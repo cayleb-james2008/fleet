@@ -14,7 +14,7 @@ from make_case import ROOT, MakeCase  # noqa: E402
 if sys.platform != 'win32':
     from harness_runtime.make import api, entries, measured  # noqa: E402
     from harness_runtime.make.colab import Colab, ColabError, clean  # noqa: E402
-    from harness_runtime.make.store import Store  # noqa: E402
+    from harness_runtime.make.store import Store, place  # noqa: E402
 
 
 class CallerTests(MakeCase):
@@ -199,6 +199,17 @@ class ChoiceTests(MakeCase):
         self.assertEqual(len(seeds), 5)
         self.assertGreaterEqual(min(seeds), 0)
         self.assertEqual(self.submit(options={'seed': 7})['options']['seed'], 7)
+
+    def test_choices_for_an_option_the_model_does_not_have_do_no_harm(self):
+        self.models(pretend={'choices': {'format': ['png']}})
+        self.assertEqual(self.submit()['state'], 'waiting')
+
+    def test_a_result_keeps_the_number_of_its_line(self):
+        made = self.base / 'made'
+        made.mkdir()
+        for name in ('001.wav', '003.wav', 'voice.flac'):
+            (made / name).write_text(name)
+        self.assertEqual([Path(p).name for p in place(sorted(made.iterdir()), self.out, 'boss')], ['boss-1.wav', 'boss-3.wav', 'boss-voice.flac'])
 
     def test_a_lighter_version_has_to_say_how_much_memory_it_needs(self):
         for wrong in ({'vram_gb': 14}, [{'fill': {}}]):

@@ -110,14 +110,23 @@ class Line:
         """No machine can be had for this model now. Jobs that did not ask for it by name go to the next best one. True if any went."""
         if self.turns.marker.exists() or self.turns.coming(self.entry):
             return False
-        jobs = [job for job in self.store.in_line(self.model) if job.get('others')]
-        for job in jobs:
-            moved = [*job.get('moved', []), f'No machine for {self.model} ({"; ".join(tried)})']
-            job.update(**job['others'].pop(0), moved=moved, how='. '.join(moved) + '.', note='Waiting for a machine.')
-            self.store.save(job)
-        if jobs:
-            api.wake(self.store.base.parent)
+        with self.store.lock('moving'):  # a stop at this moment must not miss a job on its way from one line to the other
+            known = entries.load(self.store.base.parent)['models']  # the owner may have taken one off the list since
+            jobs = [] if self.store.stop_asked(self.began) else [job for job in self.store.in_line(self.model) if self.step(job, tried, known)]
+            if jobs:
+                api.wake(self.store.base.parent)
         return bool(jobs)
+
+    def step(self, job, tried, known):
+        """Give a job to the next model that has a better chance. If it is not the cards that are missing, only one that runs on this computer has."""
+        others = [other for other in job.get('others', []) if other['model'] in known]
+        way = next((i for i, other in enumerate(others) if self.rent.sure or other['model'] in self.stand_ins), None)
+        if way is None:
+            return False
+        moved = [*job.get('moved', []), f'No machine for {self.model} ({"; ".join(tried)})']
+        job.update(**others[way], others=others[way + 1:], moved=moved, how='. '.join(moved) + '.', note='Waiting for a machine.')
+        self.store.save(job)
+        return True
 
     # -- working through the line ---------------------------------------------------
     def work(self, machine, tried):
@@ -154,8 +163,8 @@ class Line:
     def put_back(self, jobs, why, blame=()):
         """Back in line. Only a job that may have caused it counts a try and goes behind the others; at its second it fails."""
         for job in jobs:
-            for old in ('started', 'how'):
-                job.pop(old, None)
+            job.pop('started', None)
+            job['how'] = ''.join(f'{step}. ' for step in job.get('moved', [])).strip()  # the machine it was on is history
             if job['id'] in blame:
                 job['tries'], job['turn'] = job['tries'] + 1, time.time()
                 if job['tries'] >= 2:

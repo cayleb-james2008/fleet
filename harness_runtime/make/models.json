@@ -330,7 +330,7 @@
    "title": "Fish Audio Drama 3",
    "license": "Fish Audio Community: free under $500k yearly revenue; credit \"Built with Fish Audio\"; no real person's voice without consent",
    "good_at": "Acted lines, in a voice it invents from your description or in the voice of a clip.",
-   "tips": "Each line of the prompt becomes its own sound file. Put the delivery in square brackets inside the line, like: Stand back, [shouting] it is going to blow! Option voice describes the speaker. The invented voice comes back as a clip of its own: hand that clip in with later lines to keep the voice. For a conversation, hand in one clip per speaker and write <|speaker:0|> and <|speaker:1|> on one line.",
+   "tips": "Each line of the prompt becomes its own sound file. Put the delivery in square brackets inside the line, like: Stand back, [shouting] it is going to blow! Option voice describes the speaker. The invented voice comes back as a clip of its own: hand that clip in with later lines to keep the voice. For a conversation, hand in one clip per speaker and write <|speaker:0|> and <|speaker:1|> on one line. On a small card it speaks only English and Japanese.",
    "engine": "script",
    "script": "drama",
    "folder": "fish-speech",
@@ -377,6 +377,7 @@
    "gpus": [],
    "vram_gb": 0,
    "local": {"ram_gb": 3},
+   "english_only": true,
    "options": {"speaker": "Easton"}
   },
   "trellis": {

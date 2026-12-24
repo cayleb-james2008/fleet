@@ -44,7 +44,8 @@ def place(files, folder, name):
     folder.mkdir(parents=True, exist_ok=True)
     out = []
     for i, source in enumerate(files, 1):
-        stem = name if len(files) == 1 else f'{name}-{source.stem if source.stem.isalpha() else i}'
+        number = int(source.stem) if re.fullmatch(r'\d{3,}', source.stem) else i  # 003 is the third line of the prompt, also if the second made nothing
+        stem = name if len(files) == 1 else f'{name}-{source.stem if source.stem.isalpha() else number}'
         target, n = folder / f'{stem}{source.suffix}', 2
         while True:
             try:

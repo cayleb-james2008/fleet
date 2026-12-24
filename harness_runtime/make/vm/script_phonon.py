@@ -13,9 +13,12 @@ def load(config):
 
 
 def make(job, files, out):
-    lines = [' '.join(re.sub(r'\[[^\]]*\]|<[^>]*>', ' ', line).split()) for line in job['prompt'].splitlines()]
-    lines = [line for line in lines if line]
-    digits = max(3, len(str(len(lines))))  # the order of the names is the order of the lines
+    lines = [line for line in job['prompt'].splitlines() if line.strip()]
+    digits, empty = max(3, len(str(len(lines)))), []  # the order of the names is the order of the lines
     for i, line in enumerate(lines, 1):
-        speaker.save(str(out / f'{i:0{digits}d}.wav'), line, voice=job['options']['speaker'])
-    return {'lines': len(lines)}
+        words = ' '.join(re.sub(r'\[[^\]]*\]|<\|[^|]*\|>|</?\w+>', ' ', line).split())
+        if words:
+            speaker.save(str(out / f'{i:0{digits}d}.wav'), words, voice=job['options']['speaker'])
+        else:
+            empty.append(i)
+    return {'lines': len(lines) - len(empty), **({'lines_without_words': empty} if empty else {})}

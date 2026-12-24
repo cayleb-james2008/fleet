@@ -34,7 +34,7 @@ class Rent:
     def __init__(self, line):
         self.line, self.store, self.colab, self.turns = line, line.store, line.colab, line.turns
         self.model, self.entry, self.settings = line.model, line.entry, line.settings
-        self.late = {}
+        self.late, self.sure = {}, True
 
     def settle(self, wanted=False):
         """True when this line has no machine on, or when it has one it can use: Google was slow to answer, and the machine came after all."""
@@ -51,7 +51,7 @@ class Rent:
     # -- finding a machine --------------------------------------------------------
     def find(self):
         """A machine another line is done with, else the big card, then a smaller one the model fits on, then this computer. Also says what was tried."""
-        tried = []
+        tried, answers, self.sure = [], set(), False
         offer = self.late or self.turns.take()
         if offer:
             machine = ColabMachine(self.store.lines / f'{offer["name"]}-{secrets.token_hex(2)}', self.colab, offer['name'], offer['gpu'], offer['high_mem'])
@@ -72,6 +72,7 @@ class Rent:
             self.line.tell(self.store.in_line(self.model), f'Asking Google Colab for a {gpu}.')
             version = entries.fitted(self.entry, entries.GPUS[gpu])
             machine, kind, said = self.ask(gpu, version)
+            answers.add(kind)
             if kind in ('signin', 'missing'):
                 tried.append(said)
                 break
@@ -93,6 +94,8 @@ class Rent:
         busy = self.turns.crowded()
         if busy and entries.gpus_for(self.entry):
             tried.append(f'Google lets this account have {len(busy)} machine{"s" if len(busy) > 1 else ""} at a time, in use for {" and ".join(busy)} now')
+        # Is it the cards that are missing? Nobody signed in, no connection, or the owner's own notebook in the only place would stop any model.
+        self.sure = bool(busy) or not answers or bool(answers & {'busy', 'refused'}) and not answers & {'signin', 'missing'}
         return self.here(tried), tried
 
     def ask(self, gpu, version):
