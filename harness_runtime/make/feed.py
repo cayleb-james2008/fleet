@@ -66,8 +66,9 @@ class Feed:
                 self.line.fail(self.sent.pop(job['id']), f'It was still working after {limit // 60} minutes, so it was stopped.', units=self.units())
                 self.lost = 'an earlier job had to be stopped'
                 return True
-        linger = self.line.settings['linger_s']
-        return not self.sent and self.ready is not None and time.time() - self.quiet_since > linger
+        if self.sent or self.ready is None:
+            return False
+        return time.time() - self.quiet_since > self.line.settings['linger_s'] or bool(self.line.next_lines(self.machine))
 
     def send_waiting(self):
         for job in self.store.in_line(self.line.model):
@@ -108,6 +109,7 @@ class Feed:
         elif kind == 'broken':
             for one in list(self.sent.values()):
                 self.line.fail(self.sent.pop(one['id']), f'The model did not start. {event["error"]}', units=self.units())
+            self.lost = 'the model did not start'
             return True
         elif kind == 'bye':
             self.lost = f'the machine ended ({event.get("why")})'

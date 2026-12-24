@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for Google's `colab` command: each machine is a folder, and `exec` really runs the worker Fleet sends.
 
-FAKE_COLAB holds plan.json ({"G4": "ok"|"busy"|"refused", "signed_in": false, "code": "the right one"}), the machines, and a log of every call.
+FAKE_COLAB holds plan.json ({"G4": "ok"|"busy"|"refused", "limit": 1, "signed_in": false, "code": "the right one"}), the machines, and a log of every call.
 """
 import fcntl
 import json
@@ -53,6 +53,11 @@ def main():
     elif args[0] == 'new':
         gpu = args[args.index('--gpu') + 1] if '--gpu' in args else 'CPU'
         answer = plan.get(gpu, 'busy')
+        if len(state()) >= plan.get('limit', 99):
+            print('[colab] Allocation refused (precondition failed). This can mean too many active sessions.', file=sys.stderr)
+            with open(HOME / 'refused.log', 'a') as log:
+                log.write(f'Allocation refused {name}\n')
+            return 1
         if answer == 'busy':
             print(f'[colab] Backend returned HTTP 503 while allocating {gpu}.', file=sys.stderr)
             return 1

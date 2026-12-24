@@ -94,6 +94,32 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(rows[1][:3], ('a/b', 'c1', 'deep/y.bin'))
         self.assertEqual(weights.wanted({'weights': {'https://host/repo/c4': ['x.bin => loras/x.bin']}}), [('https://host/repo/c4', None, 'x.bin', 'loras/x.bin')])
 
+    def test_a_machine_that_ran_another_model_keeps_what_both_need(self):
+        said = []
+        worker = types.SimpleNamespace(root=self.root, config={'on_colab': True, 'comfy': 'v1', 'comfy_home': str(self.root / 'ComfyUI'), 'before': ['patch it'], 'pip': [],
+                                       'nodes': {'https://x/pack': 'c1'}, 'weights': {'a/b@c1': ['vae/new.safetensors']}}, sh=lambda command, **k: said.append(command), say=lambda text: None)
+        engine = engine_comfy.Engine(worker)
+        for name, size in (('vae/old.safetensors', 2), ('vae/new.safetensors', 2), ('configs/plain.yaml', 0)):
+            path = engine.home / 'models' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x' * size * 10 ** 6)
+        self.assertEqual(weights.fetch(worker, engine.home / 'models'), 0)
+        self.assertEqual(sorted(p.name for p in (engine.home / 'models').rglob('*.*')), ['new.safetensors', 'plain.yaml'])
+        engine.install()
+        self.assertEqual(said[0][:3], ['git', 'clone', '-q'])
+        self.assertIn('--branch', said[0], 'ComfyUI itself comes first')
+        said.clear()
+        (engine.home / 'main.py').write_text('')
+        engine.install()
+        self.assertEqual([c if isinstance(c, str) else c[-2] for c in said], ['https://x/pack', '-q', 'patch it'], 'ComfyUI is there; the pack and the patch are not')
+        said.clear()
+        (engine.home / 'custom_nodes/pack').mkdir(parents=True)
+        engine.install()
+        self.assertEqual(said, ['patch it'])
+        worker.config['on_colab'] = False
+        engine.install()
+        self.assertEqual(said, ['patch it'], "the owner's own ComfyUI is left as it is")
+
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'needs Pillow, which the machine has')
     def test_a_cut_out_picture_keeps_its_edges_or_gets_a_white_ground(self):
         from PIL import Image

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_case import ROOT, MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, entries, tool  # noqa: E402
+    from harness_runtime.make import api, entries  # noqa: E402
     from harness_runtime.make.colab import Colab, ColabError, clean  # noqa: E402
 
 

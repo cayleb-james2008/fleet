@@ -173,6 +173,10 @@ def release():
 
 def main(root, config):
     worker = Worker(root, config)
+    if config.get('on_colab'):
+        for old in worker.root.parent.glob('turn-*'):  # another line had this machine before
+            if old != worker.root:
+                shutil.rmtree(old, ignore_errors=True)
     try:
         worker.run()
     finally:

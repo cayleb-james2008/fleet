@@ -15,7 +15,7 @@ SESSION = re.compile(r'^\[(?P<name>[^\]]+)\]\s+(?P<endpoint>\S+)\s+\|\s+Hardware
 
 
 class ColabError(Exception):
-    """A `colab` call failed. `kind` is signin, missing, refused (this account cannot have it), busy (none free) or error."""
+    """A `colab` call failed. `kind` is signin, missing, refused (this account cannot have it), busy (none free), full (no more at a time) or error."""
 
     def __init__(self, kind, message):
         super().__init__(message)
@@ -61,7 +61,9 @@ class Colab:
     def reason(said):
         if 'Backend rejected accelerator' in said:
             return 'refused'
-        if 'Allocation refused' in said or re.search(r'HTTP 50[234]|Service Unavailable|timed out', said):
+        if 'Allocation refused' in said:
+            return 'full'
+        if re.search(r'HTTP 50[234]|Service Unavailable|timed out', said):
             return 'busy'
         return 'error'
 

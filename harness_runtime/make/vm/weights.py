@@ -36,7 +36,10 @@ def listed(repo, revision):
 def fetch(worker, models):
     """Download everything that is missing, a few files at once. Returns the gigabytes moved."""
     models.mkdir(parents=True, exist_ok=True)
-    rows = [row for row in wanted(worker.config) if not (models / row[3]).is_file()]
+    rows = wanted(worker.config)
+    if worker.config.get('on_colab'):
+        make_room(models, {row[3] for row in rows})
+    rows = [row for row in rows if not (models / row[3]).is_file()]
     if not rows:
         return 0
     worker.say(f'Loading the model files ({len(rows)}).')
@@ -47,6 +50,13 @@ def fetch(worker, models):
     total = sum(sizes) / 1e9
     worker.emit('note', text=f'Model files are here: {total:.0f} GB in {time.time() - begun:.0f} seconds.')
     return round(total, 1)
+
+
+def make_room(models, keep):
+    """A machine that ran another model still holds its files, and the disk does not hold two big ones."""
+    for path in models.rglob('*'):
+        if path.is_file() and path.stat().st_size > 1e6 and path.relative_to(models).as_posix() not in keep:
+            path.unlink()
 
 
 def from_source(models, repo, revision, path, target):

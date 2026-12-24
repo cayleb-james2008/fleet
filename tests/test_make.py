@@ -1,6 +1,5 @@
 """`fleet make` from the caller's side to the machine and back. Only Google's command and the model itself are stand-ins."""
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -239,7 +238,7 @@ class CrashTests(MakeCase):
         self.assertEqual(len(self.calls('new')), 2)
 
     def test_stop_shuts_everything_this_tool_started_and_nothing_else(self):
-        running, waiting = self.submit(options={'seconds': 30.0}), None
+        running = self.submit(options={'seconds': 30.0})
         runner = self.start_real_runner()
         self.wait_for(running, 'running')
         doc = json.loads((self.cloud / 'state.json').read_text())

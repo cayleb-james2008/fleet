@@ -1,7 +1,6 @@
 """The runner for one model's line: get a machine, feed it every waiting job, hand the files back, shut the machine down."""
 from __future__ import annotations
 
-import json
 import re
 import secrets
 import shutil
@@ -13,6 +12,7 @@ from . import entries
 from .colab import Colab, ColabError
 from .machines import ColabMachine, LocalMachine
 from .store import Store, now
+from .turns import Turns
 
 SETTINGS = {
     'linger_s': 60,        # keep the machine this long after the last job, so the next one finds the model loaded
@@ -24,7 +24,7 @@ SETTINGS = {
     'weights_from': 'hf',  # hf or drive
     'comfy': 'v0.50.0',    # the ComfyUI version every graph here was checked against
 }
-WHY = {'busy': 'none free', 'refused': 'not available to this account', 'error': 'Google returned an error'}
+WHY = {'busy': 'none free', 'refused': 'not available to this account', 'error': 'Google returned an error', 'full': 'Google allows no more machines at a time'}
 
 
 def clock(when=None):
@@ -51,7 +51,7 @@ class Line:
         self.model, self.entry = entries.pick(book, model=model)
         self.settings = {**SETTINGS, **book['settings']}
         self.colab = Colab(self.store.base)
-        self.marker = self.store.lines / f'{model}.machine'
+        self.turns = Turns(self.store, model)
         self.began = time.time()
 
     # -- the line -----------------------------------------------------------------
@@ -76,6 +76,8 @@ class Line:
                     self.work(machine, tried)
                     since = time.time()
                     continue
+                if self.turns.crowded():
+                    since = time.time()  # waiting for a machine of ours is not asking in vain
                 more = time.time() - since < self.settings['give_up_s']
                 self.tell(self.store.in_line(self.model), 'In line. ' + '. '.join(tried) + '. ' + (
                     f'Asking again at {clock(time.time() + self.settings["retry_s"])}.' if more else
@@ -86,11 +88,14 @@ class Line:
             self.store.set_open(self.model, False)
 
     def stopped_while_waiting(self):
-        until = time.time() + self.settings['retry_s']
+        """Wait until it is time to ask again, or sooner: a machine is offered to this line, or the one in its way is gone."""
+        until, crowded = time.time() + self.settings['retry_s'], self.turns.crowded()
         while time.time() < until:
             if self.store.stop_asked(self.began):
                 return True
-            time.sleep(min(2, self.settings['retry_s']))
+            if self.turns.offer.exists() or crowded and not self.turns.crowded():
+                break
+            time.sleep(min(1, self.settings['retry_s']))
         return False
 
     def leave(self):
@@ -103,12 +108,9 @@ class Line:
 
     def recover(self):
         """A runner that died leaves a machine billing and jobs marked running. Stop the one, put the others back in line."""
-        try:
-            left = json.loads(self.marker.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            left = None
+        left = self.turns.left_over()
         if left and self.colab.stop(left['name'], left.get('endpoint')):
-            self.marker.unlink(missing_ok=True)
+            self.turns.let_go()
         self.put_back(self.store.in_line(self.model, ('running',)), 'the last run was cut off')
 
     def put_back(self, jobs, why):
@@ -132,9 +134,20 @@ class Line:
 
     # -- finding a machine --------------------------------------------------------
     def find(self):
-        """The big card, then a smaller one the model fits on, then this computer. Returns the machine and what was tried."""
+        """A machine another line is done with, else the big card, then a smaller one the model fits on, then this computer. Also says what was tried."""
         tried = []
+        offer = self.turns.take()
+        if offer:
+            machine = ColabMachine(self.store.lines / f'{offer["name"]}-{secrets.token_hex(2)}', self.colab, offer['name'], offer['gpu'])
+            machine.take_over(offer)
+            wrong = self.wrong_with(machine, offer['vram_gb'])
+            if not wrong:
+                return machine, [f'A {offer["gpu"]} was on already for {offer["from"]}']
+            tried.append(f'The {offer["gpu"]} from {offer["from"]}: {wrong}')
+            self.shut(machine, jobs=0, ready=None)
         for gpu in entries.gpus_for(self.entry):
+            if self.turns.crowded():
+                break
             self.tell(self.store.in_line(self.model), f'Asking Google Colab for a {gpu}.')
             name = f'fleet-{re.sub("[^a-z0-9]+", "-", self.model.lower())}-{secrets.token_hex(3)}'
             machine = ColabMachine(self.store.lines / name, self.colab, name, gpu)
@@ -142,35 +155,42 @@ class Line:
                 with self.store.lock('ask-colab'):  # one at a time, so the rate before and after belongs to this machine
                     if self.store.taken(gpu, self.settings['retry_s'] * 2 / 3):
                         raise ColabError('busy', '')
-                    self.marker.write_text(json.dumps({'name': name}), encoding='utf-8')
+                    self.turns.hold(name)
                     machine.open(high_mem=self.entry.get('high_mem', False))
-                self.marker.write_text(json.dumps({'name': name, 'endpoint': machine.endpoint}), encoding='utf-8')
+                    self.turns.hold(name, machine.endpoint)
             except ColabError as exc:
                 machine.close()
                 shutil.rmtree(machine.room, ignore_errors=True)
-                self.marker.unlink(missing_ok=True)
+                self.turns.let_go()
                 if exc.kind == 'busy' and str(exc):
                     self.store.set_taken(gpu)
                 if exc.kind in ('signin', 'missing'):
                     tried.append(str(exc))
                     break
+                if exc.kind == 'full':
+                    self.turns.refused()
+                    if self.turns.crowded():
+                        break
                 tried.append(f'{gpu}: {WHY.get(exc.kind, str(exc)[-200:])}')
                 continue
-            wrong = self.wrong_with(machine)
+            wrong = self.wrong_with(machine, entries.GPUS[gpu])
             if not wrong:
                 return machine, tried
             tried.append(f'{gpu}: {wrong}')
             self.shut(machine, jobs=0, ready=None)
+        busy = self.turns.crowded()
+        if busy:
+            tried.append(f'Google lets this account have {len(busy)} machine{"s" if len(busy) > 1 else ""} at a time, in use for {" and ".join(busy)} now')
         return self.here(tried), tried
 
-    def config(self, version):
+    def config(self, version, age=0):
         return {**version, 'comfy': self.settings['comfy'], 'idle_s': self.settings['linger_s'] + 240,
-                'max_s': self.settings['machine_max_s'], 'weights_from': self.settings['weights_from']}
+                'max_s': self.settings['machine_max_s'] - age, 'weights_from': self.settings['weights_from']}
 
-    def wrong_with(self, machine):
+    def wrong_with(self, machine, memory_gb):
         """Start the worker and look at the card it really got: an A100 is 40 or 80 GB at random."""
-        version = entries.fitted(self.entry, entries.GPUS[machine.gpu])
-        machine.begin(self.config(version))
+        version = entries.fitted(self.entry, memory_gb)
+        machine.begin(self.config(version, time.time() - machine.since))
         until = time.time() + 240
         while time.time() < until:
             event = machine.next_event(5)
@@ -201,27 +221,50 @@ class Line:
     def work(self, machine, tried):
         from .feed import Feed
         feed = Feed(self, machine, tried)
+        good = False
         try:
             feed.run()
+            good = not feed.lost and not self.store.stop_asked(self.began)
         finally:
             if self.store.stop_asked(self.began):
                 for job in feed.sent.values():
                     self.fail(job, 'Stopped while it was running.')
             else:
                 self.put_back(feed.sent.values(), feed.lost or 'the run was cut off')
-            self.shut(machine, jobs=feed.finished, ready=feed.ready)
+            if not (good and self.pass_on(machine, feed)):
+                self.shut(machine, jobs=feed.finished, ready=feed.ready)
+
+    def next_lines(self, machine):
+        return self.turns.next_lines(machine, self.settings['machine_max_s'])
+
+    def pass_on(self, machine, feed):
+        """Another line waits for a machine and fits on this one: hand it over instead of giving it back."""
+        for model in self.next_lines(machine):
+            if not machine.rest():
+                return False
+            used, balance = time.time(), machine.balance()
+            if self.turns.give(model, {'name': machine.name, 'endpoint': machine.endpoint, 'gpu': machine.gpu, 'vram_gb': machine.card['vram_gb'],
+                                       'rate': machine.rate, 'since': machine.since, 'balance': balance}, lambda: self.store.stop_asked(self.began)):
+                self.write_down(machine, used, feed.finished, feed.ready, balance, passed_to=model)
+                machine.close()
+                shutil.rmtree(machine.room, ignore_errors=True)
+                return True
+        return False
 
     def shut(self, machine, jobs, ready):
         ended = time.time()
         gone = machine.stop()
         if machine.where == 'colab':
             if gone:
-                self.marker.unlink(missing_ok=True)
-            card, rate = getattr(machine, 'card', {}), machine.rate
-            self.store.receipt('machines', {
-                'name': machine.name, 'model': self.model, 'type': self.entry['type'], 'gpu': machine.gpu, 'card': card.get('gpu_name'),
-                'vram_gb': card.get('vram_gb'), 'rate_per_hour': rate, 'started': round(machine.assigned, 1), 'ended': round(ended, 1),
-                'jobs': jobs, 'units': None if rate is None else round(rate * (time.time() - machine.assigned) / 3600, 3),
-                'startup': ready, 'balance_before': machine.balance_before, 'balance_after': machine.balance(), 'confirmed_gone': gone})
+                self.turns.let_go()
+            self.write_down(machine, ended, jobs, ready, machine.balance(), confirmed_gone=gone)
         if gone:
             shutil.rmtree(machine.room, ignore_errors=True)
+
+    def write_down(self, machine, ended, jobs, ready, balance, **how):
+        card, rate = getattr(machine, 'card', {}), machine.rate
+        self.store.receipt('machines', {
+            'name': machine.name, 'model': self.model, 'type': self.entry['type'], 'gpu': machine.gpu, 'card': card.get('gpu_name'),
+            'vram_gb': card.get('vram_gb'), 'rate_per_hour': rate, 'started': round(machine.assigned, 1), 'ended': round(ended, 1),
+            'jobs': jobs, 'units': None if rate is None else round(rate * (time.time() - machine.assigned) / 3600, 3),
+            'startup': ready, 'balance_before': machine.balance_before, 'balance_after': balance, **how})

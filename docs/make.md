@@ -33,7 +33,8 @@ The answer always says which model made it, on which GPU, how long it took, how 
 1. It joins the line of its model. Everything in one line shares one machine, so the model loads once.
 2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`.
 3. Files travel through Google's command and are checked on arrival. Nothing in your folder is ever overwritten.
-4. One minute after the last job the machine is shut down, and Fleet checks with Google that it is gone. If Fleet itself dies, the machine gives itself back a few minutes after the work stops, and no machine lives longer than 4 hours.
+4. When a line is done, its machine goes to the line that has waited longest and fits on it. Google may let an account have only one machine at a time, and a new one can be hours away. Fleet learns that limit from Google's own refusal, and the other lines then say which model they are waiting for.
+5. With nobody waiting, the machine is shut down one minute after the last job, and Fleet checks with Google that it is gone. If Fleet itself dies, the machine gives itself back a few minutes after the work stops, and no machine lives longer than 4 hours.
 
 `fleet make stop` shuts down every machine this tool started and leaves the ones you opened yourself alone. `fleet make numbers` shows what each kind of job really took, from the receipts of finished jobs.
 
@@ -67,7 +68,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | `defaults` | For each type a list; the first model that takes this many input files and knows the given options gets the job |
 | `inputs` | Fewest and most input files |
 | `vram_gb` | Memory it needs; decides which cards are asked for |
-| `weights` | Files to download, under `repo@commit`. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
+| `weights` | Files to download, under `repo@commit` on Hugging Face or under a web address. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
 | `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on |
 | `options`, `limits`, `choices` | What a caller may change, with the default. A seed of -1 means a new one each time; the answer names the one used |
 | `good_at`, `tips` | Shown to agents |

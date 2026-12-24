@@ -7,6 +7,7 @@ import io
 import json
 import os
 import queue
+import secrets
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,8 @@ BOOT = '''import base64, io, json, os, sys, tarfile
 os.makedirs('/{root}', exist_ok=True)
 tarfile.open(fileobj=io.BytesIO(base64.b64decode('{code}'))).extractall('/{root}', filter='data')
 sys.path.insert(0, '/{root}')
+for name in os.listdir('/{root}'):
+    sys.modules.pop(name.removesuffix('.py'), None)  # what the line before this one loaded
 import worker
 worker.main('/{root}', json.loads(base64.b64decode('{config}')))
 '''
@@ -153,29 +156,48 @@ class ColabMachine(Machine):
     def __init__(self, room, colab, name, gpu):
         super().__init__(room)
         self.colab, self.name, self.gpu, self.endpoint = colab, name, gpu, None
+        self.root = f'{REMOTE}/turn-{secrets.token_hex(3)}'  # the next line on this machine starts in a folder of its own
 
     def open(self, high_mem=False):
         """Ask Google for the card. The account's hourly rate before and after tells what this machine costs."""
         before = self.colab.usage()
         self.balance_before, self.rate = before['balance'], None
         self.endpoint = self.colab.new(self.name, self.gpu, high_mem)
-        self.assigned = time.time()
+        self.since = self.assigned = time.time()
         try:
             self.rate = round(max(self.colab.usage()['rate'] - before['rate'], 0.0), 2)
         except ColabError:
             pass  # the machine is ours and must be used or stopped; its units are then reported as not measured
 
+    def take_over(self, offer):
+        """Go on with a machine another line rented. Its time and units count for this line from now."""
+        self.endpoint, self.rate, self.since, self.balance_before = (offer[k] for k in ('endpoint', 'rate', 'since', 'balance'))
+        self.assigned = time.time()
+
     def begin(self, config):
         script = self.room / 'boot.py'
-        script.write_text(BOOT.format(root=REMOTE, code=base64.b64encode(bundle()).decode(),
-                                      config=base64.b64encode(json.dumps({**config, 'on_colab': True}).encode()).decode()), encoding='utf-8')
+        config = {**config, 'on_colab': True, 'comfy_home': f'/{REMOTE}/ComfyUI'}
+        script.write_text(BOOT.format(root=self.root, code=base64.b64encode(bundle()).decode(),
+                                      config=base64.b64encode(json.dumps(config).encode()).decode()), encoding='utf-8')
         self.start(self.colab.stream(self.name, script, self.log))
 
     def put(self, local, remote):
-        self.colab.upload(self.name, local, f'{REMOTE}/{remote}')
+        self.colab.upload(self.name, local, f'{self.root}/{remote}')
 
     def fetch(self, remote, local):
-        self.colab.download(self.name, f'{REMOTE}/{remote}', local)
+        self.colab.download(self.name, f'{self.root}/{remote}', local)
+
+    def rest(self):
+        """End our own work there but keep the machine. True when the model is closed and the next line can start."""
+        if self.process.poll() is None:
+            word = self.room / 'stop'
+            word.write_text('stop', encoding='ascii')
+            try:
+                self.put(word, 'inbox/stop')
+                self.process.wait(60)
+            except (ColabError, subprocess.TimeoutExpired):
+                return False
+        return True
 
     def stop(self):
         gone = self.colab.stop(self.name, self.endpoint)

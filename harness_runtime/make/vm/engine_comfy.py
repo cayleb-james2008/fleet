@@ -72,20 +72,25 @@ class Engine:
         return out
 
     def install(self):
-        if (self.home / 'main.py').is_file():
-            return
-        self.worker.say('Setting up ComfyUI.')
-        building = self.worker.root / 'comfy-new'  # the weights are already arriving in self.home/models
-        self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)])
-        self.worker.sh(f'cp -rn "{building}/." "{self.home}/"')
-        needs = [self.home / 'requirements.txt']
+        """ComfyUI, then what this model adds to it. A machine that ran another model has the first part already."""
+        there, needs = (self.home / 'main.py').is_file(), []
+        if there and not self.config.get('on_colab'):
+            return  # the owner's own ComfyUI is used as it is
+        if not there:
+            self.worker.say('Setting up ComfyUI.')
+            building = self.worker.root / 'comfy-new'  # the weights are already arriving in self.home/models
+            self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)])
+            self.worker.sh(f'cp -rn "{building}/." "{self.home}/"')
+            needs.append(self.home / 'requirements.txt')
         for address, commit in (self.config.get('nodes') or {}).items():
             folder = self.home / 'custom_nodes' / address.rstrip('/').split('/')[-1]
-            self.worker.sh(['git', 'clone', '-q', address, str(folder)])
-            self.worker.sh(['git', '-C', str(folder), 'checkout', '-q', commit])
-            needs.append(folder / 'requirements.txt')
-        lists = [arg for path in needs if path.is_file() for arg in ('-r', str(path))]
-        self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *lists, *self.config.get('pip', [])])
+            if not folder.is_dir():
+                self.worker.sh(['git', 'clone', '-q', address, str(folder)])
+                self.worker.sh(['git', '-C', str(folder), 'checkout', '-q', commit])
+                needs.append(folder / 'requirements.txt')
+        wanted = [arg for path in needs if path.is_file() for arg in ('-r', str(path))] + self.config.get('pip', [])
+        if wanted:
+            self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *wanted])
         for command in self.config.get('before', []):
             self.worker.sh(command, cwd=self.home)
 
@@ -128,3 +133,7 @@ class Engine:
     def close(self):
         if self.process and self.process.poll() is None:
             self.process.terminate()
+            try:
+                self.process.wait(20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()  # the next line on this machine needs the card's memory
