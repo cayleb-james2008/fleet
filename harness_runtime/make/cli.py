@@ -40,7 +40,7 @@ def parser():
     p.add_argument('--out', help='Folder for the results')
     p.add_argument('--name', help='File name for the result, without the ending')
     p.add_argument('--set', dest='sets', action='append', default=[], metavar='OPTION=VALUE', help='Change one of the model\'s options')
-    p.add_argument('--model', help='Use another model than the default for this type')
+    p.add_argument('--model', help='Insist on one model; without it, the next best steps in when no GPU is free for the first')
     p.add_argument('--no-wait', action='store_true', help='Hand the job in and return its id')
     p.add_argument('--units', type=float, help='With numbers: compute units a month buys')
     return p

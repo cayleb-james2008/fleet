@@ -128,7 +128,7 @@ fleet make picture "a clay fox, studio light" --out art/
 fleet make 3d --in fox.png --out models/
 ```
 
-Jobs of one kind share one machine, so a model loads once; the machine is shut down a minute after the last job. If the big card is not free, Fleet tries smaller ones the model fits on, then this computer, and otherwise keeps the job in line. Each result says which model and GPU made it, how long it took and how many compute units it used. A new model is one entry in a JSON file: see [docs/make.md](docs/make.md).
+Jobs of one kind share one machine, so a model loads once; the machine is shut down a minute after the last job. If the big card is not free, Fleet tries smaller ones the model fits on, then the next best model or this computer, and otherwise keeps the job in line. Each result says which model and GPU made it, how long it took and how many compute units it used. A new model is one entry in a JSON file: see [docs/make.md](docs/make.md).
 
 ## Architecture & Security
 

@@ -46,9 +46,9 @@ class MoneyTests(MakeCase):
         for needed in (True, False):
             with self.subTest(needed=needed):
                 self.plan(G4='ok', grant_s=1.5)
-                asked, had, job = len(self.calls('new')), self.granted(), self.submit()
+                asked, had, job = len(self.rows('reached.log')), self.granted(), self.submit()
                 runner = self.start_real_runner()
-                self.until(lambda: len(self.calls('new')) > asked)
+                self.until(lambda: len(self.rows('reached.log')) > asked)  # killed any sooner, Google would not know of the request
                 self.kill(runner)
                 self.assertEqual(self.ours(), [], 'Google has not given it yet')
                 if not needed:

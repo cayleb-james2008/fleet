@@ -85,6 +85,7 @@ def new(args, name, config, p):
         say(f'[colab] Backend returned HTTP 503 while allocating {gpu}.' if answer == 'busy' else f"[colab] Backend rejected accelerator '{gpu}'.", err=True)
         return 1
     at_google('grant', gpu, name)
+    log('reached.log', name)
     asked, came = time.time(), 0
     while not came or time.time() < came + p.get('answer_s', 0):
         network('the connection broke while waiting for the answer')

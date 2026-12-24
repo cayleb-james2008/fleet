@@ -17,7 +17,7 @@ SCHEMA = {
     'name': {**SHORT, 'description': 'File name for the result, without the ending.'},
     'options': {'type': 'object', 'description': 'Only what should differ from the defaults, like {"width": 768, "seconds": 6, "seed": 7}. '
                                                  'Call make with no arguments to see every option.'},
-    'model': {**SHORT, 'description': 'Only to use a model other than the default for this type.'},
+    'model': {**SHORT, 'description': 'Only to insist on one model. The job then waits for it; without this, the next best model steps in when no GPU is free for the first.'},
     'job': {**SHORT, 'description': 'The id of a job handed in earlier, given alone, to wait for it and get its files.'},
 }
 ABOUT = ('Make a picture (or edit and restyle one), a video, music, a sound effect, a voice line, a 3D model, or answers to a file of LLM prompts, '

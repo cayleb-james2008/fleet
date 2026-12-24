@@ -154,7 +154,8 @@ class Line:
     def put_back(self, jobs, why, blame=()):
         """Back in line. Only a job that may have caused it counts a try and goes behind the others; at its second it fails."""
         for job in jobs:
-            job.pop('started', None)
+            for old in ('started', 'how'):
+                job.pop(old, None)
             if job['id'] in blame:
                 job['tries'], job['turn'] = job['tries'] + 1, time.time()
                 if job['tries'] >= 2:
