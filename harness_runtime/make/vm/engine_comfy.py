@@ -79,18 +79,18 @@ class Engine:
         if not there:
             self.worker.say('Setting up ComfyUI.')
             building = self.worker.root / 'comfy-new'  # the weights are already arriving in self.home/models
-            self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)])
+            self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)], times=3)
             self.worker.sh(f'cp -rn "{building}/." "{self.home}/"')
             needs.append(self.home / 'requirements.txt')
         for address, commit in (self.config.get('nodes') or {}).items():
             folder = self.home / 'custom_nodes' / address.rstrip('/').split('/')[-1]
             if not folder.is_dir():
-                self.worker.sh(['git', 'clone', '-q', address, str(folder)])
+                self.worker.sh(['git', 'clone', '-q', address, str(folder)], times=3)
                 self.worker.sh(['git', '-C', str(folder), 'checkout', '-q', commit])
                 needs.append(folder / 'requirements.txt')
         wanted = [arg for path in needs if path.is_file() for arg in ('-r', str(path))] + self.config.get('pip', [])
         if wanted:
-            self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *wanted])
+            self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *wanted], times=3)
         for command in self.config.get('before', []):
             self.worker.sh(command, cwd=self.home)
 
@@ -128,7 +128,14 @@ class Engine:
             done = comfy_run.run(self.server, graph, values, out, timeout=self.config.get('job_max_s', 2700))
         except SystemExit as exc:
             raise RuntimeError(str(exc)) from None
+        except OSError as exc:
+            if self.alive():
+                raise
+            raise RuntimeError(f'ComfyUI ended during this job, mostly for lack of memory ({exc}):\n{self.worker.tail(600)}') from None
         return {'model_s': done['seconds']}
+
+    def alive(self):
+        return bool(self.process) and self.process.poll() is None
 
     def close(self):
         if self.process and self.process.poll() is None:

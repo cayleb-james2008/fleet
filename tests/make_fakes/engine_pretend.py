@@ -1,23 +1,45 @@
-"""A model that needs no GPU: writes the prompt and its input files into a text file."""
+"""A model that needs no GPU: writes the prompt and its input files into a text file. Some prompts and settings make it misbehave."""
+import os
 import time
 
 
 class Engine:
     def __init__(self, worker):
-        self.worker = worker
+        self.worker, self.well = worker, True
+
+    def note(self, what):
+        with open(os.environ['FAKE_COLAB'] + '/ran.log', 'a') as log:
+            log.write(f'"{what}"\n')
 
     def setup(self):
         self.worker.say('Loading a pretend model.')
-        with open(self.worker.root / 'setups.log', 'a') as log:
-            log.write('setup\n')
-        if self.worker.config.get('serve') == 'broken':
-            raise RuntimeError('no such model')
+        self.start()
         return {'download_s': 0.1}
 
+    def start(self):
+        self.note('setup')
+        self.well = True
+        serve = self.worker.config.get('serve')
+        if serve == 'hangs':
+            time.sleep(600)
+        if serve == 'broken' or serve == 'broken once' and not os.path.exists(os.environ['FAKE_COLAB'] + '/broke'):
+            open(os.environ['FAKE_COLAB'] + '/broke', 'w').close()
+            raise RuntimeError('no such model')
+
+    def alive(self):
+        return self.well
+
     def run(self, job, inputs, out):
+        self.note(f'run {job["prompt"]}')
+        time.sleep(job['options'].get('seconds', 0))
         if 'fail' in job['prompt']:
             raise ValueError('the prompt asked for a failure')
-        time.sleep(job['options'].get('seconds', 0))
+        if 'too big' in job['prompt']:
+            self.well = False
+        if not self.well:
+            raise ConnectionRefusedError('nobody answers')
+        if 'crash' in job['prompt']:
+            os._exit(137)
         for i in range(job['options'].get('count', 1)):
             seen = [f'{p.name}:{p.read_text()}' for p in sorted(inputs.iterdir())]
             if 'fill' in self.worker.config:

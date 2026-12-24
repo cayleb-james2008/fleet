@@ -8,6 +8,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from worker import again
+
 DRIVE = Path('/content/drive/MyDrive/fleet-make')
 
 
@@ -46,7 +48,7 @@ def fetch(worker, models):
     take = from_drive if worker.config.get('weights_from') == 'drive' else from_source
     begun = time.time()
     with ThreadPoolExecutor(4) as pool:
-        sizes = list(pool.map(lambda row: take(models, *row), rows))
+        sizes = list(pool.map(lambda row: again(lambda: take(models, *row)), rows))
     total = sum(sizes) / 1e9
     worker.emit('note', text=f'Model files are here: {total:.0f} GB in {time.time() - begun:.0f} seconds.')
     return round(total, 1)

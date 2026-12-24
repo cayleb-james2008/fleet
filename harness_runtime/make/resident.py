@@ -9,7 +9,8 @@ import urllib.request
 from pathlib import Path
 
 from . import entries
-from .line import SETTINGS, free_gb
+from .here import free_gb
+from .line import SETTINGS
 
 UNIT = 'fleet-make-local-llm'
 

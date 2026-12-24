@@ -12,8 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_case import ROOT, MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, entries  # noqa: E402
+    from harness_runtime.make import api, entries, measured  # noqa: E402
     from harness_runtime.make.colab import Colab, ColabError, clean  # noqa: E402
+    from harness_runtime.make.store import Store  # noqa: E402
 
 
 class CallerTests(MakeCase):
@@ -104,9 +105,66 @@ class CallerTests(MakeCase):
             self.submit(f'fox {i}')
         self.submit('fail')
         self.run_line()
-        row, = api.numbers(self.root, month_units=1000)
+        row, = measured.numbers(self.root, month_units=1000)
         self.assertEqual((row['type'], row['gpu'], row['results'], row['units_per_hour']), ('picture', 'G4', 3, 9.0))
         self.assertGreater(row['startup_s'], 0)
+
+
+class HandInTests(MakeCase):
+    """What is wrong with a job is said when it is handed in: past that point it costs a machine to find out."""
+
+    def file(self, name, content):
+        path = self.base / name
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        return str(path)
+
+    def test_files_the_model_cannot_read_are_refused(self):
+        self.models(picture={'inputs': [0, 3], 'files': 'picture'}, text={'type': 'text', 'inputs': [0, 3], 'files': 'text', 'needs_prompt': False},
+                    voice={'type': 'voice', 'inputs': [0, 1], 'files': 'sound'})
+        for model, name, content, words in (
+                ('picture', 'empty.png', '', 'is empty'), ('picture', 'page.png', '<html>404</html>', 'is not a picture file'),
+                ('voice', 'fox.png', b'\x89PNG\r\n\x1a\n0000IHDR', 'is not a sound file'), ('text', 'scan.txt', b'\xff\xfe\x00', 'not a text file in UTF-8'),
+                ('text', 'rows.jsonl', '{"id": 1}\n{"id": 2\n', 'line 2 is not JSON'), ('text', 'rows.csv', 'only,names\n', 'at least one row')):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, words):
+                self.submit(model=model, inputs=[self.file(name, content)])
+        for model, name, content in (('picture', 'a.webp', b'RIFF0000WEBPVP8 '), ('voice', 'a.wav', b'RIFF0000WAVEfmt '), ('voice', 'a.mp3', b'\xff\xfb\x90d000'),
+                                     ('text', 'a.jsonl', '\ufeff{"id": 1}\n\n"plain"\n'), ('text', 'a.csv', 'q\n"two\nlines"\n')):
+            with self.subTest(name):
+                self.assertEqual(self.submit(model=model, inputs=[self.file(name, content)])['state'], 'waiting')
+        with self.assertRaisesRegex(ValueError, 'text needs a prompt'):
+            self.submit('', model='text')
+        self.assertEqual(self.submit('', model='text', inputs=[self.file('b.jsonl', '{"id": 1}')])['prompt'], '')
+
+    def test_options_are_checked_and_brought_into_shape(self):
+        self.models(pretend={'options': {'seed': 1, 'strength': 1.0, 'schema': '', 'words': '', 'fast': False}, 'json': ['schema']})
+        for given, words in (({'seed': 2 ** 32}, 'between -1 and 4294967295'), ({'strength': 'nan'}, 'must be a number'), ({'seed': 10 ** 400}, 'whole number'),
+                             ({'schema': '{"type"'}, 'not valid JSON'), ({'schema': '[1]'}, 'must be a JSON object'), ({'words': ['a']}, 'must be text')):
+            with self.subTest(given), self.assertRaisesRegex(ValueError, words):
+                self.submit(options=given)
+        said = self.submit(options={'seed': None, 'strength': 2, 'schema': {'type': 'object'}, 'fast': 'yes'})['options']
+        self.assertEqual(said, {'seed': 1, 'strength': 2.0, 'schema': '{"type": "object"}', 'words': '', 'fast': True})
+
+    def test_the_folder_and_the_name_have_to_work(self):
+        for out, words in ((self.base / 'fox.png', 'not a file'), (Path(self.file('taken', 'x')), 'nothing can be saved'), (Path('/proc/fox'), 'nothing can be saved')):
+            with self.subTest(out), mock.patch.object(api, 'start_runner'), self.assertRaisesRegex(ValueError, words):
+                api.submit(self.root, 'picture', 'a fox', out=str(out))
+        self.assertEqual(self.submit(name='fox.png')['name'], 'fox', 'the ending comes from what is made')
+        self.assertEqual(self.submit(name='Dr. Fox v1.5')['name'], 'Dr. Fox v1.5')
+        with self.assertRaisesRegex(ValueError, 'half of an emoji'):
+            self.submit('a fox \ud83e')
+
+    def test_jobs_run_in_the_order_they_were_handed_in(self):
+        jobs = [self.submit(f'fox {i}')['id'] for i in range(20)]
+        self.assertEqual([j['id'] for j in Store(self.root).live()], jobs)
+
+    def test_finished_jobs_do_not_slow_a_line_down(self):
+        done = self.submit()
+        self.run_line()
+        waiting, store = self.submit(), Store(self.root)
+        with mock.patch.object(store, 'load', wraps=store.load) as load:
+            self.assertEqual([j['id'] for j in store.live()], [waiting['id']])
+        load.assert_called_once()
+        self.assertEqual(self.job(done)['state'], 'done')
 
 
 class ChoiceTests(MakeCase):

@@ -9,7 +9,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import api, entries, resident
+from . import api, entries, measured, resident
 from .colab import Colab, ColabError, clean
 from .store import LIVE
 
@@ -62,7 +62,7 @@ def main(root, argv):
     elif a.what == 'stop':
         show(api.stop(root))
     elif a.what == 'numbers':
-        show(api.numbers(root, a.units))
+        show(measured.numbers(root, a.units))
     elif a.what == 'local':
         show(resident.act(root, a.prompt or 'status'))
     elif a.what == 'signin':

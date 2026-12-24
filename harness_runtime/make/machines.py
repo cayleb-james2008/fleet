@@ -1,28 +1,26 @@
-"""The two places a job can run. Both speak the same small file protocol to vm/worker.py: inbox in, outbox and events out."""
+"""A machine that does the work, seen from here. It speaks a small file protocol with vm/worker.py: inbox in, outbox and events out."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
-import os
 import queue
 import secrets
-import shutil
-import subprocess
-import sys
 import tarfile
 import threading
 import time
 from pathlib import Path
 
-from .colab import ColabError
+from .colab import ColabError, clean
 
 VM = Path(__file__).resolve().parent / 'vm'
 GRAPHS = Path(__file__).resolve().parent / 'graphs'
 MARK = '@@FLEET '
 REMOTE = 'content/fleet'
-PART = 32 * 1024 * 1024
+PART = 8 * 1024 * 1024  # Google's command gives each send 30 seconds, so a slow line needs small parts
+SIGN_S = 90             # how often the worker hears from us while files take long to come home
 BOOT = '''import base64, io, json, os, sys, tarfile
 os.makedirs('/{root}', exist_ok=True)
 tarfile.open(fileobj=io.BytesIO(base64.b64decode('{code}'))).extractall('/{root}', filter='data')
@@ -55,84 +53,108 @@ def pack_job(folder, job, room):
         part.write_bytes(data[i:i + PART])
         parts.append(part)
     ticket = room / f'{job["id"]}.json'
-    keep = ('id', 'type', 'prompt', 'inputs', 'options')
-    ticket.write_text(json.dumps({**{k: job[k] for k in keep}, 'parts': [p.name for p in parts],
+    keep = ('id', 'type', 'prompt', 'inputs', 'called', 'options')
+    ticket.write_text(json.dumps({**{k: job.get(k) for k in keep}, 'parts': [p.name for p in parts],
                                   'sha256': hashlib.sha256(data).hexdigest()}), encoding='utf-8')
     return [*parts, ticket]
 
 
 class Machine:
-    """Shared half: reads events from the worker's output, or from its events file if that line drops."""
+    """Shared half. Reports arrive on a live line, or from the file the worker keeps when that line drops, goes quiet or skips some."""
     where = gpu = ''
     rate = 0.0
+    endpoint = None
 
     def __init__(self, room):
         self.room = Path(room)
         self.room.mkdir(parents=True, exist_ok=True)
-        self.events = queue.Queue()
-        self.process = None
-        self.seen = 0
+        self.events, self.lock = queue.Queue(), threading.Lock()
+        self.process, self.listeners = None, []
+        self.seen, self.gap, self.said_bye = 0, False, False  # number of the last report taken; are some missing before the newest; is it over
+        self.heard = self.signed = time.time()
         self.log = open(self.room / 'machine.log', 'a', encoding='utf-8')
+
+    # -- listening ----------------------------------------------------------------
+    def start(self, process):
+        self.process, self.heard = process, time.time()
+        self.listeners = [threading.Thread(target=work, daemon=True) for work in (self._listen, *((self._grumble,) if process.stderr else ()))]
+        for listener in self.listeners:
+            listener.start()
 
     def _listen(self):
         for line in self.process.stdout:
             if line.startswith(MARK):
-                self._take(line[len(MARK):])
+                self._take(line[len(MARK):], live=True)
             else:
-                self.log.write(line)
+                self.log.write(clean(line) + '\n')
         self.process.wait()
         self.events.put({'event': 'line-dropped'})
 
-    def _take(self, line):
+    def _grumble(self):
+        for line in self.process.stderr:
+            self.log.write(clean(line) + '\n')
+
+    def _take(self, line, live=False):
+        """One report, unless it came the other way before. The live line may lose some; then the file has to tell what they said."""
         try:
             event = json.loads(line)
         except ValueError:
-            return
-        self.seen += 1
-        self.events.put(event)
-
-    def start(self, process):
-        self.process = process
-        self.listener = threading.Thread(target=self._listen, daemon=True)
-        self.listener.start()
+            return False
+        with self.lock:
+            if event['n'] <= self.seen:
+                return False
+            if live and event['n'] > self.seen + 1:
+                self.gap = True
+                return False
+            self.seen, self.heard = event['n'], time.time()
+            self.said_bye = event['event'] == 'bye'
+            self.events.put(event)
+        return True
 
     def next_event(self, timeout):
         try:
-            return self.events.get(timeout=timeout)
+            return self.events.get(timeout=timeout) if timeout else self.events.get_nowait()
         except queue.Empty:
             return None
 
     def catch_up(self):
-        """After the live line dropped: read what the worker wrote down since. Returns False when the machine is gone."""
+        """Read what the worker wrote down since. Returns how many reports are new, or None when it could not be reached."""
         copy = self.room / 'events.jsonl'
         try:
             self.fetch('events.jsonl', copy)
-            lines = copy.read_text(encoding='utf-8').splitlines()
+            lines = copy.read_text(encoding='utf-8').split('\n')
         except (ColabError, OSError):
-            return False
-        for line in lines[self.seen:]:
-            self._take(line)
-        return True
+            return None
+        self.gap = False
+        return sum(self._take(line) for line in lines)
 
     def last_words(self):
         """What the machine printed before it went away, for whoever asks why."""
-        self.log.flush()
+        with contextlib.suppress(ValueError):
+            self.log.flush()
         said = (self.room / 'machine.log').read_text(encoding='utf-8', errors='replace').strip()
-        return said.splitlines()[-1][-300:] if said else ''
+        return clean(said.splitlines()[-1])[-300:] if said else ''
 
+    # -- files ----------------------------------------------------------------------
     def send(self, folder, job):
         for path in pack_job(folder, job, self.room):
             self.put(path, f'inbox/{path.name}')
             path.unlink()
 
     def collect(self, event, dest):
-        """Fetch a finished job's files, check they arrived whole, and unpack them."""
-        blob = io.BytesIO()
-        for part in event['parts']:
-            local = self.room / part
-            self.fetch(f'outbox/{part}', local)
-            blob.write(local.read_bytes())
-            local.unlink()
+        """Fetch a finished job's files, check they arrived whole, and unpack them. What has arrived need not come again."""
+        blob, here = io.BytesIO(), [self.room / part for part in event['parts']]
+        for part in here:
+            self.sign_of_life()
+            if not part.is_file():
+                try:
+                    self.fetch(f'outbox/{part.name}', part)
+                except (ColabError, OSError):
+                    part.unlink(missing_ok=True)
+                    raise
+            blob.write(part.read_bytes())
+        for part in here:
+            part.unlink()
         if hashlib.sha256(blob.getvalue()).hexdigest() != event['sha256']:
             raise ColabError('error', 'the files arrived damaged')
         blob.seek(0)
@@ -141,37 +163,69 @@ class Machine:
             tar.extractall(dest, filter='data')
         return sorted(p for p in dest.rglob('*') if p.is_file())
 
+    def tell(self, word):
+        """Leave the worker a word: `stop` ends it after the job it is on, `alive` keeps it from thinking nobody is there."""
+        note = self.room / word
+        note.write_text(word, encoding='ascii')
+        try:
+            self.put(note, f'inbox/{word}')
+        except (ColabError, OSError):
+            return False
+        self.signed = time.time()
+        return True
+
+    def sign_of_life(self):
+        if time.time() - self.signed > SIGN_S:
+            self.tell('alive')
+
     def close(self):
         if self.process:
             if self.process.poll() is None:
                 self.process.terminate()
-            self.listener.join(10)
+            for listener in self.listeners:
+                listener.join(10)
             self.process.stdout.close()
+            if self.process.stderr:
+                self.process.stderr.close()
         self.log.close()
 
 
 class ColabMachine(Machine):
     where = 'colab'
 
-    def __init__(self, room, colab, name, gpu):
+    def __init__(self, room, colab, name, gpu, high_mem=False):
         super().__init__(room)
-        self.colab, self.name, self.gpu, self.endpoint = colab, name, gpu, None
+        self.colab, self.name, self.gpu, self.high_mem = colab, name, gpu, high_mem
+        self.asked = self.since = self.assigned = time.time()
+        self.rate = self.balance_before = None
         self.root = f'{REMOTE}/turn-{secrets.token_hex(3)}'  # the next line on this machine starts in a folder of its own
 
-    def open(self, high_mem=False):
-        """Ask Google for the card. The account's hourly rate before and after tells what this machine costs."""
+    def note(self):
+        """All that is needed to shut this machine down and book it, should nobody be left who knows it."""
+        return {'name': self.name, 'gpu': self.gpu, 'high_mem': self.high_mem, 'asked': self.asked, 'endpoint': self.endpoint, 'since': self.since,
+                'assigned': self.assigned, 'rate': self.rate, 'balance': self.balance_before}
+
+    def open(self):
+        """Ask Google for the card."""
         before = self.colab.usage()
-        self.balance_before, self.rate = before['balance'], None
-        self.endpoint = self.colab.new(self.name, self.gpu, high_mem)
+        self.balance_before, self.asked = before['balance'], time.time()
+        self.endpoint = self.colab.new(self.name, self.gpu, self.high_mem)
         self.since = self.assigned = time.time()
-        try:
-            self.rate = round(max(self.colab.usage()['rate'] - before['rate'], 0.0), 2)
-        except ColabError:
-            pass  # the machine is ours and must be used or stopped; its units are then reported as not measured
+        return before
+
+    def measure(self, before):
+        """What this machine costs an hour: the account's rate now less the rate before. Not known if another machine came or went meanwhile."""
+        for _ in range(3):
+            with contextlib.suppress(ColabError):
+                now = self.colab.usage()
+                if now['machines'] == before['machines'] + 1 and now['rate'] > before['rate']:
+                    self.rate = round(now['rate'] - before['rate'], 2)
+                    return
+            time.sleep(self.colab.pause / 2)
 
     def take_over(self, offer):
         """Go on with a machine another line rented. Its time and units count for this line from now."""
-        self.endpoint, self.rate, self.since, self.balance_before = (offer[k] for k in ('endpoint', 'rate', 'since', 'balance'))
+        self.endpoint, self.rate, self.asked, self.since, self.balance_before = (offer[k] for k in ('endpoint', 'rate', 'asked', 'since', 'balance'))
         self.assigned = time.time()
 
     def begin(self, config):
@@ -179,7 +233,7 @@ class ColabMachine(Machine):
         config = {**config, 'on_colab': True, 'comfy_home': f'/{REMOTE}/ComfyUI'}
         script.write_text(BOOT.format(root=self.root, code=base64.b64encode(bundle()).decode(),
                                       config=base64.b64encode(json.dumps(config).encode()).decode()), encoding='utf-8')
-        self.start(self.colab.stream(self.name, script, self.log))
+        self.start(self.colab.stream(self.name, script))
 
     def put(self, local, remote):
         self.colab.upload(self.name, local, f'{self.root}/{remote}')
@@ -187,19 +241,30 @@ class ColabMachine(Machine):
     def fetch(self, remote, local):
         self.colab.download(self.name, f'{self.root}/{remote}', local)
 
+    def on(self):
+        """What Google says: True, False, or None when it cannot be asked now. Asking also mends a lost record of the machine's name."""
+        try:
+            return bool(self.colab.granted(self.name, self.gpu, self.high_mem))
+        except ColabError:
+            return None
+
     def rest(self):
         """End our own work there but keep the machine. True when the model is closed and the next line can start."""
-        if self.process.poll() is None:
-            word = self.room / 'stop'
-            word.write_text('stop', encoding='ascii')
-            try:
-                self.put(word, 'inbox/stop')
-                self.process.wait(60)
-            except (ColabError, subprocess.TimeoutExpired):
+        until = time.time() + 60
+        if not self.tell('stop'):
+            return False
+        while time.time() < until:
+            if self.said_bye and self.process.poll() is not None:
+                return True
+            if self.process.poll() is not None and self.catch_up() is None:
                 return False
-        return True
+            time.sleep(0.2)
+        return False
 
     def stop(self):
+        if not self.endpoint:
+            with contextlib.suppress(ColabError):
+                self.endpoint = self.colab.granted(self.name, self.gpu, self.high_mem) or None
         gone = self.colab.stop(self.name, self.endpoint)
         self.close()
         return gone
@@ -209,58 +274,3 @@ class ColabMachine(Machine):
             return self.colab.usage()['balance']
         except ColabError:
             return None
-
-
-class LocalMachine(Machine):
-    """This computer, kept to spare capacity: lowest priority, a memory cap, and off the cores the owner keeps free."""
-    where, name, assigned = 'this machine', 'this machine', 0
-    balance_before = None
-
-    def __init__(self, room, limits):
-        super().__init__(room)
-        self.limits, self.unit = limits, f'fleet-make-{self.room.name}'
-        self.root = self.room / 'vm'
-
-    def open(self):
-        self.assigned = time.time()
-        self.root.mkdir(parents=True, exist_ok=True)
-        for path in [*VM.glob('*.py'), *GRAPHS.glob('*.json')]:
-            shutil.copyfile(path, self.root / path.name)
-
-    def begin(self, config):
-        settings = self.root / 'config.json'
-        settings.write_text(json.dumps({**config, 'on_colab': False}), encoding='utf-8')
-        command = [config.get('worker_python') or sys.executable, '-u', str(self.root / 'worker.py'), str(self.root), str(settings)]
-        self.start(subprocess.Popen(self.fenced(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self.log,
-                                    text=True, bufsize=1))
-
-    def fenced(self, command):
-        if self.limits.get('cpus') and shutil.which('taskset'):
-            command = ['taskset', '-c', self.limits['cpus'], *command]
-        if shutil.which('systemd-run') and os.environ.get('FLEET_MAKE_PLAIN') != '1':
-            return ['systemd-run', '--user', '--pipe', '--wait', '--quiet', '--collect', f'--unit={self.unit}', '-p', 'Nice=19',
-                    '-p', 'CPUWeight=1', '-p', 'IOWeight=1', '-p', f'MemoryMax={self.limits["ram_gb"]}G', '-p', 'MemorySwapMax=0', *command]
-        return ['nice', '-n', '19', *command]
-
-    def put(self, local, remote):
-        target = self.root / remote
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(local, target)
-
-    def fetch(self, remote, local):
-        shutil.copyfile(self.root / remote, local)
-
-    def stop(self):
-        (self.root / 'inbox').mkdir(parents=True, exist_ok=True)
-        (self.root / 'inbox' / 'stop').touch()
-        try:
-            self.process.wait(timeout=20)
-        except (subprocess.TimeoutExpired, AttributeError):
-            if shutil.which('systemctl') and os.environ.get('FLEET_MAKE_PLAIN') != '1':
-                subprocess.run(['systemctl', '--user', 'stop', self.unit], capture_output=True)
-        self.close()
-        shutil.rmtree(self.root, ignore_errors=True)
-        return True
-
-    def balance(self):
-        return None

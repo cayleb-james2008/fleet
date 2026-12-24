@@ -436,6 +436,7 @@
    "at_once": 32,
    "job_max_s": 10800,
    "options": {"effort": "high", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
+   "json": ["schema"],
    "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
    "choices": {"effort": ["low", "high", "max"]}
   },
@@ -480,6 +481,7 @@
    "at_once": 64,
    "job_max_s": 10800,
    "options": {"effort": "low", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
+   "json": ["schema"],
    "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
    "choices": {"effort": ["low", "medium", "high", "xhigh"]}
   },
@@ -510,6 +512,7 @@
    "at_once": 32,
    "job_max_s": 10800,
    "options": {"effort": "high", "max_tokens": 32768, "temperature": 0.9, "schema": "", "seed": -1},
+   "json": ["schema"],
    "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
    "choices": {"effort": ["no_think", "high"]}
   }

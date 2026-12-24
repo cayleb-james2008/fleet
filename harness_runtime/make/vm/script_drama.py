@@ -96,7 +96,8 @@ def make(job, files, out):
         says.append(heard(clip))
     voices = [ServeReferenceAudio(audio=clip.read_bytes(), text=text, speaker=i) for i, (clip, text) in enumerate(zip(clips, says))]
     lines = [line.strip() for line in job['prompt'].splitlines() if line.strip()]
-    takes = [speak(line, voices, want['seed'], out / f'{i:03d}.{want["format"]}') for i, line in enumerate(lines, 1)]
+    digits = max(3, len(str(len(lines))))  # the order of the names is the order of the lines
+    takes = [speak(line, voices, want['seed'], out / f'{i:0{digits}d}.{want["format"]}') for i, line in enumerate(lines, 1)]
     unclear = [i for i, take in enumerate(takes, 1) if take['match'] < CLEAR]
     if len(unclear) == len(lines):
         raise RuntimeError('every line came out unclear, in four takes each; try another voice or simpler lines')

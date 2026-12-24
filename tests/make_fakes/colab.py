@@ -1,116 +1,190 @@
 #!/usr/bin/env python3
-"""A stand-in for Google's `colab` command: each machine is a folder, and `exec` really runs the worker Fleet sends.
+"""A stand-in for Google's `colab` command, true to google-colab-cli 0.8.1 where it matters for money and lost work.
 
-FAKE_COLAB holds plan.json ({"G4": "ok"|"busy"|"refused", "limit": 1, "signed_in": false, "code": "the right one"}), the machines, and a log of every call.
+The machines are Google's (google_side.py). This command only keeps a record of their names in the --config file, written once it has heard
+that a machine came. A machine without a record here is listed as [?], just like a notebook the owner opened in a browser. FAKE_COLAB holds:
+
+  plan.json   {"G4": "ok"|"busy"|"refused", "limit": 1, "signed_in": false, "code": "the right one", "grant_s": 0, "answer_s": 0, "client_timeout": 0,
+               "stop": "ok"|"fail"|"lie", "upload_max": 0, "fail_next": {"sessions": 1}, "damage_next": "upload"|"download", "cut": true}
+  offline     while this file exists there is no network
 """
-import fcntl
-import json
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-HOME = Path(os.environ['FAKE_COLAB'])
-RATES = {'G4': 9.0, 'H100': 18.0, 'A100': 8.0, 'L4': 1.7, 'T4': 1.2, 'CPU': 0.0}
-CARDS = {'G4': ('NVIDIA RTX PRO 6000 Blackwell', 97887), 'H100': ('NVIDIA H100 80GB HBM3', 81559), 'A100': ('NVIDIA A100-SXM4-40GB', 40960), 'L4': ('NVIDIA L4', 23034), 'T4': ('Tesla T4', 15360)}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from google_side import HOME, RATES, alive, at_google, end, locked, log, machines, plan, start_cell  # noqa: E402
+
+KEY = 'SECRET123'
 
 
-def state(change=None):
-    with open(HOME / 'state.lock', 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        path = HOME / 'state.json'
-        doc = json.loads(path.read_text()) if path.exists() else {}
-        if change:
-            change(doc)
-            path.write_text(json.dumps(doc))
-        return doc
+def say(text, err=False):
+    print(text, file=sys.stderr if err else sys.stdout, flush=True)
+
+
+def network(what):
+    if (HOME / 'offline').exists():
+        raise ConnectionError(what)
 
 
 def main():
     args = sys.argv[1:]
-    if args[:1] == ['--config']:
-        args = args[2:]
-    with open(HOME / 'calls.log', 'a') as log:
-        log.write(json.dumps(args) + '\n')
-    plan = json.loads((HOME / 'plan.json').read_text())
-    if not plan.get('signed_in', True):
-        print('To authorize colab-cli, visit this URL in any browser:\n\n  https://accounts.google.com/o/oauth2/auth?x=1\n', file=sys.stderr, flush=True)
-        if sys.stdin.readline().strip() != plan.get('code', 'none given'):
-            print('InvalidGrantError: (invalid_grant) Bad Request', file=sys.stderr)
-            return 1
-        (HOME / 'plan.json').write_text(json.dumps({**plan, 'signed_in': True}))
+    config, args = Path(args[1]), args[2:]
+    log('calls.log', args)
+    p, command = plan(), args[0]
+    if p.get('fail_next', {}).get(command):
+        plan(fail_next={**p['fail_next'], command: p['fail_next'][command] - 1})
+        say('requests.exceptions.ConnectionError: Connection aborted.', err=True)
+        return 1
+    if not p.get('signed_in', True) and not sign_in(p):
+        return 1
     name = args[args.index('-s') + 1] if '-s' in args else None
-    room = HOME / 'vm' / str(name)
-    if args[0] == 'usage':
-        live = state()
-        print(f'Current balance: 1,234.50 compute units\nUsage rate: {sum(RATES[m["gpu"]] for m in live.values()):.2f}/hr\nActive assignments: {len(live)}')
-    elif args[0] == 'sessions':
-        for key, m in state().items():
-            print(f'[{key}] {m["endpoint"]} | Hardware: {m["gpu"]} | Shape: Standard | Variant: GPU')
-    elif args[0] == 'new':
-        gpu = args[args.index('--gpu') + 1] if '--gpu' in args else 'CPU'
-        answer = plan.get(gpu, 'busy')
-        if len(state()) >= plan.get('limit', 99):
-            print('[colab] Allocation refused (precondition failed). This can mean too many active sessions.', file=sys.stderr)
-            with open(HOME / 'refused.log', 'a') as log:
-                log.write(f'Allocation refused {name}\n')
-            return 1
-        if answer == 'busy':
-            print(f'[colab] Backend returned HTTP 503 while allocating {gpu}.', file=sys.stderr)
-            return 1
-        if answer == 'refused':
-            print(f"[colab] Backend rejected accelerator '{gpu}'.", file=sys.stderr)
-            return 1
-        (room / 'content').mkdir(parents=True)
-        state(lambda d: d.update({name: {'gpu': gpu, 'endpoint': f'gpu-{time.time_ns()}', 'pid': 0}}))
-        print('[colab] Session READY.')
-    elif args[0] == 'exec':
-        gpu = state()[name]['gpu']
-        tools = room / 'bin'
-        tools.mkdir(exist_ok=True)
-        smi = tools / 'nvidia-smi'
-        smi.write_text(f'#!/bin/sh\necho "{CARDS[gpu][0]}, {CARDS[gpu][1]}"\n')
-        smi.chmod(0o755)
-        code = Path(args[args.index('-f') + 1]).read_text().replace('/content/fleet', f'{room}/content/fleet')
-        env = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}'}
-        # The cell belongs to the machine, not to this command: it goes on when the connection drops.
-        cell = subprocess.Popen([sys.executable, '-u', '-c', code], stdout=open(room / 'cell.out', 'w'), stderr=subprocess.STDOUT, env=env, start_new_session=True)
-        state(lambda d: d[name].update(pid=cell.pid))
-        with open(room / 'cell.out') as out:
-            while True:
-                line = out.readline()
-                if line:
-                    print(line, end='', flush=True)
-                elif cell.poll() is not None:
-                    return 0
-                else:
-                    time.sleep(0.02)
-    elif args[0] in ('upload', 'download'):
-        if name not in state():
-            print(f"[colab] Session '{name}' not found.")
-            return 1
-        source, target = args[-2:]
-        try:
-            shutil.copyfile(*((source, room / target) if args[0] == 'upload' else (room / source, target)))
-        except OSError as exc:
-            print(f'[colab] {args[0]} failed: https://x.colab.dev/?colab-runtime-proxy-token=SECRET123 {exc}')
-            return 1
-    elif args[0] == 'stop':
-        found = [k for k, m in state().items() if name in (k, m['endpoint'])]
-        if not found:
-            print(f"[colab] Session '{name}' not found.", file=sys.stderr)
-            return 1
-        pid = state()[found[0]]['pid']
-        if pid:
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        state(lambda d: d.pop(found[0]))
-    return 0
+    try:
+        return COMMANDS[command](args, name, config, p) or 0
+    except ConnectionError as exc:
+        say(f"[colab] {command} failed: HTTPSConnectionPool(host='8080-x.prod.colab.dev', port=443): Max retries exceeded with url: "
+            f'/api/contents/x?authuser=0&colab-runtime-proxy-token={KEY} (Caused by {exc})', err=True)
+        return 1
 
 
-sys.exit(main())
+def sign_in(p):
+    say('To authorize colab-cli, visit this URL in any browser:\n\n  https://accounts.google.com/o/oauth2/auth?x=1\n', err=True)
+    if sys.stdin.readline().strip() != p.get('code', 'none given'):
+        say('InvalidGrantError: (invalid_grant) Bad Request', err=True)
+        return False
+    plan(signed_in=True)
+    return True
+
+
+def usage(args, name, config, p):
+    network('usage')
+    live = machines()
+    say(f'Current balance: 1,234.50 compute units\nUsage rate: {sum(RATES[m["gpu"]] for m in live.values()):.2f}/hr\nActive assignments: {len(live)}')
+
+
+def sessions(args, name, config, p):
+    network('sessions')
+    live = machines()
+    records = locked(config, lambda doc: [doc.pop(k) for k in [k for k, r in doc.items() if r['endpoint'] not in live]])
+    names = {r['endpoint']: k for k, r in records.items()}
+    for endpoint, m in live.items():
+        say(f'[{names.get(endpoint, "?")}] {endpoint} | Hardware: {m["gpu"]} | Shape: Standard | Variant: GPU')
+
+
+def new(args, name, config, p):
+    gpu = args[args.index('--gpu') + 1] if '--gpu' in args else 'CPU'
+    network('new')
+    answer = p.get(gpu, 'busy')
+    if len(machines()) >= p.get('limit', 99):
+        log('refused.log', name)
+        say('[colab] Allocation refused (precondition failed). This can mean too many active sessions.', err=True)
+        return 1
+    if answer != 'ok':
+        say(f'[colab] Backend returned HTTP 503 while allocating {gpu}.' if answer == 'busy' else f"[colab] Backend rejected accelerator '{gpu}'.", err=True)
+        return 1
+    at_google('grant', gpu, name)
+    asked, came = time.time(), 0
+    while not came or time.time() < came + p.get('answer_s', 0):
+        network('the connection broke while waiting for the answer')
+        if p.get('client_timeout') and time.time() - asked > p['client_timeout']:
+            say(f'[colab] Allocation request for {gpu} timed out. Run `colab sessions` to check if an assignment succeeded on the server', err=True)
+            return 1
+        came = came or (time.time() if given(name) else 0)
+        time.sleep(0.01)
+    record(config, name, given(name))
+    say('[colab] Session READY.')
+
+
+def given(name):
+    """The machine Google keeps for the request with this name's id."""
+    return next((endpoint for endpoint, m in machines().items() if m['id'] == name), None)
+
+
+def record(config, name, endpoint):
+    locked(config, lambda doc: doc.update({name: {'endpoint': endpoint}}))
+
+
+def granted(args, name, config, p):
+    network('granted')
+    endpoint = given(name)
+    if endpoint:
+        record(config, name, endpoint)
+    say(f'granted: {endpoint or "none"}')
+
+
+def known(config, name):
+    found = locked(config).get(name)
+    if not found:
+        say(f"[colab] Session '{name}' not found.")
+    return found and found['endpoint']
+
+
+def execute(args, name, config, p):
+    endpoint = known(config, name)
+    if not endpoint:
+        return 1
+    network('exec')
+    if endpoint not in machines():
+        say(f"[colab] Session '{name}' appears to be lost (404/401). Cleaning up.")
+        locked(config, lambda doc: doc.pop(name, None))
+        return 1
+    out, cell = start_cell(endpoint, Path(args[args.index('-f') + 1]).read_text())
+    with open(out) as said:
+        while True:
+            if (HOME / 'offline').exists() and not plan().get('cut', True):  # the line itself survives the outage and is only silent
+                time.sleep(0.02)
+                continue
+            if (HOME / 'offline').exists() or endpoint not in machines():
+                say(f'WebSocketConnectionClosedException: wss://8080-x.prod.colab.dev/api?colab-runtime-proxy-token={KEY}\nRuntimeError: Connection was lost.', err=True)
+                return 1
+            line = said.readline()
+            if line:
+                say(line.rstrip('\n'))
+            elif not alive(cell):
+                return 0
+            else:
+                time.sleep(0.02)
+
+
+def move(args, name, config, p):
+    endpoint, (source, target) = known(config, name), args[-2:]
+    if not endpoint:
+        return 1
+    network(args[0])
+    if endpoint not in machines():
+        raise ConnectionError('404')
+    room = HOME / 'vm' / endpoint
+    if args[0] == 'upload' and 0 < p.get('upload_max', 0) < Path(source).stat().st_size:
+        say("[colab] Upload failed: ('Connection aborted.', TimeoutError('The write operation timed out'))")
+        return 1
+    time.sleep(p.get(f'{args[0]}_s', 0))
+    try:
+        arrived = shutil.copyfile(*((source, room / target) if args[0] == 'upload' else (room / source, target)))
+    except OSError as exc:
+        say(f'[colab] {args[0]} failed: https://x.colab.dev/?colab-runtime-proxy-token={KEY} {exc}')
+        return 1
+    if p.get('damage_next') == args[0] and not str(source).endswith(('.json', '.jsonl')):  # half of it is missing, and nobody says so
+        plan(damage_next='')
+        os.truncate(arrived, os.path.getsize(arrived) // 2)
+
+
+def stop(args, name, config, p):
+    network('stop')
+    if p.get('stop') == 'fail':
+        raise ConnectionError('unassign')
+    endpoint = locked(config).get(name, {}).get('endpoint') or name
+    if endpoint not in machines():
+        say(f"[colab] Session '{name}' not found.", err=True)
+        return 1
+    if p.get('stop') != 'lie':
+        end(endpoint, 'colab stop')
+    locked(config, lambda doc: doc.pop(name, None))
+
+
+COMMANDS = {'usage': usage, 'sessions': sessions, 'new': new, 'granted': granted, 'exec': execute, 'upload': move, 'download': move, 'stop': stop,
+            'drivemount': lambda *_: 0}
+
+if __name__ == '__main__':
+    sys.exit(main())

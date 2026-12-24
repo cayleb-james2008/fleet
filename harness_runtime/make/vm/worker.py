@@ -1,10 +1,11 @@
 """Runs on the machine that does the work: set the model up once, then take jobs from inbox/ until none are left.
 
-Talks back in two ways that say the same thing: lines on stdout (live) and events.jsonl (if the line drops).
-If nobody sends work or stops the machine, it ends itself, so a crash at the other end cannot keep a bill running.
+Talks back in two ways that say the same thing: numbered lines on stdout (live) and events.jsonl (if the line drops or skips some).
+If nobody sends work or stops the machine, or something hangs, it ends itself, so a crash at the other end cannot keep a bill running.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib
 import json
@@ -20,6 +21,18 @@ from pathlib import Path
 
 MARK = '@@FLEET '
 PART = 32 * 1024 * 1024  # Colab refuses a single file request much above this
+PAUSES = (0, 5, 20, 60, 120)  # before each try to give the machine back
+
+
+def again(work, times=3, pause=5):
+    """A download now and then fails for no lasting reason."""
+    for left in reversed(range(times)):
+        try:
+            return work()
+        except Exception:
+            if not left:
+                raise
+            time.sleep(pause)
 
 
 class Worker:
@@ -30,28 +43,35 @@ class Worker:
             folder.mkdir(parents=True, exist_ok=True)
         self.events = self.root / 'events.jsonl'
         self.log = self.root / 'log.txt'
-        self.began = time.time()
-        self.lock, self.over = threading.Lock(), threading.Event()
+        self.began, self.said = time.time(), 0
+        self.lock, self.over, self.engine = threading.Lock(), threading.Event(), None
+        self.allow('setting the model up', config.get('setup_max_s', 3600))
 
     # -- talking back -----------------------------------------------------------
     def emit(self, event, **fields):
-        line = json.dumps({'event': event, 't': round(time.time(), 1), **fields}, ensure_ascii=False)
         with self.lock:
+            self.said += 1
+            line = json.dumps({'event': event, 'n': self.said, 't': round(time.time(), 1), **fields}, ensure_ascii=False)
             with open(self.events, 'a', encoding='utf-8') as handle:
                 handle.write(line + '\n')
-            print(MARK + line, flush=True)
+            try:
+                print(MARK + line, flush=True)
+            except BrokenPipeError:  # on the owner's own computer: whoever started this is gone, and with them anybody to take the work
+                self.quit()
 
     def say(self, text):
         self.emit('note', text=text)
 
-    def sh(self, command, **kwargs):
+    def sh(self, command, times=1, **kwargs):
         """Run a setup command with its output in log.txt; a failure carries the last lines."""
-        with open(self.log, 'a', encoding='utf-8') as log:
-            log.write(f'\n$ {command}\n')
-            log.flush()
-            done = subprocess.run(command, shell=isinstance(command, str), stdout=log, stderr=subprocess.STDOUT, **kwargs)
-        if done.returncode:
-            raise RuntimeError(f'{str(command)[:120]} failed:\n{self.tail()}')
+        def once():
+            with open(self.log, 'a', encoding='utf-8') as log:
+                log.write(f'\n$ {command}\n')
+                log.flush()
+                done = subprocess.run(command, shell=isinstance(command, str), stdout=log, stderr=subprocess.STDOUT, **kwargs)
+            if done.returncode:
+                raise RuntimeError(f'{str(command)[:120]} failed:\n{self.tail()}')
+        again(once, times)
 
     def tail(self, chars=1500):
         try:
@@ -63,53 +83,78 @@ class Worker:
     def run(self):
         self.emit('hello', **hardware())
         threading.Thread(target=self.beat, daemon=True).start()
-        engine = None
         try:
-            engine = importlib.import_module(f'engine_{self.config["engine"]}').Engine(self)
-            times = engine.setup()
+            self.engine = importlib.import_module(f'engine_{self.config["engine"]}').Engine(self)
+            times = self.engine.setup()
             self.emit('ready', setup_s=round(time.time() - self.began, 1), **(times or {}))
-            self.serve(engine)
+            self.serve(self.engine)
         except BaseException as exc:  # the other end must hear why, whatever it was
             self.emit('broken', error=f'{type(exc).__name__}: {exc}'[-1800:], log=self.tail())
         finally:
             self.over.set()
-            if engine:
-                engine.close()
+            if self.engine:
+                self.engine.close()
+
+    def allow(self, what, seconds):
+        """What is being done now, and when it must be over. The other end has a shorter limit; this one is for when nobody is there."""
+        self.doing, self.until = what, time.time() + seconds
 
     def beat(self):
-        while not self.over.wait(30):
+        while not self.over.wait(self.config.get('beat_s', 30)):
             self.emit('beat')
+            if time.time() > self.until:
+                self.emit('broken', error=f'{self.doing} took too long, so it was ended')
+                if self.config.get('on_colab'):
+                    release()
+                self.quit()
+
+    def quit(self):
+        with contextlib.suppress(Exception):
+            self.engine.close()  # the model runs in a process of its own
+        os._exit(1)
 
     def serve(self, engine):
         last = time.time()
         while True:
+            self.allow('waiting for work', self.config['idle_s'] + 600)
+            over = 'told to stop' if (self.inbox / 'stop').exists() else 'its time is over' if time.time() - self.began > self.config['max_s'] else ''
+            if over:
+                self.emit('bye', why=over)
+                return
             job = self.next_job()
             if job:
+                self.allow('a job', self.config.get('job_max_s', 2700) + 120)
                 self.do(engine, job)
+                if not engine.alive():  # mostly a job too big for the card; the others need not fail with it
+                    self.allow('loading the model again', self.config.get('setup_max_s', 3600))
+                    self.say('The model stopped. Loading it again.')
+                    engine.start()
                 last = time.time()
                 continue
-            if (self.root / 'inbox' / 'stop').exists():
-                self.emit('bye', why='told to stop')
-                return
-            if time.time() - last > self.config['idle_s'] or time.time() - self.began > self.config['max_s']:
+            alive = self.inbox / 'alive'
+            last = max(last, alive.stat().st_mtime if alive.exists() else 0)  # files on their way home over a slow line
+            if time.time() - last > self.config['idle_s']:
                 self.emit('bye', why='no work arrived')
                 return
             time.sleep(0.5)
 
     def next_job(self):
-        for path in sorted(self.inbox.glob('*.json')):
+        """The job that arrived first and is all there. Its ticket comes last, so one that does not add up was damaged on the way."""
+        for path in sorted(self.inbox.glob('*.json'), key=lambda p: p.stat().st_mtime_ns):
             try:
                 job = json.loads(path.read_text(encoding='utf-8'))
-                blob = b''.join((self.inbox / name).read_bytes() for name in job['parts'])
-            except (OSError, ValueError):
-                continue  # still arriving
+            except ValueError:
+                if time.time() - path.stat().st_mtime < 60:
+                    continue  # still being written
+                job = {'id': path.stem, 'parts': [], 'sha256': ''}
+            parts = [self.inbox / name for name in job['parts']]
+            blob = b''.join(part.read_bytes() for part in parts if part.exists())
+            for part in [path, *parts]:
+                part.unlink(missing_ok=True)
             if hashlib.sha256(blob).hexdigest() != job['sha256']:
+                self.emit('damaged', id=job['id'])
                 continue
-            pack = self.work / 'in.tar'
-            pack.write_bytes(blob)
-            path.unlink()
-            for name in job['parts']:
-                (self.inbox / name).unlink()
+            (self.work / 'in.tar').write_bytes(blob)
             return job
 
     def do(self, engine, job):
@@ -137,7 +182,7 @@ class Worker:
 
     def pack(self, job_id, out, files):
         pack = self.outbox / f'{job_id}.tar'
-        with tarfile.open(pack, 'w') as tar:
+        with tarfile.open(pack, 'w', dereference=True) as tar:  # what a link points to stays behind on this machine
             for path in files:
                 tar.add(path, arcname=path.relative_to(out).as_posix())
         parts, digest = [], hashlib.sha256()
@@ -165,10 +210,15 @@ def hardware():
 
 
 def release():
-    """Give this Colab machine back from the inside (what google.colab.runtime.unassign does)."""
+    """Give this Colab machine back from the inside (what google.colab.runtime.unassign does), and do not take silence for an answer."""
     address = os.environ.get('TBE_RUNTIME_ADDR')
-    if address:
-        urllib.request.urlopen(urllib.request.Request(f'http://{address}/unassign', data=b'', method='POST'), timeout=30)
+    for pause in PAUSES if address else ():
+        time.sleep(pause)
+        try:
+            urllib.request.urlopen(urllib.request.Request(f'http://{address}/unassign', data=b'', method='POST'), timeout=30)
+        except OSError:
+            continue
+        return
 
 
 def main(root, config):

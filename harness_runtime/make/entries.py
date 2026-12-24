@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import secrets
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,35 +100,3 @@ def gpus_for(entry):
     """Colab cards to ask for, best first: the big one, then smaller ones the model fits on."""
     return [gpu for gpu in entry.get('gpus', ORDER) if fitted(entry, GPUS[gpu])]
 
-
-def options_for(name, entry, given):
-    """Lay the caller's options over the entry's defaults. An option the model does not know is an error that lists the real ones."""
-    known = entry.get('options') or {}
-    unknown = sorted(set(given) - set(known))
-    if unknown:
-        raise ValueError(f'{name} has no option {", ".join(unknown)}. Options: {", ".join(f"{k}={v}" for k, v in known.items()) or "none"}')
-    out = dict(known)
-    for key, value in given.items():
-        base = known[key]
-        try:
-            if isinstance(base, bool):
-                out[key] = value if isinstance(value, bool) else str(value).lower() in ('1', 'true', 'yes', 'on')
-            elif isinstance(base, int):
-                out[key] = int(value)
-                if float(value) != out[key]:
-                    raise ValueError
-            elif isinstance(base, float):
-                out[key] = float(value)
-            else:
-                out[key] = str(value)
-        except (TypeError, ValueError):
-            raise ValueError(f'{name}: option {key} must be a {"whole " if isinstance(base, int) else ""}number, like {base}') from None
-    for key, (low, high) in (entry.get('limits') or {}).items():
-        if key in given and not low <= out[key] <= high:
-            raise ValueError(f'{name}: {key} must be between {low} and {high}, not {out[key]}')
-    for key, allowed in (entry.get('choices') or {}).items():
-        if out[key] not in allowed:
-            raise ValueError(f'{name}: {key} must be one of {", ".join(map(str, allowed))}, not {out[key]}')
-    if out.get('seed') == -1:  # -1 asks for a new result each time; the number used goes into the receipt
-        out['seed'] = secrets.randbelow(2 ** 31)
-    return out

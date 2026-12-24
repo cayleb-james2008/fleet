@@ -17,20 +17,20 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-settings, address, validate = {}, '', None
+settings, address, server, validate = {}, '', None, None
 
 
 def load(config):
-    global settings, address, validate
+    global settings, address, server, validate
     from jsonschema import validate
     settings = config
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
     address = f'http://127.0.0.1:{port}'
-    server = config.get('server') or [str(Path(sys.executable).with_name('vllm')), 'serve', '{home}', '--served-model-name', 'model']
-    process = subprocess.Popen([*(part.replace('{home}', config['home']) for part in server), '--host', '127.0.0.1', '--port', str(port), *config['serve']])
-    while process.poll() is None:
+    command = config.get('server') or [str(Path(sys.executable).with_name('vllm')), 'serve', '{home}', '--served-model-name', 'model']
+    server = subprocess.Popen([*(part.replace('{home}', config['home']) for part in command), '--host', '127.0.0.1', '--port', str(port), *config['serve']])
+    while server.poll() is None:
         try:
             urllib.request.urlopen(f'{address}/health', timeout=5).read()
             return
@@ -39,19 +39,21 @@ def load(config):
     raise RuntimeError('the server stopped while loading the model; its last lines are in the log')
 
 
-def questions(prompt, files):
-    """[(what identifies the question in the answer file, the text to ask)]"""
+def questions(prompt, files, called=None):
+    """[(what identifies the question in the answer file, the text to ask)]. `called` holds the names the files came with."""
     asks = []
-    for path in files:
+    for path, name in zip(files, called or [path.name for path in files]):
         text = path.read_bytes().decode('utf-8-sig')  # as written: read_text would turn the line breaks inside a cell into others
         if path.suffix == '.jsonl':
             rows = [json.loads(line) for line in text.split('\n') if line.strip()]  # splitlines() also cuts at characters JSON allows inside a text
         elif path.suffix == '.csv':
             rows = list(csv.DictReader(io.StringIO(text, newline='')))
         else:
-            asks.append(({'file': path.name}, text))
+            asks.append(({'file': name}, text))
             continue
-        asks += [(row, row['prompt'] if 'prompt' in row else json.dumps(row, ensure_ascii=False)) for row in rows]
+        for row in rows:
+            row = row if isinstance(row, dict) else {'prompt': row if isinstance(row, str) else json.dumps(row, ensure_ascii=False)}
+            asks.append((row, str(row['prompt']) if 'prompt' in row else json.dumps(row, ensure_ascii=False)))
     if not files:
         return [({}, prompt)]
     return [(row, f'{prompt}\n\n{text}' if prompt else text) for row, text in asks]
@@ -73,6 +75,10 @@ def ask(text, options, seed):
                 choice = json.load(reply)['choices'][0]
         except urllib.error.HTTPError as exc:
             return {'answer': None, 'error': exc.read().decode(errors='replace')[:400]}
+        except (OSError, ValueError) as exc:  # one cut connection must not cost the whole batch
+            wrong = f'the model gave no answer ({type(exc).__name__}: {exc})'
+            time.sleep(1 if server and server.poll() is None else 0)
+            continue
         said, full = (choice['message'].get('content') or '').strip(), choice['finish_reason'] == 'length'
         if full and (schema or not said):
             return {'answer': None, 'error': f'no answer within {options["max_tokens"]} tokens; raise max_tokens or lower effort'}
@@ -92,10 +98,18 @@ def ask(text, options, seed):
 
 def make(job, files, out):
     options = job['options']
-    asks = questions(job['prompt'], files)
-    with ThreadPoolExecutor(settings.get('at_once', 32)) as pool:
-        said = list(pool.map(lambda one: ask(one[1][1], options, options['seed'] + 3 * one[0]), enumerate(asks)))
-    failed = [answer['error'] for answer in said if answer['answer'] is None]
+    asks = questions(job['prompt'], files, job.get('called'))
+    said = [None] * len(asks)
+
+    def go(numbers):
+        with ThreadPoolExecutor(settings.get('at_once', 32)) as pool:
+            for i, one in zip(numbers, pool.map(lambda i: ask(asks[i][1], options, options['seed'] + 3 * i), numbers)):
+                said[i] = one
+    go(range(len(asks)))
+    if server and server.poll() is not None:  # the model fell over on the way; what it had not answered gets a second chance
+        load(settings)
+        go([i for i, one in enumerate(said) if one['answer'] is None])
+    failed = [one['error'] for one in said if one['answer'] is None]
     if len(failed) == len(said):
         raise RuntimeError(f'no question was answered: {failed[0]}')
     if not files:
@@ -103,6 +117,7 @@ def make(job, files, out):
         name, text = ('answer.txt', whole) if isinstance(whole, str) else ('answer.json', json.dumps(whole, ensure_ascii=False, indent=1))
         (out / name).write_text(text + '\n', encoding='utf-8')
     else:
-        lines = [json.dumps({**row, **answer}, ensure_ascii=False) for (row, _), answer in zip(asks, said)]
+        # A row that brought an "answer" of its own keeps it, as "answer_given".
+        lines = [json.dumps({**{f'{k}_given' if k in one else k: v for k, v in row.items()}, **one}, ensure_ascii=False) for (row, _), one in zip(asks, said)]
         (out / 'answers.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return {'questions': len(said), 'unanswered': len(failed)}

@@ -1,6 +1,4 @@
 """`fleet make` from the caller's side to the machine and back. Only Google's command and the model itself are stand-ins."""
-import json
-import subprocess
 import sys
 import threading
 import time
@@ -9,12 +7,12 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from make_case import ROOT, MakeCase  # noqa: E402
+from make_case import MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, entries, machines  # noqa: E402
-    from harness_runtime.make.colab import Colab  # noqa: E402
+    from harness_runtime.make import api, entries  # noqa: E402
     from harness_runtime.make.store import Store  # noqa: E402
+
 
 class WorkTests(MakeCase):
     def test_a_job_comes_back_as_files_with_a_receipt(self):
@@ -67,13 +65,29 @@ class WorkTests(MakeCase):
         self.assertIn('asked for a failure', self.job(bad)['error'])
         self.assertNothingLeftOn()
 
-    def test_a_model_that_cannot_start_says_why_and_stops_the_machine(self):
-        self.models(pretend={'serve': 'broken'})
-        job = self.submit()
+    def test_a_model_that_cannot_start_gets_a_second_machine_and_then_says_why(self):
+        for serve, state, machines in (('broken once', 'done', 2), ('broken', 'failed', 4)):
+            with self.subTest(serve):
+                self.models(pretend={'serve': serve})
+                jobs = [self.submit() for _ in range(3)]
+                self.run_line()
+                self.assertEqual([self.job(j)['state'] for j in jobs], [state] * 3)
+                self.assertEqual(self.granted(), machines)
+                self.assertNothingLeftOn()
+        self.assertIn('no such model', self.job(jobs[0])['error'])
+        self.assertIn('the 2nd machine in a row', self.job(jobs[0])['error'])
+
+    def test_files_and_answers_keep_the_order_and_the_names_they_came_with(self):
+        sources = []
+        for i in range(12):
+            sources.append(self.base / f'chapter {i}.txt')
+            sources[-1].write_text(str(i))
+        self.models(pretend={'inputs': [0, 20]})
+        job = self.submit(inputs=[str(p) for p in sources], options={'count': 1})
         self.run_line()
-        self.assertEqual(self.job(job)['state'], 'failed')
-        self.assertIn('no such model', self.job(job)['error'])
-        self.assertNothingLeftOn()
+        seen = Path(self.job(job)['files'][0]).read_text().splitlines()[1:]
+        self.assertEqual([line.split(':')[1] for line in seen], [str(i) for i in range(12)])
+        self.assertEqual(self.job(job)['called'][:2], ['chapter 0.txt', 'chapter 1.txt'])
 
 
 class FallbackTests(MakeCase):
@@ -171,92 +185,6 @@ class FallbackTests(MakeCase):
         self.run_line()
         self.assertIn('fleet make signin', self.job(job)['note'])
         self.assertEqual(self.job(job)['state'], 'waiting')
-
-
-class CrashTests(MakeCase):
-    def start_real_runner(self):
-        code = ('import sys; sys.path[:0] = [%r]\nfrom pathlib import Path\nfrom harness_runtime.make import machines\nmachines.VM = Path(%r)\n'
-                'from harness_runtime.make.line import Line\nLine(%r, "pretend").run()') % (str(ROOT), str(self.base / 'vm'), str(self.root))
-        return subprocess.Popen([sys.executable, '-c', code], start_new_session=True)
-
-    def wait_for(self, job, state, seconds=20):
-        until = time.time() + seconds
-        while time.time() < until:
-            if self.job(job)['state'] == state:
-                return
-            time.sleep(0.05)
-        self.fail(f'{self.job(job)} never became {state}')
-
-    def test_a_killed_runner_leaves_no_machine_behind_and_the_job_still_finishes(self):
-        job = self.submit(options={'seconds': 2.0})
-        runner = self.start_real_runner()
-        self.wait_for(job, 'running')
-        runner.kill()
-        runner.wait()
-        self.assertEqual(len(json.loads((self.cloud / 'state.json').read_text())), 1, 'the machine is orphaned at this point')
-        self.assertEqual(api.overview(self.root)['machines'][0]['runner'], 'gone: run fleet make stop')
-        self.run_line()
-        self.assertEqual(self.job(job)['state'], 'done')
-        self.assertNothingLeftOn()
-
-    def test_a_polite_kill_shuts_the_machine_down_on_the_way_out(self):
-        job = self.submit(options={'seconds': 5.0})
-        runner = self.start_real_runner()
-        self.wait_for(job, 'running')
-        runner.terminate()
-        runner.wait(20)
-        self.assertNothingLeftOn()
-        self.assertEqual(self.job(job)['state'], 'waiting')
-
-    def test_a_dropped_connection_does_not_lose_the_work(self):
-        real, dropped = Colab.stream, []
-
-        def fragile(colab, name, script, log):
-            child = real(colab, name, script, log)
-            threading.Timer(1.0, lambda: (dropped.append(1), child.kill())).start()
-            return child
-        job = self.submit(options={'seconds': 2.5})
-        with mock.patch.object(Colab, 'stream', fragile):
-            self.run_line()
-        self.assertTrue(dropped)
-        self.assertEqual(self.job(job)['state'], 'done')
-        self.assertEqual(len(self.calls('new')), 1)
-        self.assertNothingLeftOn()
-
-    def test_a_machine_that_vanishes_puts_the_job_back_once_then_gives_up(self):
-        real = Colab.stream
-
-        def doomed(colab, name, script, log):
-            child = real(colab, name, script, log)
-            threading.Timer(1.0, lambda: colab.call('stop', '-s', name)).start()
-            return child
-        job = self.submit(options={'seconds': 30.0})
-        with mock.patch.object(Colab, 'stream', doomed):
-            self.run_line()
-        self.assertEqual(self.job(job)['state'], 'failed')
-        self.assertIn('the machine went away, twice', self.job(job)['error'])
-        self.assertEqual(len(self.calls('new')), 2)
-
-    def test_stop_shuts_everything_this_tool_started_and_nothing_else(self):
-        running = self.submit(options={'seconds': 30.0})
-        runner = self.start_real_runner()
-        self.wait_for(running, 'running')
-        doc = json.loads((self.cloud / 'state.json').read_text())
-        doc['my-notebook'] = {'gpu': 'T4', 'endpoint': 'mine', 'pid': 0}
-        (self.cloud / 'state.json').write_text(json.dumps(doc))
-        api.stop(self.root)
-        runner.wait(20)
-        self.assertEqual(self.job(running)['error'], 'Stopped while it was running.')
-        self.assertEqual(list(json.loads((self.cloud / 'state.json').read_text())), ['my-notebook'])
-
-    def test_a_machine_nobody_talks_to_gives_itself_back(self):
-        sys.path.insert(0, str(machines.VM))
-        self.addCleanup(sys.path.remove, str(machines.VM))
-        import worker
-        config = {'engine': 'pretend', 'idle_s': 0.1, 'max_s': 60, 'on_colab': True, 'grace_s': 0}
-        with mock.patch.object(worker, 'release') as release, mock.patch('builtins.print'):
-            worker.main(self.base / 'lonely', config)
-        release.assert_called_once()
 
 
 if __name__ == '__main__':

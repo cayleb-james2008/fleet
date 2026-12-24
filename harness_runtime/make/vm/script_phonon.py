@@ -12,6 +12,7 @@ def load(config):
 
 def make(job, files, out):
     lines = [line.strip() for line in job['prompt'].splitlines() if line.strip()]
+    digits = max(3, len(str(len(lines))))  # the order of the names is the order of the lines
     for i, line in enumerate(lines, 1):
-        speaker.save(str(out / f'{i:03d}.wav'), line, voice=job['options']['voice'])
+        speaker.save(str(out / f'{i:0{digits}d}.wav'), line, voice=job['options']['voice'])
     return {'lines': len(lines)}
