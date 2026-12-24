@@ -15,6 +15,8 @@ from pathlib import Path
 
 import weights
 
+UV = 'uv==0.13.12'  # the version every entry's packages were resolved with
+
 
 class Engine:
     def __init__(self, worker):
@@ -51,6 +53,8 @@ class Engine:
         if note.is_file() and note.read_text(encoding='utf-8') == recipe:
             return python
         self.worker.say('Installing what the model needs.')
+        if self.config.get('on_colab'):
+            self.worker.sh([sys.executable, '-m', 'pip', 'install', '-q', UV])
         for command in self.config.get('before', []):
             self.worker.sh(command, cwd=self.keep)
         if 'python_path' not in self.config:
@@ -76,5 +80,9 @@ class Engine:
         return self.answer()
 
     def close(self):
-        if self.process and self.process.poll() is None:
+        if not self.process:
+            return
+        if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGTERM)  # with whatever the script started itself
+        self.process.communicate()
+        self.process = None
