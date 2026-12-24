@@ -32,24 +32,28 @@ def submit(root, kind=None, prompt='', inputs=(), out='.', options=None, model=N
     name = name or ''
     if name and not re.fullmatch(r'[\w][\w .-]{0,80}', name):
         raise ValueError('name may only hold letters, numbers, spaces, dots, dashes and underscores')
+    options = entries.options_for(model, entry, options or {})
+    letters = len(prompt) + sum(len(v) for v in options.values() if isinstance(v, str))
+    if letters > entry.get('longest', letters):
+        raise ValueError(f'{model} reads at most {entry["longest"]} characters of prompt and options together, this is {letters}')
     folder = Path(out).expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
     store = Store(root)
     store.tidy()
-    job = store.add({'type': entry['type'], 'model': model, 'prompt': prompt, 'options': entries.options_for(model, entry, options or {}),
+    job = store.add({'type': entry['type'], 'model': model, 'prompt': prompt, 'options': options,
                      'out': str(folder), 'name': name, 'license': entry['license'], 'note': 'Waiting for a machine.'}, files)
-    knock(store, root, model)
+    wake(root)
     return job
 
 
-def knock(store, root, model):
-    """Start this model's runner unless one is already taking jobs. Also wakes runners that died with a machine still on."""
-    with store.lock(f'{model}.door'):
-        if not store.is_open(model):
-            start_runner(root, model)
-    for marker in store.lines.glob('*.machine'):
-        if marker.stem != model and not store.runner_alive(marker.stem):
-            start_runner(root, marker.stem)
+def wake(root):
+    """Start a runner for every line with a job or a machine and nobody on it: a new one, one that gave up asking, one that died."""
+    store = Store(root)
+    for model in {j['model'] for j in store.all() if j['state'] in LIVE} | {m.stem for m in store.lines.glob('*.machine')}:
+        with store.lock(f'{model}.door'):
+            if not store.is_open(model) and not store.starting(model):
+                store.set_starting(model)
+                start_runner(root, model)
 
 
 def start_runner(root, model):
@@ -69,6 +73,7 @@ def start_runner(root, model):
 def wait(root, job_id, seconds, on_note=None):
     """Follow a job until it ends or the time is up."""
     store, until, last = Store(root), time.time() + seconds, None
+    wake(root)
     while True:
         job = store.load(job_id)
         if on_note and job.get('note') and job['note'] != last:
@@ -81,8 +86,10 @@ def wait(root, job_id, seconds, on_note=None):
 
 def report(job):
     """One job in the few fields a caller needs."""
-    out = {k: job[k] for k in ('id', 'type', 'state', 'model', 'where', 'gpu', 'how', 'files', 'license', 'seconds', 'units', 'error', 'note') if job.get(k) not in (None, '', [])}
+    out = {k: job[k] for k in ('id', 'type', 'state', 'model', 'where', 'gpu', 'how', 'files', 'details', 'license', 'seconds', 'units', 'error', 'note') if job.get(k) not in (None, '', [], {})}
     out['job'] = out.pop('id')
+    if job['state'] == 'done' and 'seed' in job['options']:
+        out['seed'] = job['options']['seed']  # hand it in again for the same result
     if job['state'] in LIVE:
         out['folder'] = job['out']
         out['next'] = f'Not finished yet. Call make again with only job="{job["id"]}" to keep waiting; do not hand the same job in twice.'
@@ -92,6 +99,7 @@ def report(job):
 def overview(root):
     """What is in line, what is running, and any machine that may still be costing units."""
     store = Store(root)
+    wake(root)
     jobs = [report(j) for j in store.all() if j['state'] in LIVE]
     machines = [{'model': m.stem, 'runner': 'working' if store.runner_alive(m.stem) else 'gone: run fleet make stop'} for m in store.lines.glob('*.machine')]
     book = entries.load(root)

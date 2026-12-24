@@ -16,7 +16,7 @@ from .store import Store, now
 
 SETTINGS = {
     'linger_s': 60,        # keep the machine this long after the last job, so the next one finds the model loaded
-    'retry_s': 180,        # ask Google again this often while a job waits in line
+    'retry_s': 90,         # ask Google again this often while a job waits in line
     'give_up_s': 10800,    # stop asking after this long; the job keeps its place for the next fleet make
     'machine_max_s': 14400,  # no machine lives longer than this, whatever happens
     'keep_free_gb': 16,    # memory a job on this computer must leave alone
@@ -57,27 +57,33 @@ class Line:
     # -- the line -----------------------------------------------------------------
     def run(self):
         signal.signal(signal.SIGTERM, stop_cleanly)
-        with self.store.lock(f'{self.model}.run'):
-            self.store.set_open(self.model, True)
-            try:
-                self.recover()
-                since = time.time()
-                while not self.leave():
-                    machine, tried = self.find()
-                    if machine:
-                        self.work(machine, tried)
-                        since = time.time()
-                        continue
-                    more = time.time() - since < self.settings['give_up_s']
-                    self.tell(self.store.in_line(self.model), 'In line. ' + '. '.join(tried) + '. ' + (
-                        f'Asking again at {clock(time.time() + self.settings["retry_s"])}.' if more else
-                        'Stopped asking for now; the next fleet make takes it up again.'))
-                    if not more:
-                        return
-                    if self.stopped_while_waiting():
-                        return
-            finally:
-                self.store.set_open(self.model, False)
+        while True:
+            with self.store.lock(f'{self.model}.run', wait=False) as mine:
+                if mine:
+                    return self.serve()
+            if self.store.is_open(self.model):
+                return  # several jobs handed in at once start several runners; the one with the line sees them all
+            time.sleep(0.2)
+
+    def serve(self):
+        self.store.set_open(self.model, True)
+        try:
+            self.recover()
+            since = time.time()
+            while not self.leave():
+                machine, tried = self.find()
+                if machine:
+                    self.work(machine, tried)
+                    since = time.time()
+                    continue
+                more = time.time() - since < self.settings['give_up_s']
+                self.tell(self.store.in_line(self.model), 'In line. ' + '. '.join(tried) + '. ' + (
+                    f'Asking again at {clock(time.time() + self.settings["retry_s"])}.' if more else
+                    'Stopped asking for now; the next fleet make takes it up again.'))
+                if not more or self.stopped_while_waiting():
+                    return
+        finally:
+            self.store.set_open(self.model, False)
 
     def stopped_while_waiting(self):
         until = time.time() + self.settings['retry_s']
@@ -134,6 +140,8 @@ class Line:
             machine = ColabMachine(self.store.lines / name, self.colab, name, gpu)
             try:
                 with self.store.lock('ask-colab'):  # one at a time, so the rate before and after belongs to this machine
+                    if self.store.taken(gpu, self.settings['retry_s'] * 2 / 3):
+                        raise ColabError('busy', '')
                     self.marker.write_text(json.dumps({'name': name}), encoding='utf-8')
                     machine.open(high_mem=self.entry.get('high_mem', False))
                 self.marker.write_text(json.dumps({'name': name, 'endpoint': machine.endpoint}), encoding='utf-8')
@@ -141,6 +149,8 @@ class Line:
                 machine.close()
                 shutil.rmtree(machine.room, ignore_errors=True)
                 self.marker.unlink(missing_ok=True)
+                if exc.kind == 'busy' and str(exc):
+                    self.store.set_taken(gpu)
                 if exc.kind in ('signin', 'missing'):
                     tried.append(str(exc))
                     break

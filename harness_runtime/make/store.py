@@ -21,6 +21,14 @@ def now():
     return round(time.time(), 1)
 
 
+def young(path, seconds):
+    """Was this file touched within the last so many seconds?"""
+    try:
+        return time.time() - path.stat().st_mtime < seconds
+    except OSError:
+        return False
+
+
 class Store:
     def __init__(self, root):
         self.base = Path(root) / 'make'
@@ -102,11 +110,28 @@ class Store:
         return self._open_flag(model).exists() and self.runner_alive(model)
 
     def set_open(self, model, is_open):
+        self._open_flag(model).with_suffix('.starting').unlink(missing_ok=True)
         if is_open:
             self._open_flag(model).touch()
         else:
             self._open_flag(model).unlink(missing_ok=True)
 
+    def starting(self, model):
+        """A runner was started a moment ago and has not opened its line yet."""
+        return young(self._open_flag(model).with_suffix('.starting'), 15)
+
+    def set_starting(self, model):
+        self._open_flag(model).with_suffix('.starting').touch()
+
+    # -- what Google said last ------------------------------------------------
+    def taken(self, gpu, seconds):
+        """Did any line hear within this time that no such card is free? Google takes half a minute to say so, and lines ask in turn."""
+        return young(self.lines / f'{gpu}.taken', seconds)
+
+    def set_taken(self, gpu):
+        (self.lines / f'{gpu}.taken').touch()
+
+    # -- stop -----------------------------------------------------------------
     def ask_stop(self):
         (self.lines / 'stop').write_text(str(time.time()), encoding='ascii')
 

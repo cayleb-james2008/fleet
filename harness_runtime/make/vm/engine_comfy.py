@@ -23,6 +23,23 @@ def graph_for(graph, count):
     return graph if isinstance(graph, str) else graph[str(count)]
 
 
+def see_through(path):
+    """Is this picture cut out already? One without any see-through spot is not, whatever its format."""
+    from PIL import Image
+    with Image.open(path) as picture:
+        return ('A' in picture.getbands() or 'transparency' in picture.info) and picture.convert('RGBA').getchannel('A').getextrema()[0] < 255
+
+
+def on_white(path):
+    """The same picture without see-through spots. ComfyUI drops them and shows whatever colour lies underneath, mostly black."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as picture:
+        picture = ImageOps.exif_transpose(picture).convert('RGBA')
+    flat = path.with_name(f'{path.stem}-white.png')
+    Image.alpha_composite(Image.new('RGBA', picture.size, 'white'), picture).convert('RGB').save(flat)
+    return flat
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -69,6 +86,8 @@ class Engine:
             needs.append(folder / 'requirements.txt')
         lists = [arg for path in needs if path.is_file() for arg in ('-r', str(path))]
         self.worker.sh(['uv', 'pip', 'install', '-q', '--system', '--break-system-packages', *lists, *self.config.get('pip', [])])
+        for command in self.config.get('before', []):
+            self.worker.sh(command, cwd=self.home)
 
     def start(self):
         self.worker.say('Starting ComfyUI.')
@@ -90,10 +109,16 @@ class Engine:
 
     def run(self, job, inputs, out):
         given = sorted(inputs.iterdir())
-        graph = json.loads((self.worker.root / graph_for(self.config['graph'], len(given))).read_text(encoding='utf-8'))
-        values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in job['options'].items()}}
+        text = (self.worker.root / graph_for(self.config['graph'], len(given))).read_text(encoding='utf-8')
+        graph, wants_cutout = json.loads(text), '{{CUTOUT}}' in text
+        values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in job['options'].items()}, 'COUNT': len(given)}
+        if wants_cutout:
+            values['CUTOUT'] = see_through(given[0])
         for i, path in enumerate(given, 1):
-            values[f'IN{i}_{KINDS.get(path.suffix, "IMAGE")}'] = str(path)
+            kind = KINDS.get(path.suffix, 'IMAGE')
+            if kind == 'IMAGE' and not wants_cutout and see_through(path):
+                path = on_white(path)
+            values[f'IN{i}_{kind}'] = str(path)
         try:
             done = comfy_run.run(self.server, graph, values, out, timeout=self.config.get('job_max_s', 2700))
         except SystemExit as exc:

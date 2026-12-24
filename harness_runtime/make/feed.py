@@ -135,7 +135,8 @@ class Feed:
         job['seconds'] = {'total': round(job['finished'] - job['submitted'], 1), 'startup': (self.ready or {}).get('assigned_to_ready_s', 0) if first else 0,
                           'work': event['work_s']}
         job['units'] = self.units()
-        extra = {k: v for k, v in event.items() if k not in ('event', 't', 'id', 'parts', 'sha256', 'work_s')}
+        extra = {k: v for k, v in event.items() if k not in ('event', 't', 'id', 'parts', 'sha256', 'work_s', 'bytes')}
+        job['details'] = {k: v for k, v in extra.items() if k != 'model_s'}  # what the model's script had to say, like a line that came out unclear
         self.finished += 1
         self.quiet_since = time.time()
         self.store.save(job)

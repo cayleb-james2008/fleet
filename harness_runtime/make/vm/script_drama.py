@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 SAMPLE = "Well, there you are at last. I have waited a very long time for this day, and nothing in the world is going to spoil it now!"
 DESIGN = ['--with', 'qwen-tts==0.1.1', '--with', 'torch==2.9.0', '--with', 'torchaudio==2.9.0']
 FRAMES = 21.5  # sound frames a second
+CLEAR = 0.6    # below this share of matching letters a take is reported as unclear
 engine = ears = home = None
 
 
@@ -37,19 +38,21 @@ def heard(path):
 
 
 def match(wanted, said):
-    """How much of the wanted text was said, from 0 to 1. Delivery cues, speaker tags and punctuation do not count."""
-    plain = [re.sub(r"[^\w\s]", '', re.sub(r'\[[^\]]*\]|<\|[^|]*\|>', ' ', text.lower())).split() for text in (wanted, said)]
-    return SequenceMatcher(None, *plain).ratio() if plain[0] else 1.0
+    """How much of the wanted text was said, from 0 to 1. Delivery cues, speaker tags, spaces and punctuation do not count.
+
+    Letters are compared, not words: some languages write no spaces, and Whisper spells an invented name its own way."""
+    plain = [re.sub(r'\W', '', re.sub(r'\[[^\]]*\]|<\|[^|]*\|>', ' ', text.lower())) for text in (wanted, said)]
+    return SequenceMatcher(None, *plain, autojunk=False).ratio() if plain[0] else 1.0
 
 
 def invent(about, seed, target):
     """A new voice from a description, so nobody real is copied. Qwen3-TTS needs other package versions, hence its own environment."""
     for attempt in range(3):
-        done = subprocess.run(['uv', 'run', '-q', '--no-project', '--python', '3.12', *DESIGN, 'python', str(HERE / 'invent_voice.py'),
+        done = subprocess.run(['uv', 'run', '-q', '--isolated', '--no-project', '--python', '3.12', *DESIGN, 'python', str(HERE / 'invent_voice.py'),
                                str(home / 'design'), about, SAMPLE, str(seed + attempt), str(target)], capture_output=True, text=True)
         if done.returncode:
             raise RuntimeError(f'the voice could not be made: {done.stderr[-600:]}')
-        if match(SAMPLE, heard(target)) > 0.85:
+        if match(SAMPLE, heard(target)) > 0.9:
             return SAMPLE
     raise RuntimeError('three tries gave no clear voice; describe it differently')
 
@@ -61,8 +64,9 @@ def trimmed(sound, rate):
 
 
 def speak(text, voices, seed, target):
+    """The best of up to four takes, with how much of the text it really says."""
     from fish_speech.utils.schema import ServeTTSRequest
-    room = int((min(len(text), 300) / 11 + 4) * FRAMES)  # enough for a slow reading of one passage, so silence cannot run on
+    room = int((min(len(text.encode()), 300) / 11 + 4) * FRAMES)  # enough for a slow reading of one 300-byte passage, so silence cannot run on
     best = (-1.0, None)
     for attempt in range(4):
         request = ServeTTSRequest(text=text, references=voices, use_memory_cache='on', temperature=1.0, top_p=0.9, max_new_tokens=room, seed=seed + attempt)
@@ -75,10 +79,8 @@ def speak(text, voices, seed, target):
         soundfile.write(target, sound, rate)
         score = match(text, heard(target))
         best = max(best, (score, sound), key=lambda one: one[0])
-        if score > 0.9:
+        if score > 0.93:
             break
-    if best[0] < 0.6:
-        raise RuntimeError(f'four takes of "{text[:80]}" were all unclear')
     soundfile.write(target, best[1], rate)
     return {'match': round(best[0], 2), 'takes': attempt + 1}
 
@@ -95,4 +97,8 @@ def make(job, files, out):
     voices = [ServeReferenceAudio(audio=clip.read_bytes(), text=text, speaker=i) for i, (clip, text) in enumerate(zip(clips, says))]
     lines = [line.strip() for line in job['prompt'].splitlines() if line.strip()]
     takes = [speak(line, voices, want['seed'], out / f'{i:03d}.{want["format"]}') for i, line in enumerate(lines, 1)]
-    return {'lines': len(lines), 'takes': sum(t['takes'] for t in takes), 'worst_match': min(t['match'] for t in takes)}
+    unclear = [i for i, take in enumerate(takes, 1) if take['match'] < CLEAR]
+    if len(unclear) == len(lines):
+        raise RuntimeError('every line came out unclear, in four takes each; try another voice or simpler lines')
+    # A line that may be bad is still handed over, and named: one hard word must not cost the caller all the others.
+    return {'lines': len(lines), 'takes': sum(t['takes'] for t in takes), 'worst_match': min(t['match'] for t in takes), **({'listen_to_lines': unclear} if unclear else {})}

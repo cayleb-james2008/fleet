@@ -14,7 +14,7 @@
  "video vae": {"class_type": "VAELoader", "inputs": {"vae_name": "ltx-2.5-video-vae-bf16.safetensors"}},
  "audio vae": {"class_type": "VAELoader", "inputs": {"vae_name": "ltx-2.5-audio-vae-bf16.safetensors"}},
  "wanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": "{{PROMPT}}"}},
- "unwanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": "{{AVOID}}"}},
+ "unwanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": ""}},
  "timed": {"class_type": "LTXVConditioning", "inputs": {"positive": ["wanted", 0], "negative": ["unwanted", 0], "frame_rate": 24.0}},
  "empty video": {"class_type": "EmptyLTXVLatentVideo", "inputs": {"width": ["width", 1], "height": ["height", 1], "length": ["frames", 1], "batch_size": 1}},
  "empty sound": {"class_type": "LTXVEmptyLatentAudio", "inputs": {"frames_number": ["frames", 1], "frame_rate": 24, "batch_size": 1, "audio_vae": ["audio vae", 0]}},

@@ -60,7 +60,8 @@ def fill(node, values: dict):
 
 
 def prune(workflow: dict, values: dict) -> dict:
-    """Leave out file loaders nobody gave a file for, and whatever only they feed, so one workflow serves one picture or four."""
+    """Leave out file loaders nobody gave a file for, so one workflow serves one picture or four. A node they feed goes with them when
+    that was its first wire (what it works on) or its only one; otherwise it just loses the wire."""
     graph = {key: {**node, 'inputs': dict(node.get('inputs', {}))} for key, node in workflow.items()}
     gone = {key for key, node in graph.items() for v in node['inputs'].values()
             if isinstance(v, str) and v.startswith('{{') and v[2:-2].endswith(FILES) and v[2:-2] not in values}
@@ -69,10 +70,11 @@ def prune(workflow: dict, values: dict) -> dict:
             del graph[key]
         starved = set()
         for key, node in graph.items():
-            cut = [name for name, v in node['inputs'].items() if isinstance(v, list) and v and v[0] in gone]
+            wires = [name for name, v in node['inputs'].items() if isinstance(v, list) and v]
+            cut = [name for name in wires if node['inputs'][name][0] in gone]
             for name in cut:
                 del node['inputs'][name]
-            if cut and not any(isinstance(v, list) for v in node['inputs'].values()):
+            if cut and (cut[0] == wires[0] or len(cut) == len(wires)):
                 starved.add(key)
         gone = starved
     return graph

@@ -1,5 +1,6 @@
 """The shipped model list, and the code that runs on the machine as far as it goes without a GPU."""
 import http.server
+import importlib.util
 import json
 import re
 import sys
@@ -18,7 +19,7 @@ if sys.platform != 'win32':
     import comfy_run  # noqa: E402
     import engine_comfy  # noqa: E402
     import engine_script  # noqa: E402
-    import script_vllm  # noqa: E402
+    import script_llm  # noqa: E402
     import weights  # noqa: E402
     import worker  # noqa: E402
 
@@ -49,13 +50,13 @@ class EntryTests(unittest.TestCase):
             if entry['engine'] != 'comfy':
                 continue
             low, high = entries.takes(entry)
-            for card in {entries.gpus_for(entry)[0], entries.gpus_for(entry)[-1]}:
+            for card in entries.gpus_for(entry):
                 version = entries.fitted(entry, entries.GPUS[card])
                 files = {Path(target).name for *_, target in weights.wanted(version)}
                 for count in range(low, high + 1):
                     with self.subTest(name, card=card, files=count):
                         values = {**version.get('fill', {}), 'PROMPT': 'a "quoted" fox', **{k.upper(): v for k, v in entries.options_for(name, entry, {}).items()},
-                                  **{f'IN{i}_IMAGE': f'{i}.png' for i in range(1, count + 1)}}
+                                  'COUNT': count, 'CUTOUT': False, **{f'IN{i}_IMAGE': f'{i}.png' for i in range(1, count + 1)}}
                         graph = json.loads((machines.GRAPHS / engine_comfy.graph_for(entry['graph'], count)).read_text())
                         ready = comfy_run.fill(comfy_run.prune(graph, values), values)
                         self.assertNotIn('{{', json.dumps(ready))
@@ -80,9 +81,9 @@ class MachineTests(unittest.TestCase):
 
     def test_loaders_without_a_file_go_and_take_only_their_own_followers_along(self):
         graph = {'a': {'class_type': 'LoadImage', 'inputs': {'image': '{{IN1_IMAGE}}'}}, 'b': {'class_type': 'LoadImage', 'inputs': {'image': '{{IN2_IMAGE}}'}},
-                 'b small': {'class_type': 'Scale', 'inputs': {'image': ['b', 0], 'to': 5}},
+                 'size': {'class_type': 'Math', 'inputs': {'expression': 'a', 'a': 5}}, 'b small': {'class_type': 'Scale', 'inputs': {'image': ['b', 0], 'to': ['size', 0]}},
                  'both': {'class_type': 'Encode', 'inputs': {'one': ['a', 0], 'two': ['b small', 0], 'text': '{{PROMPT}}'}}}
-        self.assertEqual(set(comfy_run.prune(graph, {'IN1_IMAGE': 'x.png'})), {'a', 'both'})
+        self.assertEqual(set(comfy_run.prune(graph, {'IN1_IMAGE': 'x.png'})), {'a', 'size', 'both'})
         self.assertEqual(comfy_run.prune(graph, {'IN1_IMAGE': 'x.png'})['both']['inputs'], {'one': ['a', 0], 'text': '{{PROMPT}}'})
         self.assertEqual(comfy_run.prune(graph, {'IN1_IMAGE': 'x', 'IN2_IMAGE': 'y'}), graph)
 
@@ -91,6 +92,18 @@ class MachineTests(unittest.TestCase):
         rows = weights.wanted(config, listing=lambda repo, revision: ['config.json', 'sub/model.bin'])
         self.assertEqual([row[3] for row in rows], ['vae/x.safetensors', 'loras/z.bin', 'voice/config.json', 'voice/sub/model.bin', 'config.json', 'sub/model.bin'])
         self.assertEqual(rows[1][:3], ('a/b', 'c1', 'deep/y.bin'))
+
+    @unittest.skipUnless(importlib.util.find_spec('PIL'), 'needs Pillow, which the machine has')
+    def test_a_cut_out_picture_keeps_its_edges_or_gets_a_white_ground(self):
+        from PIL import Image
+        cut, solid = self.root / 'cut.png', self.root / 'solid.png'
+        picture = Image.new('RGBA', (4, 4), (10, 20, 30, 255))
+        picture.save(solid)
+        picture.putpixel((0, 0), (0, 0, 0, 0))
+        picture.save(cut)
+        self.assertEqual((engine_comfy.see_through(cut), engine_comfy.see_through(solid)), (True, False))
+        with Image.open(engine_comfy.on_white(cut)) as flat:
+            self.assertEqual((flat.mode, flat.getpixel((0, 0)), flat.getpixel((3, 3))), ('RGB', (255, 255, 255), (10, 20, 30)))
 
     # -- models with a script of their own -------------------------------------
     def engine(self, script, **config):
@@ -155,7 +168,7 @@ class MachineTests(unittest.TestCase):
             if 'name' not in value:
                 raise ValueError('name is missing')
         for name, value in (('address', f'http://127.0.0.1:{server.server_port}'), ('settings', {'at_once': 4, 'ask': {'min_p': 0.1}}), ('validate', needs_name)):
-            patch = mock.patch.object(script_vllm, name, value)
+            patch = mock.patch.object(script_llm, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         return asked
@@ -167,19 +180,27 @@ class MachineTests(unittest.TestCase):
         for name, text in (files or {}).items():
             paths.append(self.root / name)
             paths[-1].write_text(text)
-        said = script_vllm.make({'prompt': prompt, 'options': {'effort': 'low', 'max_tokens': 50, 'temperature': 1.0, 'seed': 5, 'schema': '', **options}}, paths, out)
+        said = script_llm.make({'prompt': prompt, 'options': {'effort': 'low', 'max_tokens': 50, 'temperature': 1.0, 'seed': 5, 'schema': '', **options}}, paths, out)
         made, = out.iterdir()
         return said, made
 
     def test_every_row_is_a_question_and_answers_keep_their_order(self):
-        asked = self.model_that_says(lambda text, n: ('' if 'hopeless' in text else text.upper(), 'stop'))
+        asked = self.model_that_says(lambda text, n: ('' if 'hopeless' in text else text.upper(), 'length' if 'hopeless' in text else 'stop'))
         said, made = self.batch('Name it.', {'1.jsonl': '{"id": 1, "prompt": "fox"}\n{"id": 2, "prompt": "hopeless"}\n', '2.csv': 'kind,hue\nowl,red\n', '3.txt': 'a whole\nstory'})
         rows = [json.loads(line) for line in made.read_text().splitlines()]
         self.assertEqual(said, {'questions': 4, 'unanswered': 1})
         self.assertEqual((rows[0]['id'], rows[0]['answer']), (1, 'NAME IT.\n\nFOX'))
-        self.assertEqual((rows[1]['answer'], rows[1]['error']), (None, 'no answer within 50 tokens'))
+        self.assertEqual((rows[1]['answer'], rows[1]['error']), (None, 'no answer within 50 tokens; raise max_tokens or lower effort'))
+        self.assertEqual(len(asked), 4, 'running out of room again would only cost three times as much')
         self.assertEqual((rows[2]['kind'], rows[3]['file'], rows[3]['answer']), ('owl', '3.txt', 'NAME IT.\n\nA WHOLE\nSTORY'))
         self.assertEqual({(a['reasoning_effort'], a['min_p'], a['max_tokens']) for a in asked}, {('low', 0.1, 50)})
+
+    def test_a_text_with_line_breaks_in_it_reaches_the_model_as_written(self):
+        story = 'first line\n"second" line\u2028third'
+        asked = self.model_that_says(lambda text, n: ('ok', 'stop'))
+        cell = story.replace('"', '""')
+        self.batch('', {'1.jsonl': json.dumps({'prompt': story}, ensure_ascii=False) + '\n', '2.csv': f'prompt,id\r\n"{cell}",1\r\n'})
+        self.assertEqual([a['messages'][0]['content'] for a in asked], [story, story])
 
     def test_an_answer_that_does_not_fit_the_schema_is_asked_again(self):
         asked = self.model_that_says(lambda text, n: ('{"wrong": 1}' if n == 1 else '{"name": "Rook"}', 'stop'))
@@ -192,7 +213,7 @@ class MachineTests(unittest.TestCase):
         self.model_that_says(lambda text, n: ('', 'length'))
         (self.root / 'answers').mkdir()
         with self.assertRaisesRegex(RuntimeError, 'no answer within 9 tokens'):
-            script_vllm.make({'prompt': 'x', 'options': {'effort': 'low', 'max_tokens': 9, 'temperature': 1, 'seed': 1}}, [], self.root / 'answers')
+            script_llm.make({'prompt': 'x', 'options': {'effort': 'low', 'max_tokens': 9, 'temperature': 1, 'seed': 1}}, [], self.root / 'answers')
 
     # -- a voice that is listened to -------------------------------------------
     def drama(self, heard):
@@ -214,14 +235,24 @@ class MachineTests(unittest.TestCase):
     def test_a_silent_or_garbled_take_is_done_again(self):
         line = 'Stand back, [shouting] it is going to blow!'
         self.assertEqual(self.drama(['', 'Stand back, it is going to blow.']).speak(line, [], 1, 'x.wav'), {'match': 1.0, 'takes': 2})
-        self.assertEqual(self.drama(['stand it is going to blow', '', 'mm', 'stand back']).speak(line, [], 1, 'x.wav')['match'], 0.92, 'the best take is kept')
-        with self.assertRaisesRegex(RuntimeError, 'all unclear'):
-            self.drama(['', 'mm', 'la la la', '']).speak(line, [], 1, 'x.wav')
+        self.assertEqual(self.drama(['mm', 'stand it is going to blow', '', 'stand back']).speak(line, [], 1, 'x.wav'), {'match': 0.91, 'takes': 4}, 'the best take is kept')
+
+    def test_a_line_that_stays_unclear_is_named_and_costs_no_other(self):
+        job = {'prompt': 'Stand back!\nXyzzy plugh!\nAlways.', 'options': {'seed': 1, 'format': 'wav'}}
+        clip = self.root / 'voice.wav'
+        clip.write_bytes(b'sound')
+        said = self.drama(['a clip', 'stand back', *['mm'] * 4, 'always']).make(job, [clip], self.root)
+        self.assertEqual((said['lines'], said['takes'], said['listen_to_lines']), (3, 6, [2]))
+        with self.assertRaisesRegex(RuntimeError, 'every line came out unclear'):
+            self.drama(['a clip', *['mm'] * 12]).make(job, [clip], self.root)
 
     def test_only_spoken_words_are_compared(self):
         match = self.drama([]).match
         self.assertEqual(match('<|speaker:0|> Ready? [laughs] <|speaker:1|> Always!', 'ready always'), 1.0)
-        self.assertLess(match('Ready? Always!', 'something else entirely'), 0.3)
+        self.assertLess(match('Ready? Always!', 'something else entirely'), 0.4)
+        self.assertGreater(match('Kaelith, no!', 'Kaylith, no.'), 0.8, 'Whisper spells an invented name its own way')
+        self.assertLess(match('Stand back, it is going to blow!', 'Stand, it is going to blow.'), 0.93, 'a missing word')
+        self.assertEqual(match('你好，世界！', '你好世界'), 1.0, 'no spaces between words')
         self.assertEqual(re.sub(r'\d', '', str(match('[sighs]', 'hm'))), '.', 'a line of nothing but a sigh has no words to check')
 
 

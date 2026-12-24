@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 
 HOME = Path(os.environ['FAKE_COLAB'])
-RATES = {'G4': 9.0, 'A100': 8.0, 'L4': 1.7, 'T4': 1.2, 'CPU': 0.0}
-CARDS = {'G4': ('NVIDIA RTX PRO 6000 Blackwell', 97887), 'A100': ('NVIDIA A100-SXM4-40GB', 40960), 'L4': ('NVIDIA L4', 23034), 'T4': ('Tesla T4', 15360)}
+RATES = {'G4': 9.0, 'H100': 18.0, 'A100': 8.0, 'L4': 1.7, 'T4': 1.2, 'CPU': 0.0}
+CARDS = {'G4': ('NVIDIA RTX PRO 6000 Blackwell', 97887), 'H100': ('NVIDIA H100 80GB HBM3', 81559), 'A100': ('NVIDIA A100-SXM4-40GB', 40960), 'L4': ('NVIDIA L4', 23034), 'T4': ('Tesla T4', 15360)}
 
 
 def state(change=None):

@@ -26,7 +26,7 @@
    },
    "fill": {"MODEL": "qwen_image_edit_2511_bf16.safetensors", "READER": "qwen_2.5_vl_7b.safetensors", "LORA": "dyref.safetensors"},
    "lighter": {
-    "vram_gb": 24,
+    "vram_gb": 20,
     "weights": {
      "Comfy-Org/Qwen-Image-Edit_ComfyUI@f68ace85e60b4a02a323e394253731947657b7d2": ["split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"],
      "Comfy-Org/Qwen-Image_ComfyUI@1f12b17be14c89b026c51a91d67c32f84bb047bc": ["split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", "split_files/vae/qwen_image_vae.safetensors"],
@@ -45,6 +45,7 @@
    "good_at": "A new picture from words, or an edit with up to four pictures.",
    "tips": "Describe subject, style, light and framing. A writer model fills in the prompt first; rewrite=false uses your words as they are. Width and height 0 follow picture 1, or 1024x1024 without one.",
    "engine": "comfy",
+   "before": ["sed -i 's/return torch.bfloat16 if comfy.model_management.should_use_bf16(device) else torch.float32$/return torch.bfloat16/' comfy/text_encoders/llama.py"],
    "graph": {"0": "flux3.json", "1": "flux3-edit.json", "2": "flux3-edit.json", "3": "flux3-edit.json", "4": "flux3-edit.json"},
    "inputs": [0, 4],
    "vram_gb": 38,
@@ -76,12 +77,19 @@
    "type": "picture",
    "title": "SenseNova U1.6 8B",
    "license": "Apache-2.0",
+   "good_at": "A new picture from words, or an edit with up to three pictures.",
+   "tips": "Nothing fills in a short prompt here: write out subject, setting, style, light and framing.",
    "engine": "comfy",
    "graph": {"0": "sensenova.json", "1": "sensenova-edit.json", "2": "sensenova-edit.json", "3": "sensenova-edit.json"},
    "inputs": [0, 3],
    "vram_gb": 38,
    "weights": {"Comfy-Org/SenseNova-U1@a1cfc9a585245692f6c258bda2488f4b492729e8": ["checkpoints/sensenova_u1.6_8b_mot_bf16.safetensors"]},
    "fill": {"MODEL": "sensenova_u1.6_8b_mot_bf16.safetensors"},
+   "lighter": {
+    "vram_gb": 20,
+    "weights": {"Comfy-Org/SenseNova-U1@a1cfc9a585245692f6c258bda2488f4b492729e8": ["checkpoints/sensenova_u1.6_8b_mot_int8_convrot.safetensors"]},
+    "fill": {"MODEL": "sensenova_u1.6_8b_mot_int8_convrot.safetensors"}
+   },
    "options": {"width": 0, "height": 0, "seed": -1, "steps": 50, "guidance": 4.0},
    "limits": {"width": [0, 2048], "height": [0, 2048], "steps": [4, 60]}
   },
@@ -107,14 +115,22 @@
    "engine": "comfy",
    "graph": "ming.json",
    "inputs": [0, 0],
-   "vram_gb": 40,
+   "vram_gb": 30,
    "weights": {
     "Comfy-Org/Ming-Image@6d403d8d73dcad7de33d60c856ceeb1e6a90e591": ["diffusion_models/ming_image_0.2_design_bf16.safetensors", "text_encoders/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "vae/ming_image_vae_bf16.safetensors"],
     "Comfy-Org/Qwen3.8-27B@a5cd28c6adbf5e84d2367db27ce7ca8ba136b003": ["text_encoders/qwen3.8_27b_w4a8.safetensors"]
    },
    "fill": {"MODEL": "ming_image_0.2_design_bf16.safetensors", "READER": "ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "WRITER": "qwen3.8_27b_w4a8.safetensors"},
+   "lighter": {
+    "vram_gb": 20,
+    "weights": {
+     "Comfy-Org/Ming-Image@6d403d8d73dcad7de33d60c856ceeb1e6a90e591": ["diffusion_models/ming_image_0.2_design_int8_convrot.safetensors", "text_encoders/ming_image_0.2_ling_mini_2.0_w4a8.safetensors", "vae/ming_image_vae_bf16.safetensors"],
+     "Comfy-Org/Qwen3.8-27B@a5cd28c6adbf5e84d2367db27ce7ca8ba136b003": ["text_encoders/qwen3.8_27b_w4a8.safetensors"]
+    },
+    "fill": {"MODEL": "ming_image_0.2_design_int8_convrot.safetensors", "READER": "ming_image_0.2_ling_mini_2.0_w4a8.safetensors"}
+   },
    "options": {"width": 0, "height": 0, "seed": -1, "steps": 12, "rewrite": true},
-   "limits": {"width": [0, 1448], "height": [0, 1448], "steps": [4, 50]}
+   "limits": {"width": [0, 2560], "height": [0, 2560], "steps": [4, 50]}
   },
   "ltx": {
    "type": "video",
@@ -138,19 +154,19 @@
    },
    "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-bf16.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"},
    "lighter": {
-    "vram_gb": 30,
+    "vram_gb": 20,
     "weights": {
      "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
       "diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
       "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+      "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
       "vae/ltx-2.5-audio-vae-bf16.safetensors",
       "vae/ltx-2.5-video-vae-bf16.safetensors"
-     ],
-     "unsloth/LTX-2.5-GGUF@ac3c540c6025903784336e99b2dc179385c4c3b7": ["text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"]
+     ]
     },
-    "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"}
+    "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"}
    },
-   "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1, "avoid": "blurry, low quality, distorted, watermark, text"},
+   "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1},
    "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
   },
   "cosmos": {
@@ -210,7 +226,7 @@
     },
     "fill": {"MODEL": "minimax_music3_dit_int8_convrot.safetensors", "READER": "minimax_music3_text_encoder_pruned_int8_convrot.safetensors"}
    },
-   "options": {"lyrics": "", "seconds": 120.0, "seed": -1, "format": "mp3"},
+   "options": {"lyrics": "[Instrumental]", "seconds": 120.0, "seed": -1, "format": "mp3"},
    "limits": {"seconds": [10, 300]},
    "choices": {"format": ["mp3", "flac"]}
   },
@@ -220,6 +236,7 @@
    "license": "ACE Music community: free under $500k yearly revenue",
    "good_at": "Songs with singing. Used when you give lyrics.",
    "tips": "The prompt describes style, voice, instruments and BPM. Put section names in the lyrics, like [Verse] and [Chorus].",
+   "longest": 4000,
    "engine": "comfy",
    "graph": "ace-music.json",
    "vram_gb": 12,
@@ -260,6 +277,7 @@
     "moss-soundeffect-v2 @ git+https://github.com/OpenMOSS/MOSS-TTS@6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0#subdirectory=moss_soundeffect_v2"
    ],
    "vram_gb": 12,
+   "env": {"TORCHDYNAMO_DISABLE": "1"},
    "weights": {"OpenMOSS-Team/MOSS-SoundEffect-v2.0@517659da401f2702565ddafda9379efc7ccfc6ab": ["*"]},
    "options": {"seconds": 3.0, "steps": 100, "seed": -1, "format": "flac"},
    "limits": {"seconds": [0.5, 30], "steps": [10, 200]},
@@ -275,7 +293,7 @@
    "script": "drama",
    "folder": "fish-speech",
    "before": [
-    "apt-get install -qq -y portaudio19-dev libsox-dev",
+    "apt-get update -qq && apt-get install -qq -y portaudio19-dev libsox-dev",
     "git clone -q https://github.com/fishaudio/fish-speech && git -C fish-speech checkout -q 0f8a12e8a651062fdee9c33a894bdccd3a8513f1",
     "cd fish-speech && uv sync -q --frozen --python 3.12 --extra cu129"
    ],
@@ -332,6 +350,7 @@
    "title": "Pixal3D",
    "license": "MIT, with DINOv3 inside (free, no weapons or military use)",
    "good_at": "Characters and flat or cel-shaded art; follows the picture more closely.",
+   "tips": "fov is how wide the camera saw, in degrees: 20 suits drawings and renders, 50 a photo taken up close with a phone. Lower it if the front comes out too big.",
    "engine": "comfy",
    "graph": "pixal3d.json",
    "inputs": [1, 1],
@@ -347,8 +366,8 @@
     "Comfy-Org/BiRefNet@884af709e9b795d89dafbf97f29c8d6a2386f5c6": ["background_removal/birefnet.safetensors"]
    },
    "fill": {"MODEL": "pixal3d_bf16.safetensors"},
-   "options": {"faces": 20000, "texture": 2048, "detail": 1536, "seed": -1},
-   "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536]}
+   "options": {"faces": 20000, "texture": 2048, "detail": 1536, "fov": 20.0, "seed": -1},
+   "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536], "fov": [10, 70]}
   },
   "mistral-nano": {
    "type": "text",
@@ -357,11 +376,12 @@
    "good_at": "A pile of questions at once: writing, sorting, summing up, pulling facts out.",
    "tips": "Hand in a .jsonl or .csv and every row is a question; any other text file is one question. The prompt goes in front of each. Answers come back in the same order in answers.jsonl. Option schema takes a JSON Schema and makes every answer fit it. It always thinks first, and that counts toward max_tokens.",
    "engine": "script",
-   "script": "vllm",
+   "script": "llm",
    "python": "3.12",
    "before": [
     "curl -sfLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
-    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb"
+    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "LD_LIBRARY_PATH=/usr/local/cuda-13.2/compat python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(\"libcuda.so.1\").cuInit(0))'"
    ],
    "pip": [
     "--torch-backend=cu132",
@@ -388,7 +408,7 @@
    "ask": {"top_p": 1, "min_p": 0.005},
    "at_once": 32,
    "job_max_s": 10800,
-   "options": {"effort": "high", "max_tokens": 8192, "temperature": 1.0, "schema": "", "seed": -1},
+   "options": {"effort": "high", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
    "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
    "choices": {"effort": ["low", "high", "max"]}
   },
@@ -399,11 +419,12 @@
    "good_at": "The same as mistral-nano with a quarter of the download, so quicker for a small pile.",
    "tips": "Files, prompt and answers work as with mistral-nano.",
    "engine": "script",
-   "script": "vllm",
+   "script": "llm",
    "python": "3.12",
    "before": [
     "curl -sfLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
-    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb"
+    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "LD_LIBRARY_PATH=/usr/local/cuda-13.2/compat python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(\"libcuda.so.1\").cuInit(0))'"
    ],
    "pip": [
     "--torch-backend=cu132",
@@ -431,9 +452,39 @@
    "ask": {"top_p": 0.95, "top_k": 64},
    "at_once": 64,
    "job_max_s": 10800,
-   "options": {"effort": "low", "max_tokens": 8192, "temperature": 1.0, "schema": "", "seed": -1},
+   "options": {"effort": "low", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
    "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
    "choices": {"effort": ["low", "medium", "high", "xhigh"]}
+  },
+  "hy-flash": {
+   "type": "text",
+   "title": "Tencent Hy4.1 flash 220B-A12B (4-bit)",
+   "license": "Tencent Hy 1.0: free under $50M yearly revenue",
+   "good_at": "The same as mistral-nano from a model twice the size: slower to load and to write.",
+   "tips": "Files, prompt and answers work as with mistral-nano. effort no_think answers straight away.",
+   "engine": "script",
+   "script": "llm",
+   "python": "3.12",
+   "pip": ["jsonschema==4.26.0"],
+   "before": [
+    "curl -sfL -o llama.tgz https://github.com/ggml-org/llama.cpp/releases/download/b13689/llama-b13689-bin-ubuntu-cuda-12.8-x64.tar.gz",
+    "curl -sfL -o cudart.tgz https://github.com/ggml-org/llama.cpp/releases/download/b13689/cudart-llama-b13689-bin-ubuntu-cuda-12.8-x64.tar.gz",
+    "printf '%s\\n' 'ffa0bc3461b9b395b26bacfe1eae9510725985e4f11042863e1df27ca1d423c0  llama.tgz' '69ce15cf83e070d65208ad14df7edf9944b88873cf4e4c33c43f17541d2dc512  cudart.tgz' | sha256sum -c",
+    "mkdir -p llama && for one in llama cudart; do tar -xzf $one.tgz -C llama --strip-components=1; done"
+   ],
+   "inputs": [0, 100],
+   "needs_prompt": false,
+   "gpus": ["G4"],
+   "vram_gb": 94,
+   "weights": {"Xylolabs/Hy4.1-flash-GGUF@0cfc17175cba0420b0ac29a4e621f0ec1ad2fb29": ["Hy4.1-flash-IQ4_XS-00001-of-00002.gguf", "Hy4.1-flash-IQ4_XS-00002-of-00002.gguf"]},
+   "server": ["{home}/../llama/llama-server", "--model", "{home}/Hy4.1-flash-IQ4_XS-00001-of-00002.gguf", "--alias", "model"],
+   "serve": ["--parallel", "32", "--kv-unified", "--ctx-size", "524288", "--cache-ram", "0"],
+   "ask": {"top_p": 1, "top_k": 0, "min_p": 0},
+   "at_once": 32,
+   "job_max_s": 10800,
+   "options": {"effort": "high", "max_tokens": 32768, "temperature": 0.9, "schema": "", "seed": -1},
+   "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
+   "choices": {"effort": ["no_think", "high"]}
   }
  }
 }

@@ -17,7 +17,7 @@ KINDS = {
 }
 # Memory in GB that a model can really use on each Colab card. A100 is 40 or 80 at random, so plan for 40.
 GPUS = {'G4': 94, 'H100': 79, 'A100': 39, 'L4': 22, 'T4': 15}
-ORDER = ('G4', 'A100', 'L4', 'T4')
+ORDER = ('G4', 'A100', 'L4', 'T4', 'H100')  # H100 last: it costs twice as much an hour as a G4
 REQUIRED = {'type': str, 'title': str, 'license': str, 'engine': str, 'vram_gb': (int, float)}
 
 

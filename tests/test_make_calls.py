@@ -127,8 +127,18 @@ class ChoiceTests(MakeCase):
                 self.submit(options=options)
         self.assertFalse((self.cloud / 'calls.log').exists())
 
+    def test_text_longer_than_the_model_reads_is_refused(self):
+        self.models(pretend={'options': {'lyrics': '', 'seed': 1}, 'longest': 20})
+        self.submit('a song', options={'lyrics': 'la la la'})
+        with self.assertRaisesRegex(ValueError, 'at most 20 characters of prompt and options together, this is 26'):
+            self.submit('a song', options={'lyrics': 'la la la la la la la'})
+
     def test_a_random_seed_is_written_down_so_a_result_can_be_made_again(self):
         self.models(pretend={'options': {'seed': -1}})
+        job = self.submit()
+        self.run_line()
+        said = api.report(self.job(job))
+        self.assertEqual((said['seed'], said['details']), (job['options']['seed'], {'note': 'made it'}))
         seeds = {self.submit()['options']['seed'] for _ in range(5)}
         self.assertEqual(len(seeds), 5)
         self.assertGreaterEqual(min(seeds), 0)

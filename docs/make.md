@@ -31,7 +31,7 @@ The answer always says which model made it, on which GPU, how long it took, how 
 ## What happens to a job
 
 1. It joins the line of its model. Everything in one line shares one machine, so the model loads once.
-2. Fleet asks Colab for the biggest card, then for smaller ones the model fits on. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 3 minutes for 3 hours, then keeps the job for the next `fleet make`.
+2. Fleet asks Colab for the biggest card, then for smaller ones the model fits on. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`.
 3. Files travel through Google's command and are checked on arrival. Nothing in your folder is ever overwritten.
 4. One minute after the last job the machine is shut down, and Fleet checks with Google that it is gone. If Fleet itself dies, the machine gives itself back a few minutes after the work stops, and no machine lives longer than 4 hours.
 
@@ -77,7 +77,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 
 **`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what hangs on it. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
 
-**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment, `before` lists shell commands to run first.
+**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment, `before` lists shell commands to run first. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`hy-flash` runs llama.cpp that way).
 
 ## Settings
 
@@ -86,7 +86,7 @@ In the same private `models.json`, under `settings`:
 | Setting | Default | |
 | --- | --- | --- |
 | `linger_s` | 60 | How long a machine waits for another job before it is shut down |
-| `retry_s`, `give_up_s` | 180, 10800 | How often and how long to ask again when no card is free |
+| `retry_s`, `give_up_s` | 90, 10800 | How often and how long to ask again when no card is free |
 | `machine_max_s` | 14400 | No machine lives longer than this |
 | `cpus` | all | Cores that jobs on this computer may use, like `"8-31"` |
 | `keep_free_gb` | 16 | Memory that jobs on this computer leave alone |

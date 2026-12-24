@@ -29,7 +29,7 @@ def wanted(config, listing=None):
 def listed(repo, revision):
     from huggingface_hub import HfApi
     skip = ('.gitattributes', '.png', '.jpg', '.gif', '.mp4', '.md')
-    return [name for name in HfApi().list_repo_files(repo, revision=revision) if not name.endswith(skip)]
+    return [name for name in HfApi(token=False).list_repo_files(repo, revision=revision) if not name.endswith(skip)]
 
 
 def fetch(worker, models):
@@ -53,7 +53,7 @@ def from_hub(models, repo, revision, path, target):
     os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
     from huggingface_hub import hf_hub_download
     room = models.parent / 'arriving' / repo.replace('/', '--')
-    got = Path(hf_hub_download(repo, path, revision=revision, local_dir=room))
+    got = Path(hf_hub_download(repo, path, revision=revision, local_dir=room, token=False))  # looking for one asks Colab, which only answers a browser
     final = models / target
     final.parent.mkdir(parents=True, exist_ok=True)
     os.replace(got, final)

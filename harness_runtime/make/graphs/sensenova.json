@@ -1,8 +1,8 @@
 {
- "want width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "a if a * b > 0 else 1024", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
- "want height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "b if a * b > 0 else 1024", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
- "make width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a * sqrt(min(max(a * b, 2097152), 4194304) / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
- "make height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(b * sqrt(min(max(a * b, 2097152), 4194304) / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "want width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "a if a * b > 0 else 2048", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "want height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "b if a * b > 0 else 2048", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "make width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a * sqrt(4194304 / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "make height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(b * sqrt(4194304 / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
  "model": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "{{MODEL}}"}},
  "wanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["model", 1], "text": "{{PROMPT}}"}},
  "unwanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["model", 1], "text": ""}},

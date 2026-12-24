@@ -4,6 +4,7 @@ import torch
 from diffusers import AutoModel, Cosmos3DistilledModularPipeline
 from diffusers.utils import export_to_video, load_image
 from modelopt.torch.opt import enable_huggingface_checkpointing
+from PIL import Image
 
 FPS = 24
 SHAPES = {480: ((832, 480), (736, 544), (640, 640), (544, 736), (480, 832)),
@@ -22,9 +23,13 @@ def load(config):
     pipe.to('cuda')
 
 
+def on_white(picture):
+    return Image.alpha_composite(Image.new('RGBA', picture.size, 'white'), picture.convert('RGBA')).convert('RGB')
+
+
 def make(job, files, out):
     want = job['options']
-    picture = load_image(str(files[0]))
+    picture = load_image(str(files[0]), convert_method=on_white)
     width, height = min(SHAPES[want['size']], key=lambda shape: abs(shape[0] / shape[1] - picture.width / picture.height))
     clip = pipe(prompt=job['prompt'], image=picture, num_frames=round(want['seconds'] * FPS / 4) * 4 + 1, width=width, height=height, fps=FPS,
                 generator=torch.Generator('cuda').manual_seed(want['seed']), output='videos')

@@ -91,8 +91,14 @@ class FallbackTests(MakeCase):
         self.plan(G4='busy', A100='ok', L4='ok')
         job = self.submit()
         self.run_line()
-        self.assertEqual({c[c.index('--gpu') + 1] for c in self.calls('new')}, {'G4'})
+        self.assertEqual({c[c.index('--gpu') + 1] for c in self.calls('new')}, {'G4', 'H100'})
         self.assertEqual(self.job(job)['state'], 'waiting')
+
+    def test_the_dearest_card_is_asked_for_last(self):
+        self.plan(H100='ok')
+        job = self.submit()
+        self.run_line()
+        self.assertEqual(self.job(job)['how'], 'G4: none free. A100: none free. L4: none free. So it ran on H100.')
 
     def test_a_card_smaller_than_its_name_is_given_back(self):
         self.models(pretend={'vram_gb': 60, 'gpus': ['A100']})
@@ -124,6 +130,41 @@ class FallbackTests(MakeCase):
         self.plan(G4='ok')
         self.run_line()
         self.assertEqual(self.job(job)['state'], 'done')
+
+    def test_asking_after_a_job_wakes_a_line_that_gave_up(self):
+        self.plan()
+        job = self.submit()
+        self.run_line()
+        self.assertIn('Stopped asking for now', self.job(job)['note'])
+        self.plan(G4='ok')
+        with mock.patch.object(api, 'start_runner') as start:
+            for _ in range(3):
+                api.wait(self.root, job['id'], 0)
+            start.assert_called_once_with(self.root, 'pretend')
+        self.run_line()
+        self.assertEqual(api.wait(self.root, job['id'], 0)['state'], 'done')
+
+    def test_lines_share_one_answer_about_a_card_that_is_taken(self):
+        self.models({'retry_s': 30, 'give_up_s': 0}, pretend={}, other={})
+        self.plan()
+        for model in ('pretend', 'other'):
+            job = self.submit(model=model)
+            self.run_line(model)
+            self.assertIn('G4: none free. A100: none free. L4: none free. H100: none free.', self.job(job)['note'])
+        self.assertEqual([c[c.index('--gpu') + 1] for c in self.calls('new')], ['G4', 'A100', 'L4', 'H100'])
+
+    def test_a_second_runner_leaves_when_one_has_the_line(self):
+        self.models({'retry_s': 2, 'give_up_s': 1}, pretend={'gpus': ['G4']})
+        self.plan()
+        self.submit()
+        first = threading.Thread(target=self.run_line)
+        first.start()
+        self.addCleanup(first.join)
+        while not Store(self.root).is_open('pretend'):
+            time.sleep(0.01)
+        began = time.time()
+        self.run_line()
+        self.assertLess(time.time() - began, 1)
 
     def test_a_missing_sign_in_is_said_in_words_the_owner_can_act_on(self):
         self.plan(signed_in=False)
