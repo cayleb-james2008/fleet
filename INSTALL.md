@@ -90,7 +90,7 @@ If you keep an existing `opencode.json` or `opencode.jsonc`, add the printed `mc
 
 ### Claude Desktop (Chat & Cowork)
 
-`scripts/install.py` adds the `fleet` stdio MCP entry (`harness.py mcp`) to your `claude_desktop_config.json` without touching existing servers. Restart Claude Desktop to expose `harness_context`, `lessons_list`, `lessons_record`, `memory_*`, `library_*`, and `research_*`.
+`scripts/install.py` adds the `fleet` stdio MCP entry (`harness.py mcp`) to your `claude_desktop_config.json` without touching existing servers. Restart Claude Desktop to expose `harness_context`, `lessons_list`, `lessons_record`, `memory_*`, `library_*`, `research_*`, and `make`.
 
 ---
 

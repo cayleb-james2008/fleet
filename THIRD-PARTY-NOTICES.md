@@ -28,6 +28,7 @@ This package includes or adapts the following work. Versions and copy commands f
 - cursor-team-kit (`cursor/plugins`, commit `2b8ae2ee306f823d54879d3da7f8496b73c31d5d`), Copyright (c) 2026 Cursor: `deslop` and `thermo-nuclear-code-quality-review` (1k-line file sprawl, code-judo simplification, anti-spaghetti rubric) condensed in `verification-environment.md`, `agents/verifier.md`, and `scripts/env_audit.py`
 - `mattpocock/skills`, commit `de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e`, Copyright (c) Matt Pocock: deep-module seams / deletion test and frontier grilling condensed in `verification-environment.md` and `agents/architect.md`
 - `jakubkrehel/skills`, commit `db4bc36c5ad3689c880b638a9d97aefee2ce25d4`, Copyright (c) 2026 Jakub Krehel: Better Interface escalation triggers and cheapest-fix ladder condensed in `skills/house-frontend/references/design-quad.md`
+- `Comfy-Org/workflow_templates` 0.11.145, Copyright (c) 2023-present Comfy Org: the workflows in `harness_runtime/make/graphs/` follow its published ones, cut down and turned into templates
 - shadcn registry default files copied into the starter: their licence was not read when they were copied
 
 For the MIT-licensed work above:
