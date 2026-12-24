@@ -108,15 +108,27 @@ python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
 | `house-frontend` | Application UI stack, tokens, and responsive render verification |
 | `ultra-design` | Marketing, portfolio, and landing-page design and replay gates |
 | `repository-stewardship` | Repo hygiene, trending-repo presentation default, CI hardening, releases |
-| `media-production` | Motion graphics, recordings, and frame-level output inspection |
+| `media-production` | Pictures, clips, sound, voices and 3D through `fleet make`; motion graphics, recordings, and frame-level output inspection |
 
 ### Hooks, CLI, and MCP tools
 
 - **Lifecycle hooks & GUI:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `opencode-plugin/` (OpenCode server hooks, native Fleet side panel, model plan usage pill, and in-app OpenCode updater) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop`.
-- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet audit [PATH] [--json]`, `fleet lessons [add|again|promote --level|drop]`, `fleet ratchet [measure|scout|run|compare|try]`, `fleet ref [add|list]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet ui`.
+- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet audit [PATH] [--json]`, `fleet lessons [add|again|promote --level|drop]`, `fleet ratchet [measure|scout|run|compare|try]`, `fleet ref [add|list]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet library`, `fleet memory`, `fleet make`, `fleet ui`.
 - **`fleet ref add URL --words "<the owner's message>" --meaning "<what he wants>"`:** saves a video or link the owner sends as one note in the vault's `references/` folder, with his words quoted exactly and what he means; the same link sent again adds his new words to the same note.
 - **Verification map:** Fleet ships its own maintained user-POV verification map in [`docs/verification/features/`](docs/verification/features/README.md).
-- **MCP (`harness.py mcp`):** Exposes `harness_context`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `library_*`, and `research_*` over stdio for Claude Desktop and CLI harnesses.
+- **MCP (`harness.py mcp`):** Exposes `harness_context`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `library_*`, `research_*`, and `make` over stdio for Claude Desktop and CLI harnesses.
+
+## Make things on Google Colab
+
+`fleet make`, and the MCP tool `make`, turn a sentence into a picture, a video, music, a sound effect, a voice line, a 3D model or a file of LLM answers. The work runs with open models on a GPU in your own Google Colab account, and the files land in the folder you name.
+
+```bash
+fleet make signin                                                    # once
+fleet make picture "a clay fox, studio light" --out art/
+fleet make 3d --in fox.png --out models/
+```
+
+Jobs of one kind share one machine, so a model loads once; the machine is shut down a minute after the last job. If the big card is not free, Fleet tries smaller ones the model fits on, then the next best model or this computer, and otherwise keeps the job in line. Each result says which model and GPU made it, how long it took and how many compute units it used. A new model is one entry in a JSON file: see [docs/make.md](docs/make.md).
 
 ## Architecture & Security
 

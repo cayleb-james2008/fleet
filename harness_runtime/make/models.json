@@ -1,0 +1,602 @@
+{
+ "defaults": {
+  "picture": ["qwen-edit", "flux3"],
+  "video": ["ltx"],
+  "music": ["stable-audio-music", "minimax-music", "ace-music"],
+  "sound": ["stable-audio-sound", "moss-sound"],
+  "voice": ["drama", "phonon"],
+  "3d": ["trellis"],
+  "text": ["mistral-nano", "glimmer", "qwen4"]
+ },
+ "models": {
+  "qwen-edit": {
+   "type": "picture",
+   "title": "Qwen-Image-Edit-2511 with the DyRef multi-reference LoRA",
+   "license": "Apache-2.0",
+   "good_at": "Editing a picture, or redrawing the subject of picture 1 in the style of picture 2.",
+   "tips": "Call the inputs picture 1, picture 2 and picture 3 in the prompt, and say what must stay the same. Width and height 0 follow picture 1.",
+   "engine": "comfy",
+   "graph": "qwen-edit.json",
+   "inputs": [1, 3],
+   "vram_gb": 62,
+   "weights": {
+    "Comfy-Org/Qwen-Image-Edit_ComfyUI@f68ace85e60b4a02a323e394253731947657b7d2": ["split_files/diffusion_models/qwen_image_edit_2511_bf16.safetensors"],
+    "Comfy-Org/Qwen-Image_ComfyUI@1f12b17be14c89b026c51a91d67c32f84bb047bc": ["split_files/text_encoders/qwen_2.5_vl_7b.safetensors", "split_files/vae/qwen_image_vae.safetensors"],
+    "Weistrass/Qwen-Image-Edit-2511-DyRef@52b5212128a4d7fe45cc9fd8642fa607e13efffa": ["qwen2511-gdpo-rank64-add2k5-6ref-csd-flat_sig0.65-gamma2/epoch-30.safetensors => loras/dyref.safetensors"]
+   },
+   "fill": {"MODEL": "qwen_image_edit_2511_bf16.safetensors", "READER": "qwen_2.5_vl_7b.safetensors", "LORA": "dyref.safetensors"},
+   "lighter": [{
+    "vram_gb": 20,
+    "weights": {
+     "Comfy-Org/Qwen-Image-Edit_ComfyUI@f68ace85e60b4a02a323e394253731947657b7d2": ["split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"],
+     "Comfy-Org/Qwen-Image_ComfyUI@1f12b17be14c89b026c51a91d67c32f84bb047bc": ["split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", "split_files/vae/qwen_image_vae.safetensors"],
+     "Weistrass/Qwen-Image-Edit-2511-DyRef@52b5212128a4d7fe45cc9fd8642fa607e13efffa": ["qwen2511-gdpo-rank64-add2k5-6ref-csd-flat_sig0.65-gamma2/epoch-30.safetensors => loras/dyref.safetensors"]
+    },
+    "fill": {"MODEL": "qwen_image_edit_2511_fp8mixed.safetensors", "READER": "qwen_2.5_vl_7b_fp8_scaled.safetensors"}
+   }],
+   "options": {"width": 0, "height": 0, "seed": -1, "steps": 30, "guidance": 4.0, "lora_strength": 1.0},
+   "limits": {"width": [0, 1536], "height": [0, 1536], "steps": [4, 60]}
+  },
+  "flux3": {
+   "type": "picture",
+   "title": "FLUX 3 Image Klein",
+   "license": "FLUX Kommunity: free commercial use under $5M yearly revenue; look at outputs before release",
+   "accept": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy",
+   "good_at": "A new picture from words, or an edit with up to four pictures.",
+   "tips": "Describe subject, style, light and framing. A writer model fills in the prompt first; rewrite=false uses your words as they are. Width and height 0 follow picture 1, or 1024x1024 without one.",
+   "engine": "comfy",
+   "before": ["sed -i 's/return torch.bfloat16 if comfy.model_management.should_use_bf16(device) else torch.float32$/return torch.bfloat16/' comfy/text_encoders/llama.py"],
+   "graph": {"0": "flux3.json", "1": "flux3-edit.json", "2": "flux3-edit.json", "3": "flux3-edit.json", "4": "flux3-edit.json"},
+   "inputs": [0, 4],
+   "vram_gb": 38,
+   "weights": {
+    "ml-resources/flux-3-image-klein-comfy@3ba0f7064cbb1666a71e2820d3cc5c2273bb6cd0": [
+     "diffusion_models/flux3-image-klein-bf16.safetensors",
+     "text_encoders/qwen3vl_4b_bf16.safetensors",
+     "text_encoders/qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors",
+     "vae/flux2-vae.safetensors"
+    ]
+   },
+   "fill": {"MODEL": "flux3-image-klein-bf16.safetensors", "READER": "qwen3vl_4b_bf16.safetensors", "WRITER": "qwen3.5_9b_flux3_prompt_upsampler_bf16.safetensors"},
+   "lighter": [{
+    "vram_gb": 14,
+    "weights": {
+     "ml-resources/flux-3-image-klein-comfy@3ba0f7064cbb1666a71e2820d3cc5c2273bb6cd0": [
+      "diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+      "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+      "text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors",
+      "vae/flux2-vae.safetensors"
+     ]
+    },
+    "fill": {"MODEL": "flux3-image-klein-int8-convrot.safetensors", "READER": "qwen3vl_4b_int8_convrot.safetensors", "WRITER": "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors"}
+   }],
+   "options": {"width": 0, "height": 0, "seed": -1, "steps": 16, "rewrite": true},
+   "limits": {"width": [0, 2048], "height": [0, 2048], "steps": [4, 50]}
+  },
+  "sensenova": {
+   "type": "picture",
+   "title": "SenseNova U1.6 8B",
+   "license": "Apache-2.0",
+   "good_at": "A new picture from words, or an edit with up to three pictures.",
+   "tips": "Nothing fills in a short prompt here: write out subject, setting, style, light and framing.",
+   "engine": "comfy",
+   "graph": {"0": "sensenova.json", "1": "sensenova-edit.json", "2": "sensenova-edit.json", "3": "sensenova-edit.json"},
+   "inputs": [0, 3],
+   "vram_gb": 38,
+   "weights": {"Comfy-Org/SenseNova-U1@a1cfc9a585245692f6c258bda2488f4b492729e8": ["checkpoints/sensenova_u1.6_8b_mot_bf16.safetensors"]},
+   "fill": {"MODEL": "sensenova_u1.6_8b_mot_bf16.safetensors"},
+   "lighter": [{
+    "vram_gb": 20,
+    "weights": {"Comfy-Org/SenseNova-U1@a1cfc9a585245692f6c258bda2488f4b492729e8": ["checkpoints/sensenova_u1.6_8b_mot_int8_convrot.safetensors"]},
+    "fill": {"MODEL": "sensenova_u1.6_8b_mot_int8_convrot.safetensors"}
+   }],
+   "options": {"width": 0, "height": 0, "seed": -1, "steps": 50, "guidance": 4.0},
+   "limits": {"width": [0, 2048], "height": [0, 2048], "steps": [4, 60]}
+  },
+  "klein": {
+   "type": "picture",
+   "title": "FLUX.2 klein 4B",
+   "license": "Apache-2.0",
+   "engine": "comfy",
+   "graph": {"0": "klein.json", "1": "klein-edit.json", "2": "klein-edit.json", "3": "klein-edit.json", "4": "klein-edit.json"},
+   "inputs": [0, 4],
+   "vram_gb": 14,
+   "weights": {
+    "Comfy-Org/flux2-klein@5b3abca5c0dc1ecd4eaf3340868d09063fc1c965": ["split_files/diffusion_models/flux-2-klein-4b.safetensors", "split_files/text_encoders/qwen_3_4b.safetensors", "split_files/vae/flux2-vae.safetensors"]
+   },
+   "fill": {"MODEL": "flux-2-klein-4b.safetensors", "READER": "qwen_3_4b.safetensors"},
+   "options": {"width": 0, "height": 0, "seed": -1, "steps": 4},
+   "limits": {"width": [0, 2048], "height": [0, 2048], "steps": [4, 50]}
+  },
+  "ming": {
+   "type": "picture",
+   "title": "Ming Image 0.2 Design",
+   "license": "MIT",
+   "engine": "comfy",
+   "graph": "ming.json",
+   "inputs": [0, 0],
+   "vram_gb": 30,
+   "weights": {
+    "Comfy-Org/Ming-Image@6d403d8d73dcad7de33d60c856ceeb1e6a90e591": ["diffusion_models/ming_image_0.2_design_bf16.safetensors", "text_encoders/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "vae/ming_image_vae_bf16.safetensors"],
+    "Comfy-Org/Qwen3.8-27B@a5cd28c6adbf5e84d2367db27ce7ca8ba136b003": ["text_encoders/qwen3.8_27b_w4a8.safetensors"]
+   },
+   "fill": {"MODEL": "ming_image_0.2_design_bf16.safetensors", "READER": "ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "WRITER": "qwen3.8_27b_w4a8.safetensors"},
+   "lighter": [{
+    "vram_gb": 20,
+    "weights": {
+     "Comfy-Org/Ming-Image@6d403d8d73dcad7de33d60c856ceeb1e6a90e591": ["diffusion_models/ming_image_0.2_design_int8_convrot.safetensors", "text_encoders/ming_image_0.2_ling_mini_2.0_w4a8.safetensors", "vae/ming_image_vae_bf16.safetensors"],
+     "Comfy-Org/Qwen3.8-27B@a5cd28c6adbf5e84d2367db27ce7ca8ba136b003": ["text_encoders/qwen3.8_27b_w4a8.safetensors"]
+    },
+    "fill": {"MODEL": "ming_image_0.2_design_int8_convrot.safetensors", "READER": "ming_image_0.2_ling_mini_2.0_w4a8.safetensors"}
+   }],
+   "options": {"width": 0, "height": 0, "seed": -1, "steps": 12, "rewrite": true},
+   "limits": {"width": [0, 2560], "height": [0, 2560], "steps": [4, 50]}
+  },
+  "ltx": {
+   "type": "video",
+   "title": "LTX-2.5",
+   "license": "LTX-2 Community: free under $10M yearly revenue; say that content is AI-made",
+   "accept": "https://huggingface.co/Lightricks/LTX-2.5",
+   "good_at": "A clip with sound from words, from a first frame, or between a first and a last frame.",
+   "tips": "Describe the motion, the camera and the sound in order. Width and height 0 follow the first frame, or 1280x704 without one.",
+   "engine": "comfy",
+   "graph": {"0": "ltx-0.json", "1": "ltx-1.json", "2": "ltx-2.json"},
+   "inputs": [0, 2],
+   "vram_gb": 80,
+   "weights": {
+    "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
+     "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+     "vae/ltx-2.5-audio-vae-bf16.safetensors",
+     "vae/ltx-2.5-video-vae-bf16.safetensors"
+    ],
+    "unsloth/LTX-2.5-GGUF@ac3c540c6025903784336e99b2dc179385c4c3b7": ["text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"]
+   },
+   "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-bf16.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"},
+   "lighter": [{
+    "vram_gb": 20,
+    "weights": {
+     "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
+      "diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+      "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+      "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "vae/ltx-2.5-audio-vae-bf16.safetensors",
+      "vae/ltx-2.5-video-vae-bf16.safetensors"
+     ]
+    },
+    "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"}
+   }, {
+    "vram_gb": 14,
+    "at_most": {"seconds": 5},
+    "weights": {
+     "Winnougan/ltx-2.5-w4a8-convrot-int4-convrot-Winnougan-Blessing@d27e4b9248e93b982f5c92e713a8f5cbdde76a45": [
+      "diffusion_models/ltx-2.5-22b-distilled-transformer-w4a8_convrot.safetensors",
+      "text_encoders/gemma4-12b-with-proj-ltx-2.5-w4a8_convrot.safetensors"
+     ],
+     "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
+      "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+      "vae/ltx-2.5-audio-vae-bf16.safetensors",
+      "vae/ltx-2.5-video-vae-conv-bf16.safetensors => vae/ltx-2.5-video-vae-bf16.safetensors"
+     ]
+    },
+    "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-w4a8_convrot.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-w4a8_convrot.safetensors"}
+   }],
+   "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1},
+   "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
+  },
+  "ltx-fine": {
+   "type": "video",
+   "title": "LTX-2.5, its makers' production settings",
+   "license": "LTX-2 Community: free under $10M yearly revenue; say that content is AI-made",
+   "accept": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+   "good_at": "The same clips as ltx with finer detail, in about twice the time.",
+   "tips": "Describe the motion, the camera and the sound in order. Width and height 0 follow the first frame, or 1280x704 without one.",
+   "engine": "comfy",
+   "graph": {"0": "ltx-fine-0.json", "1": "ltx-fine-1.json"},
+   "inputs": [0, 1],
+   "vram_gb": 80,
+   "weights": {
+    "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
+     "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+     "vae/ltx-2.5-audio-vae-bf16.safetensors",
+     "vae/ltx-2.5-video-vae-bf16.safetensors"
+    ],
+    "unsloth/LTX-2.5-GGUF@ac3c540c6025903784336e99b2dc179385c4c3b7": ["text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"],
+    "https://www.modelscope.cn/models/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler/resolve/d6ef28ae7693a5686755fca60c9f989f973ee23e": [
+     "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors => loras/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
+    ]
+   },
+   "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-bf16.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"},
+   "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1},
+   "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
+  },
+  "cosmos": {
+   "type": "video",
+   "title": "Cosmos 3 Super Image2Video 4-Step",
+   "license": "OpenMDW 1.1: free for any use",
+   "good_at": "A silent clip from a first frame.",
+   "tips": "Describe what is seen, then the motion from beginning to end in one shot. Size 480 is what NVIDIA advises; the shape follows the picture.",
+   "engine": "script",
+   "script": "cosmos",
+   "python": "3.12",
+   "pip": ["--torch-backend=cu128", "torch==2.11.0", "torchvision==0.26.0", "diffusers==0.43.0", "nvidia-modelopt==0.44.0", "transformers==5.5.4", "accelerate", "imageio", "imageio-ffmpeg", "av"],
+   "inputs": [1, 1],
+   "vram_gb": 80,
+   "weights": {"nvidia/Cosmos3-Super-Image2Video-4Step@e9def4306d3394f9dad8da1ab1108e33ff25a778": ["*"]},
+   "options": {"seconds": 5.0, "size": 480, "seed": -1},
+   "limits": {"seconds": [1, 16]},
+   "choices": {"size": [480, 720]}
+  },
+  "stable-audio-music": {
+   "type": "music",
+   "title": "Stable Audio 3 Medium",
+   "license": "Stability Community: free under $1M yearly revenue, after registering",
+   "accept": "https://stability.ai/community-license",
+   "good_at": "Instrumentals and background music. It cannot sing.",
+   "tips": "Name genre, mood, instruments and BPM. Your words are used as they are: nothing fills in a short prompt. Strongest between 60 and 190 seconds.",
+   "engine": "comfy",
+   "graph": "stable-audio.json",
+   "vram_gb": 12,
+   "weights": {"Comfy-Org/stable-audio-3@75aad8836271cb5a5123fb58304fae5d3bb4b0f9": ["checkpoints/stable_audio_3_medium.safetensors", "text_encoders/t5gemma_b_b_ul2.safetensors"]},
+   "fill": {"KIND": "TrackType: Music, VocalType: Instrumental", "QUALITY": "V0"},
+   "options": {"seconds": 90.0, "seed": -1, "format": "mp3"},
+   "limits": {"seconds": [1, 380]},
+   "choices": {"format": ["mp3", "flac"]}
+  },
+  "minimax-music": {
+   "type": "music",
+   "title": "MiniMax Music 3",
+   "license": "MiniMax-Music3 Community: free under $20M yearly revenue; show the name MiniMax-Music3 in the product and say that the music is AI-made",
+   "good_at": "Songs with singing. Used when you give lyrics.",
+   "tips": "Write the prompt in three parts: the style with BPM and key, the voice, then the arrangement. Mark the lyrics with [Verse], [Chorus], [Bridge] and [Outro]. It may end before the given seconds.",
+   "engine": "comfy",
+   "graph": "minimax-music.json",
+   "vram_gb": 28,
+   "weights": {
+    "Comfy-Org/MiniMax-Music-3@9e364ccd290a401561091fb441ed19cd7de92550": ["diffusion_models/minimax_music3_dit_fp16.safetensors", "text_encoders/minimax_music3_text_encoder_pruned_bf16.safetensors", "vae/minimax_music3_dav.safetensors"]
+   },
+   "fill": {"MODEL": "minimax_music3_dit_fp16.safetensors", "READER": "minimax_music3_text_encoder_pruned_bf16.safetensors", "QUALITY": "V0"},
+   "lighter": [{
+    "vram_gb": 14,
+    "weights": {
+     "Comfy-Org/MiniMax-Music-3@9e364ccd290a401561091fb441ed19cd7de92550": [
+      "diffusion_models/minimax_music3_dit_int8_convrot.safetensors",
+      "text_encoders/minimax_music3_text_encoder_pruned_int8_convrot.safetensors",
+      "vae/minimax_music3_dav.safetensors"
+     ]
+    },
+    "fill": {"MODEL": "minimax_music3_dit_int8_convrot.safetensors", "READER": "minimax_music3_text_encoder_pruned_int8_convrot.safetensors"}
+   }],
+   "options": {"lyrics": "[Instrumental]", "seconds": 120.0, "seed": -1, "format": "mp3"},
+   "limits": {"seconds": [10, 300]},
+   "choices": {"format": ["mp3", "flac"]}
+  },
+  "ace-music": {
+   "type": "music",
+   "title": "ACE Music V1 Flash",
+   "license": "ACE Music community: free under $500k yearly revenue",
+   "good_at": "Songs with singing. Used when you give lyrics.",
+   "tips": "The prompt describes style, voice, instruments and BPM. Put section names in the lyrics, like [Verse] and [Chorus].",
+   "longest": 4000,
+   "engine": "comfy",
+   "graph": "ace-music.json",
+   "vram_gb": 12,
+   "weights": {"Comfy-Org/ACE-Music-V1-Flash@1979a25ee34ef091fe5db38db08f4d6ad0649d0f": ["checkpoints/ace_music_v1_flash_int8_convrot.safetensors"]},
+   "fill": {"MODEL": "ace_music_v1_flash_int8_convrot.safetensors", "QUALITY": "V0"},
+   "options": {"lyrics": "", "seconds": 120.0, "seed": -1, "format": "mp3"},
+   "limits": {"seconds": [10, 600]},
+   "choices": {"format": ["mp3", "flac"]}
+  },
+  "stable-audio-sound": {
+   "type": "sound",
+   "title": "Stable Audio 3 Medium",
+   "license": "Stability Community: free under $1M yearly revenue, after registering",
+   "accept": "https://stability.ai/community-license",
+   "good_at": "Short effects, loops and ambience.",
+   "tips": "Name the object, the action, the space and how it ends, like: heavy wooden door slams shut, stone hall, fast decay. Your words are used as they are: nothing fills in a short prompt.",
+   "engine": "comfy",
+   "graph": "stable-audio.json",
+   "vram_gb": 12,
+   "weights": {"Comfy-Org/stable-audio-3@75aad8836271cb5a5123fb58304fae5d3bb4b0f9": ["checkpoints/stable_audio_3_medium.safetensors", "text_encoders/t5gemma_b_b_ul2.safetensors"]},
+   "fill": {"KIND": "TrackType: SFX", "QUALITY": "V0"},
+   "options": {"seconds": 3.0, "seed": -1, "format": "flac"},
+   "limits": {"seconds": [0.2, 120]},
+   "choices": {"format": ["mp3", "flac"]}
+  },
+  "moss-sound": {
+   "type": "sound",
+   "title": "MOSS-SoundEffect v2",
+   "license": "Apache-2.0",
+   "good_at": "Single effects up to 30 seconds, with the simplest license.",
+   "engine": "script",
+   "script": "moss",
+   "python": "3.12",
+   "pip": [
+    "--torch-backend=cu128",
+    "torch==2.9.0",
+    "torchaudio==2.9.0",
+    "moss-soundeffect-v2 @ git+https://github.com/OpenMOSS/MOSS-TTS@6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0#subdirectory=moss_soundeffect_v2"
+   ],
+   "vram_gb": 17,
+   "env": {"TORCHDYNAMO_DISABLE": "1"},
+   "weights": {"OpenMOSS-Team/MOSS-SoundEffect-v2.0@517659da401f2702565ddafda9379efc7ccfc6ab": ["*"]},
+   "options": {"seconds": 3.0, "steps": 100, "seed": -1, "format": "flac"},
+   "limits": {"seconds": [0.5, 30], "steps": [10, 200]},
+   "choices": {"format": ["flac", "mp3", "wav"]}
+  },
+  "drama": {
+   "type": "voice",
+   "title": "Fish Audio Drama 3",
+   "license": "Fish Audio Community: free under $500k yearly revenue; credit \"Built with Fish Audio\"; no real person's voice without consent",
+   "good_at": "Acted lines, in a voice it invents from your description or in the voice of a clip.",
+   "tips": "Each line of the prompt becomes its own sound file. Put the delivery in square brackets inside the line, like: Stand back, [shouting] it is going to blow! Option voice describes the speaker. The invented voice comes back as a clip of its own: hand that clip in with later lines to keep the voice. For a conversation, hand in one clip per speaker and write <|speaker:0|> and <|speaker:1|> on one line.",
+   "engine": "script",
+   "script": "drama",
+   "folder": "fish-speech",
+   "before": [
+    "apt-get update -qq && apt-get install -qq -y portaudio19-dev libsox-dev",
+    "git clone -q https://github.com/fishaudio/fish-speech && git -C fish-speech checkout -q 0f8a12e8a651062fdee9c33a894bdccd3a8513f1",
+    "cd fish-speech && uv sync -q --frozen --python 3.12 --extra cu129"
+   ],
+   "python_path": "fish-speech/.venv/bin/python",
+   "inputs": [0, 8],
+   "vram_gb": 60,
+   "weights": {
+    "fishaudio/drama-3@9718202c34c295af2c12a665b715f2669797a2c3": ["* => drama"],
+    "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign@5ecdb67327fd37bb2e042aab12ff7391903235d3": ["* => design"],
+    "openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9": ["* => ears"]
+   },
+   "lighter": [{
+    "vram_gb": 14,
+    "folder": "drama-small",
+    "before": ["git clone -q https://github.com/pentaCoxian/ComfyUI-drama3-small drama-small && git -C drama-small checkout -q c7137d2c26333ba6aa12aeabb4fddfbf8e6a6e73"],
+    "python_path": "",
+    "python": "3.12",
+    "pip": ["--torch-backend=cu130", "torch==2.14.1", "numpy==2.5.5", "scipy==1.18.1", "tokenizers==0.22.2", "soundfile==0.14.0", "transformers==5.5.4"],
+    "weights": {
+     "pentacoxian-dev/drama3-small-GGUF@4a3078e885344bb9b24d511cec389d2726854d15": ["drama3-small-IQ3_XXS.gguf"],
+     "openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9": ["* => ears"]
+    }
+   }],
+   "options": {"voice": "a warm, clear American storyteller in their forties", "format": "wav", "seed": -1},
+   "choices": {"format": ["wav", "flac", "mp3"]}
+  },
+  "phonon": {
+   "type": "voice",
+   "title": "Phonon 31M",
+   "license": "Apache-2.0",
+   "good_at": "Plain, clean lines in a ready voice, free, on this computer. It cannot act.",
+   "tips": "Each line of the prompt becomes its own sound file. Option speaker names a ready voice: Easton, Captain Silas Blackwater, Grub the Ogre, Fairy Godmother and more at huggingface.co/gradium/phonon-voices. Cues in brackets are left out.",
+   "engine": "script",
+   "script": "phonon",
+   "python": "3.12",
+   "pip": ["ptts==0.10.1"],
+   "model": "hf://gradium/phonon-31m-en@a924866d9e6e2ad91fc3c797d3ef28587f021026",
+   "voices": "hf://gradium/phonon-voices@6eb682034a8b7ddf8b0cc14664975b93f1bcb403",
+   "gpus": [],
+   "vram_gb": 0,
+   "local": {"ram_gb": 3},
+   "options": {"speaker": "Easton"}
+  },
+  "trellis": {
+   "type": "3d",
+   "title": "TRELLIS.2 4B",
+   "license": "MIT, with DINOv3 inside (free, no weapons or military use)",
+   "good_at": "Props and shaded renders.",
+   "tips": "Give one clear picture of a single object, a little from above. For a flat or cel-shaded character use model pixal3d.",
+   "engine": "comfy",
+   "graph": "trellis.json",
+   "inputs": [1, 1],
+   "needs_prompt": false,
+   "vram_gb": 24,
+   "weights": {
+    "Comfy-Org/TRELLIS.2@430a9d09b2416687018c8fe8edced2ad4858a439": ["diffusion_models/trellis_2_bf16.safetensors", "vae/trellis_2_shape_vae_bf16.safetensors", "vae/trellis_2_texture_vae_bf16.safetensors"],
+    "Comfy-Org/Pixal3D@18e1dedea2294d98e81a74897e6e760fb268ac07": ["clip_vision/dino_v3_L_naf_fp32.safetensors"],
+    "Comfy-Org/BiRefNet@884af709e9b795d89dafbf97f29c8d6a2386f5c6": ["background_removal/birefnet.safetensors"]
+   },
+   "fill": {"MODEL": "trellis_2_bf16.safetensors"},
+   "lighter": [{"vram_gb": 20, "at_most": {"detail": 1024}}, {"vram_gb": 14, "graph": "trellis-512.json", "at_most": {"detail": 512}}],
+   "options": {"faces": 20000, "texture": 2048, "detail": 1536, "seed": -1},
+   "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536]}
+  },
+  "pixal3d": {
+   "type": "3d",
+   "title": "Pixal3D",
+   "license": "MIT, with DINOv3 inside (free, no weapons or military use)",
+   "good_at": "Characters and flat or cel-shaded art; follows the picture more closely.",
+   "tips": "fov is how wide the camera saw, in degrees: 20 suits drawings and renders, 50 a photo taken up close with a phone. Lower it if the front comes out too big.",
+   "engine": "comfy",
+   "graph": "pixal3d.json",
+   "inputs": [1, 1],
+   "needs_prompt": false,
+   "vram_gb": 24,
+   "weights": {
+    "Comfy-Org/Pixal3D@18e1dedea2294d98e81a74897e6e760fb268ac07": [
+     "diffusion_models/pixal3d_bf16.safetensors",
+     "clip_vision/dino_v3_L_naf_fp32.safetensors",
+     "vae/trellis_2_shape_vae_bf16.safetensors",
+     "vae/trellis_2_texture_vae_bf16.safetensors"
+    ],
+    "Comfy-Org/BiRefNet@884af709e9b795d89dafbf97f29c8d6a2386f5c6": ["background_removal/birefnet.safetensors"]
+   },
+   "fill": {"MODEL": "pixal3d_bf16.safetensors"},
+   "lighter": [{"vram_gb": 20, "at_most": {"detail": 1024}}, {"vram_gb": 14, "graph": "pixal3d-512.json", "at_most": {"detail": 512}}],
+   "options": {"faces": 20000, "texture": 2048, "detail": 1536, "fov": 20.0, "seed": -1},
+   "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536], "fov": [10, 70]}
+  },
+  "mistral-nano": {
+   "type": "text",
+   "title": "Mistral 5 Nano 95B-A7B (preview)",
+   "license": "Mistral 5 Ecosystem: free under $1B yearly revenue",
+   "good_at": "A pile of questions at once: writing, sorting, summing up, pulling facts out.",
+   "tips": "Hand in a .jsonl or .csv and every row is a question; any other text file is one question. The prompt goes in front of each. Answers come back in the same order in answers.jsonl. Option schema takes a JSON Schema and makes every answer fit it. It always thinks first, and that counts toward max_tokens.",
+   "engine": "script",
+   "script": "llm",
+   "python": "3.12",
+   "before": [
+    "curl -sfLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "LD_LIBRARY_PATH=/usr/local/cuda-13.2/compat python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(\"libcuda.so.1\").cuInit(0))'"
+   ],
+   "pip": [
+    "--torch-backend=cu132",
+    "vllm @ https://wheels.vllm.ai/3f73d2829b07cc3b479f58c377bcea1153d9e090/vllm-0.36.0rc1.dev801%2Bg3f73d2829-cp311-abi3-manylinux_2_28_x86_64.whl"
+   ],
+   "env": {"LD_LIBRARY_PATH": "/usr/local/cuda-13.2/compat:$LD_LIBRARY_PATH"},
+   "inputs": [0, 100],
+   "needs_prompt": false,
+   "vram_gb": 80,
+   "weights": {"mistralai/NemoChonk-Nano-95B-A7B-Preview@001e8a39c5a0559a4da5683056bcc5547f0a2a18": ["*"]},
+   "serve": [
+    "--tokenizer-mode",
+    "mistral",
+    "--config-format",
+    "mistral",
+    "--reasoning-parser",
+    "mistral",
+    "--language-model-only",
+    "--max-num-seqs",
+    "32",
+    "--speculative-config",
+    "{\"method\":\"mtp\",\"num_speculative_tokens\":3}"
+   ],
+   "ask": {"top_p": 1, "min_p": 0.005},
+   "at_once": 32,
+   "job_max_s": 10800,
+   "options": {"effort": "high", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
+   "json": ["schema"],
+   "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
+   "choices": {"effort": ["low", "high", "max"]}
+  },
+  "glimmer": {
+   "type": "text",
+   "title": "Muse Glimmer 1.5 30B",
+   "license": "Apache-2.0 with a usage policy (do not pass its writing off as a person's)",
+   "good_at": "The same as mistral-nano with a quarter of the download, so quicker for a small pile.",
+   "tips": "Files, prompt and answers work as with mistral-nano.",
+   "engine": "script",
+   "script": "llm",
+   "python": "3.12",
+   "before": [
+    "curl -sfLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "echo '4f9da9a375d81919a7013ea0281d0c12318566e0470285783e741cde61916dee  cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb' | sha256sum -c && dpkg -i cuda-compat-13-2_595.112.13-1ubuntu1_amd64.deb",
+    "LD_LIBRARY_PATH=/usr/local/cuda-13.2/compat python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(\"libcuda.so.1\").cuInit(0))'"
+   ],
+   "pip": [
+    "--torch-backend=cu132",
+    "vllm @ https://wheels.vllm.ai/3f73d2829b07cc3b479f58c377bcea1153d9e090/vllm-0.36.0rc1.dev801%2Bg3f73d2829-cp311-abi3-manylinux_2_28_x86_64.whl"
+   ],
+   "env": {"LD_LIBRARY_PATH": "/usr/local/cuda-13.2/compat:$LD_LIBRARY_PATH"},
+   "inputs": [0, 100],
+   "needs_prompt": false,
+   "gpus": ["G4", "A100", "L4"],
+   "vram_gb": 48,
+   "weights": {"meta-models/Muse-Glimmer-1.5-30B-NVFP4@10be8b0abc62ea899ac715f7d9ad29517b203604": ["*"]},
+   "serve": [
+    "--generation-config",
+    "auto",
+    "--max-model-len",
+    "65536",
+    "--reasoning-parser",
+    "muse_glimmer",
+    "--language-model-only",
+    "--max-num-seqs",
+    "64",
+    "--gpu-memory-utilization",
+    "0.85"
+   ],
+   "lighter": [{
+    "vram_gb": 20,
+    "env": {},
+    "before": ["python3 get_llama.py"],
+    "pip": ["jsonschema==4.26.0"],
+    "weights": {"meta-models/Muse-Glimmer-1.5-30B-GGUF@916bf4e6737f6e99751310a7d4c569f21da516aa": ["Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"]},
+    "server": ["{home}/../llama/llama-server", "--model", "{home}/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", "--alias", "model"],
+    "serve": ["--parallel", "8", "--kv-unified", "--ctx-size", "262144", "--cache-ram", "0"],
+    "at_once": 8
+   }],
+   "ask": {"top_p": 0.95, "top_k": 64},
+   "at_once": 64,
+   "job_max_s": 10800,
+   "options": {"effort": "low", "max_tokens": 32768, "temperature": 1.0, "schema": "", "seed": -1},
+   "json": ["schema"],
+   "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
+   "choices": {"effort": ["low", "medium", "high", "xhigh"]}
+  },
+  "qwen4": {
+   "type": "text",
+   "title": "Qwen4 35B-A3B (2-bit)",
+   "license": "Apache-2.0",
+   "good_at": "The same as mistral-nano on a small card, with simpler questions.",
+   "tips": "Files, prompt and answers work as with mistral-nano. effort off answers straight away, which is enough for sorting and pulling facts out.",
+   "engine": "script",
+   "script": "llm",
+   "python": "3.12",
+   "before": ["python3 get_llama.py"],
+   "pip": ["jsonschema==4.26.0"],
+   "inputs": [0, 100],
+   "needs_prompt": false,
+   "vram_gb": 14,
+   "weights": {
+    "unsloth/Qwen4-35B-A3B-GGUF@3260a77d6f04ad2a5b227b1915b6a1d148140fad": [
+     "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+     "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+    ]
+   },
+   "server": ["{home}/../llama/llama-server", "--model", "{home}/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf", "--alias", "model"],
+   "serve": [
+    "--parallel",
+    "4",
+    "--kv-unified",
+    "--ctx-size",
+    "65536",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--override-tensor",
+    "per_layer_token_embd=CPU",
+    "--lazy-mode",
+    "on",
+    "--cache-ram",
+    "0",
+    "--ctx-checkpoints",
+    "0"
+   ],
+   "ask": {"top_p": 0.95, "top_k": 20, "min_p": 0},
+   "at_once": 4,
+   "job_max_s": 10800,
+   "options": {"effort": "low", "max_tokens": 8192, "temperature": 1.0, "schema": "", "seed": -1},
+   "json": ["schema"],
+   "limits": {"max_tokens": [16, 32768], "temperature": [0, 2]},
+   "choices": {"effort": ["off", "low", "high", "xhigh"]}
+  },
+  "hy-flash": {
+   "type": "text",
+   "title": "Tencent Hy4.1 flash 220B-A12B (4-bit)",
+   "license": "Tencent Hy 1.0: free under $50M yearly revenue",
+   "good_at": "The same as mistral-nano from a model twice the size: slower to load and to write.",
+   "tips": "Files, prompt and answers work as with mistral-nano. effort no_think answers straight away.",
+   "engine": "script",
+   "script": "llm",
+   "python": "3.12",
+   "pip": ["jsonschema==4.26.0"],
+   "before": ["python3 get_llama.py"],
+   "inputs": [0, 100],
+   "needs_prompt": false,
+   "gpus": ["G4"],
+   "vram_gb": 94,
+   "weights": {"Xylolabs/Hy4.1-flash-GGUF@0cfc17175cba0420b0ac29a4e621f0ec1ad2fb29": ["Hy4.1-flash-IQ4_XS-00001-of-00002.gguf", "Hy4.1-flash-IQ4_XS-00002-of-00002.gguf"]},
+   "server": ["{home}/../llama/llama-server", "--model", "{home}/Hy4.1-flash-IQ4_XS-00001-of-00002.gguf", "--alias", "model"],
+   "serve": ["--parallel", "32", "--kv-unified", "--ctx-size", "524288", "--cache-ram", "0"],
+   "ask": {"top_p": 1, "top_k": 0, "min_p": 0},
+   "at_once": 32,
+   "job_max_s": 10800,
+   "options": {"effort": "high", "max_tokens": 32768, "temperature": 0.9, "schema": "", "seed": -1},
+   "json": ["schema"],
+   "limits": {"max_tokens": [16, 65536], "temperature": [0, 2]},
+   "choices": {"effort": ["no_think", "high"]}
+  }
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "want width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "a if a * b > 0 else 2048", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "want height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "b if a * b > 0 else 2048", "values.a": "{{WIDTH}}", "values.b": "{{HEIGHT}}"}},
+ "make width": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(a * sqrt(4194304 / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "make height": {"class_type": "ComfyMathExpression", "inputs": {"expression": "round(b * sqrt(4194304 / (a * b)) / 32) * 32", "values.a": ["want width", 1], "values.b": ["want height", 1]}},
+ "model": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "{{MODEL}}"}},
+ "wanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["model", 1], "text": "{{PROMPT}}"}},
+ "unwanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["model", 1], "text": ""}},
+ "plan": {"class_type": "SenseNovaConditioning", "inputs": {"conditioning": ["wanted", 0], "negative": ["unwanted", 0], "clip": ["model", 1], "task": "image", "max_tokens": 1024}},
+ "canvas": {"class_type": "EmptyHiDreamO1LatentImage", "inputs": {"width": ["make width", 1], "height": ["make height", 1], "batch_size": 1}},
+ "paint": {"class_type": "KSampler", "inputs": {"model": ["model", 0], "positive": ["plan", 0], "negative": ["plan", 2], "latent_image": ["canvas", 0], "seed": "{{SEED}}", "steps": "{{STEPS}}", "cfg": "{{GUIDANCE}}", "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+ "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["paint", 0], "vae": ["model", 2]}},
+ "exact size": {"class_type": "ImageScale", "inputs": {"image": ["decode", 0], "upscale_method": "lanczos", "width": ["want width", 1], "height": ["want height", 1], "crop": "center"}},
+ "save": {"class_type": "SaveImage", "inputs": {"images": ["exact size", 0], "filename_prefix": "make"}}
+}

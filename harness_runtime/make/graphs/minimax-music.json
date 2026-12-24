@@ -1,0 +1,11 @@
+{
+ "model": {"class_type": "UNETLoader", "inputs": {"unet_name": "{{MODEL}}", "weight_dtype": "default"}},
+ "reader": {"class_type": "CLIPLoader", "inputs": {"clip_name": "{{READER}}", "type": "minimax", "device": "default"}},
+ "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_music3_dav.safetensors"}},
+ "song": {"class_type": "MiniMaxMusic3TextEncode", "inputs": {"clip": ["reader", 0], "caption": "{{PROMPT}}", "lyrics": "{{LYRICS}}", "seed": "{{SEED}}", "max_duration": "{{SECONDS}}", "cfg_scale": 1.7, "top_k": 50}},
+ "canvas": {"class_type": "EmptyMiniMaxMusic3LatentAudio", "inputs": {"seconds": ["song", 1], "batch_size": 1}},
+ "unwanted": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["song", 0]}},
+ "play": {"class_type": "KSampler", "inputs": {"model": ["model", 0], "positive": ["song", 0], "negative": ["unwanted", 0], "latent_image": ["canvas", 0], "seed": "{{SEED}}", "steps": 30, "cfg": 1.7, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+ "decode": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["play", 0], "vae": ["vae", 0]}},
+ "save": {"class_type": "SaveAudioAdvanced", "inputs": {"audio": ["decode", 0], "filename_prefix": "make", "format": "{{FORMAT}}", "format.quality": "{{QUALITY}}"}}
+}

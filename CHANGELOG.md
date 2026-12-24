@@ -5,6 +5,8 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
 ## [Unreleased]
 
+- **`fleet make` and the MCP tool `make`.** Pictures, video, music, sound effects, voices, 3D models and batches of LLM questions, made with open models on a Google Colab GPU in your own account. Jobs of one kind share a machine; when they are done it goes to the next kind that waits, or is shut down after a minute. When no card is free for the best model, the job goes to the next best one that can run, unless you named the model. Every result comes with its model, GPU, time and compute units. A dropped connection, a killed runner or a model that falls over leaves no machine on the bill and makes no job twice, and machines you opened yourself are never touched. Adding a model is one entry in `harness_runtime/make/models.json`. How to: [docs/make.md](docs/make.md).
+- The MCP server answers other tools while a slow one is still working. Its code is now three files: `mcp_server.py`, `mcp_tools.py` and `mcp_calls.py`.
 - **Nothing in Fleet runs on a schedule any more.** `fleet guard install-timer` and `fleet evolve install-timer` are gone, and `fleet status` no longer reports a missing timer. Both commands still work when you run them. If you had installed the timers, turn them off once: `systemctl --user disable --now fleet-guard.timer harness-evolve.timer`.
 
 ## [3.4.0] - 2026-12-14

@@ -1,0 +1,15 @@
+{
+ "model": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "stable_audio_3_medium.safetensors"}},
+ "reader": {"class_type": "CLIPLoader", "inputs": {"clip_name": "t5gemma_b_b_ul2.safetensors", "type": "stable_audio", "device": "default"}},
+ "wanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": "{{KIND}}, {{PROMPT}}"}},
+ "unwanted": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["reader", 0], "text": ""}},
+ "timed": {"class_type": "ConditioningStableAudio", "inputs": {"positive": ["wanted", 0], "negative": ["unwanted", 0], "seconds_start": 0.0, "seconds_total": "{{SECONDS}}"}},
+ "room": {"class_type": "ComfyMathExpression", "inputs": {"expression": "min(ceil(a) + 6, 380)", "values.a": "{{SECONDS}}"}},
+ "canvas": {"class_type": "EmptyLatentAudio", "inputs": {"seconds": ["room", 0], "batch_size": 1}},
+ "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "lcm"}},
+ "steps": {"class_type": "ManualSigmas", "inputs": {"sigmas": "1.0, 0.9944, 0.9845, 0.9579, 0.8909, 0.7455, 0.5125, 0.2739, 0.0"}},
+ "play": {"class_type": "SamplerCustom", "inputs": {"model": ["model", 0], "add_noise": true, "noise_seed": "{{SEED}}", "cfg": 1.0, "positive": ["timed", 0], "negative": ["timed", 1], "sampler": ["sampler", 0], "sigmas": ["steps", 0], "latent_image": ["canvas", 0]}},
+ "decode": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["play", 0], "vae": ["model", 2]}},
+ "exact length": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["decode", 0], "start_index": 0.0, "duration": "{{SECONDS}}"}},
+ "save": {"class_type": "SaveAudioAdvanced", "inputs": {"audio": ["exact length", 0], "filename_prefix": "make", "format": "{{FORMAT}}", "format.quality": "{{QUALITY}}"}}
+}

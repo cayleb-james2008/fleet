@@ -33,6 +33,8 @@ def parser():
     audit.add_argument('--json', action='store_true', help='Emit JSON report')
     forge_p = commands.add_parser('forge', help='Search, scaffold, verify, run, and improve forged local tools and verifiers')
     forge_p.add_argument('forge_args', nargs=argparse.REMAINDER, help='search | list | scaffold | verify | promote | run | feedback | improve | rollback | stats | describe')
+    make_p = commands.add_parser('make', add_help=False, help='Make pictures, video, music, sound, voice, 3D models or LLM answers on Google Colab GPUs')
+    make_p.add_argument('make_args', nargs=argparse.REMAINDER, help='picture | video | music | sound | voice | 3d | text | wait | numbers | stop | local | signin')
     fb_p = commands.add_parser('feedback', help='Record, route, and summarize corrections, friction, and tool failures')
     fb_p.add_argument('feedback_args', nargs=argparse.REMAINDER, help='record | summary | list | resolve | mine-sessions')
     sig_p = commands.add_parser('signals', help='Harvest, deduplicate, rank, resolve, and check follow-up signals')
@@ -98,7 +100,7 @@ def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     p = parser()
     args, unknown = p.parse_known_args(raw_argv)
-    if unknown and args.command not in ('signals', 'ideate', 'review-bench', 'opencode-agent'):
+    if unknown and args.command not in ('signals', 'ideate', 'review-bench', 'opencode-agent', 'make'):
         args = p.parse_args(raw_argv)
     here = Path(__file__).resolve().parent
     root = (args.state or state_dir()).expanduser().resolve()
@@ -126,6 +128,9 @@ def main(argv=None):
             return subprocess.run(cmd).returncode
         if args.command == 'forge':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'forge.py'), '--state', str(root), *(args.forge_args or ['list'])]).returncode
+        if args.command == 'make':
+            from harness_runtime.make.cli import main as make_main
+            return make_main(root, raw_argv[raw_argv.index('make') + 1:])
         if args.command == 'feedback':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'feedback.py'), '--state', str(root), *(args.feedback_args or ['summary'])]).returncode
         if args.command == 'signals':
