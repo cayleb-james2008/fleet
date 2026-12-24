@@ -77,7 +77,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | `inputs` | Fewest and most input files |
 | `vram_gb` | Memory it needs; decides which cards are asked for |
 | `weights` | Files to download, under `repo@commit` on Hugging Face or under a web address. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
-| `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on |
+| `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on. `at_most` holds number options down there, like `{"detail": 1024}`; the answer then says so under `lowered_for_this_card` |
 | `options`, `limits`, `choices` | What a caller may change, with the default. A seed of -1 means a new one each time; the answer names the one used |
 | `good_at`, `tips` | Shown to agents |
 | `longest` | Most characters of prompt and options together, for a model that silently cuts longer text |

@@ -369,6 +369,7 @@
     "Comfy-Org/BiRefNet@884af709e9b795d89dafbf97f29c8d6a2386f5c6": ["background_removal/birefnet.safetensors"]
    },
    "fill": {"MODEL": "trellis_2_bf16.safetensors"},
+   "lighter": {"vram_gb": 14, "at_most": {"detail": 1024}},
    "options": {"faces": 20000, "texture": 2048, "detail": 1536, "seed": -1},
    "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536]}
   },
@@ -393,6 +394,7 @@
     "Comfy-Org/BiRefNet@884af709e9b795d89dafbf97f29c8d6a2386f5c6": ["background_removal/birefnet.safetensors"]
    },
    "fill": {"MODEL": "pixal3d_bf16.safetensors"},
+   "lighter": {"vram_gb": 14, "at_most": {"detail": 1024}},
    "options": {"faces": 20000, "texture": 2048, "detail": 1536, "fov": 20.0, "seed": -1},
    "limits": {"faces": [4000, 500000], "texture": [512, 4096], "detail": [1024, 1536], "fov": [10, 70]}
   },

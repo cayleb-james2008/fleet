@@ -107,7 +107,7 @@ class Machine:
                 self.gap = True
                 return False
             self.seen, self.heard = event['n'], time.time()
-            self.said_bye = event['event'] == 'bye'
+            self.said_bye = self.said_bye or event['event'] == 'bye'
             self.events.put(event)
         return True
 
@@ -207,11 +207,8 @@ class ColabMachine(Machine):
 
     def open(self):
         """Ask Google for the card."""
-        before = self.colab.usage()
-        self.balance_before, self.asked = before['balance'], time.time()
         self.endpoint = self.colab.new(self.name, self.gpu, self.high_mem)
         self.since = self.assigned = time.time()
-        return before
 
     def measure(self, before):
         """What this machine costs an hour: the account's rate now less the rate before. Not known if another machine came or went meanwhile."""

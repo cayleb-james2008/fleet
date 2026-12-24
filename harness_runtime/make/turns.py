@@ -24,28 +24,41 @@ def read(path):
         return {}
 
 
-def settle(turns, colab):
-    """Shut down the machine this line has a note of: one that would not stop, one a dead runner left on, or one Google gave while nobody
-    was listening. True when there is nothing left of it. Google is asked by the machine's own name, so no other machine is ever touched."""
+def look_up(turns, colab):
+    """The machine this line has a note of, and whether it is on. Empty if there is none, None while Google may still give it or cannot be asked.
+    Google is asked by the machine's own name, so no other machine is ever touched."""
     left = turns.left_over()
     if not left:
-        return True
+        return {}
     try:
-        if not left.get('endpoint'):
-            left['endpoint'] = colab.granted(left['name'], left.get('gpu'), left.get('high_mem', False))
-            if left['endpoint']:
-                turns.hold(**left)
-            elif time.time() - left.get('asked', 0) < UNSURE_S:
-                return False
+        address = colab.granted(left['name'], left.get('gpu'), left.get('high_mem', False))
     except ColabError:
-        return False
-    if left['endpoint'] and not colab.stop(left['name'], left['endpoint']):
+        return None
+    if address and not left.get('endpoint'):  # the answer to the request was lost, and the machine came after all: nothing has run on it yet
+        left.update(endpoint=address, assigned=round(time.time(), 1), late=True)
+        turns.hold(**left)
+    if not left.get('endpoint'):
+        if time.time() - left.get('asked', 0) < UNSURE_S:
+            return None
+        turns.let_go()
+        return {}
+    return {**left, 'on': bool(address)}
+
+
+def settle(turns, colab):
+    """Shut down the machine this line has a note of: one that would not stop, one a dead runner left on, or one Google gave while nobody
+    was listening. True when there is nothing left of it."""
+    left = look_up(turns, colab)
+    if not left:
+        return left is not None
+    if not colab.stop(left['name'], left['endpoint']):
         return False
     turns.let_go()
-    if left['endpoint']:
-        turns.store.receipt('machines', {'name': left['name'], 'model': turns.model, 'gpu': left.get('gpu'), 'rate_per_hour': left.get('rate'),
-                                         'started': left.get('assigned') or left.get('asked'), 'ended': round(time.time(), 1), 'jobs': None, 'units': None,
-                                         'balance_before': left.get('balance'), 'cut_off': True, 'confirmed_gone': True})
+    began, ended, rate = left.get('assigned') or left.get('asked'), round(time.time(), 1), left.get('rate')
+    turns.store.receipt('machines', {
+        'name': left['name'], 'model': turns.model, 'gpu': left.get('gpu'), 'rate_per_hour': rate, 'started': began, 'ended': ended, 'jobs': None,
+        'units': round(rate * (ended - began) / 3600, 5) if rate and left['on'] else None,  # one that was off already ended nobody knows when
+        'balance_before': left.get('balance'), 'cut_off': True, 'confirmed_gone': True})
     return True
 
 

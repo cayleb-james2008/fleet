@@ -80,7 +80,7 @@ class Engine:
             self.worker.say('Setting up ComfyUI.')
             building = self.worker.root / 'comfy-new'  # the weights are already arriving in self.home/models
             self.worker.sh(['git', 'clone', '-q', '--depth', '1', '--branch', self.config['comfy'], SOURCE, str(building)], times=3)
-            self.worker.sh(f'cp -rn "{building}/." "{self.home}/"')
+            self.worker.sh(f'mkdir -p "{self.home}" && cp -rn "{building}/." "{self.home}/"')
             needs.append(self.home / 'requirements.txt')
         for address, commit in (self.config.get('nodes') or {}).items():
             folder = self.home / 'custom_nodes' / address.rstrip('/').split('/')[-1]
@@ -116,7 +116,9 @@ class Engine:
         given = sorted(inputs.iterdir())
         text = (self.worker.root / graph_for(self.config['graph'], len(given))).read_text(encoding='utf-8')
         graph, wants_cutout = json.loads(text), '{{CUTOUT}}' in text
-        values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in job['options'].items()}, 'COUNT': len(given)}
+        lowered = {k: most for k, most in self.config.get('at_most', {}).items() if job['options'][k] > most}  # what this card has the memory for
+        options = {**job['options'], **lowered}
+        values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in options.items()}, 'COUNT': len(given)}
         if wants_cutout:
             values['CUTOUT'] = see_through(given[0])
         for i, path in enumerate(given, 1):
@@ -132,7 +134,7 @@ class Engine:
             if self.alive():
                 raise
             raise RuntimeError(f'ComfyUI ended during this job, mostly for lack of memory ({exc}):\n{self.worker.tail(600)}') from None
-        return {'model_s': done['seconds']}
+        return {'model_s': done['seconds'], **({'lowered_for_this_card': lowered} if lowered else {})}
 
     def alive(self):
         return bool(self.process) and self.process.poll() is None

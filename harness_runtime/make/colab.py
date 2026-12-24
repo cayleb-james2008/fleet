@@ -5,6 +5,7 @@ import contextlib
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -23,6 +24,15 @@ class ColabError(Exception):
     def __init__(self, kind, message):
         super().__init__(message)
         self.kind = kind
+
+
+def online():
+    """Without a network Google's command cannot renew its hourly pass, and then asks for a sign-in that is not needed."""
+    try:
+        socket.create_connection(('accounts.google.com', 443), 5).close()
+        return True
+    except OSError:
+        return False
 
 
 def clean(text):
@@ -66,6 +76,8 @@ class Colab:
             raise ColabError('error', f'colab {args[0]} gave no answer in {timeout} seconds') from None
         said = done.stdout + '\n' + done.stderr
         if 'To authorize colab-cli' in said or 'authorization code' in said:
+            if not self.stand_in and not online():
+                raise ColabError('error', 'Google cannot be reached')
             raise ColabError('signin', SIGN_IN)
         if done.returncode:
             raise ColabError(self.reason(said), clean(said)[-600:] or f'colab {args[0]} failed')

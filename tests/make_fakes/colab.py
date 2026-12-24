@@ -5,7 +5,7 @@ The machines are Google's (google_side.py). This command only keeps a record of 
 that a machine came. A machine without a record here is listed as [?], just like a notebook the owner opened in a browser. FAKE_COLAB holds:
 
   plan.json   {"G4": "ok"|"busy"|"refused", "limit": 1, "signed_in": false, "code": "the right one", "grant_s": 0, "answer_s": 0, "client_timeout": 0,
-               "stop": "ok"|"fail"|"lie", "upload_max": 0, "fail_next": {"sessions": 1}, "damage_next": "upload"|"download", "cut": true}
+               "stop": "ok"|"fail"|"lie", "stop_s": 0, "upload_s": 0, "upload_max": 0, "fail_next": {"sessions": 1}, "damage_next": "upload"|"download", "cut": true}
   offline     while this file exists there is no network
 """
 import os
@@ -174,6 +174,7 @@ def stop(args, name, config, p):
     network('stop')
     if p.get('stop') == 'fail':
         raise ConnectionError('unassign')
+    time.sleep(p.get('stop_s', 0))
     endpoint = locked(config).get(name, {}).get('endpoint') or name
     if endpoint not in machines():
         say(f"[colab] Session '{name}' not found.", err=True)

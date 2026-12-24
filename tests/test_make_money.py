@@ -42,16 +42,33 @@ class MoneyTests(MakeCase):
         self.assertTrue(Store(self.root).receipts('machines')[0]['cut_off'], 'what it cost is written down')
         self.assertNothingLeftOn()
 
-    def test_a_machine_that_comes_after_its_runner_was_killed_is_found_and_stopped(self):
-        self.plan(G4='ok', grant_s=1.5)
-        job = self.submit()
+    def test_a_machine_that_comes_after_its_runner_was_killed_is_found_and_used(self):
+        for needed in (True, False):
+            with self.subTest(needed=needed):
+                self.plan(G4='ok', grant_s=1.5)
+                asked, had, job = len(self.calls('new')), self.granted(), self.submit()
+                runner = self.start_real_runner()
+                self.until(lambda: len(self.calls('new')) > asked)
+                self.kill(runner)
+                self.assertEqual(self.ours(), [], 'Google has not given it yet')
+                if not needed:
+                    Store(self.root).save({**self.job(job), 'state': 'failed'})
+                self.run_line()
+                self.assertEqual((self.job(job)['state'], self.granted() - had), ('done' if needed else 'failed', 1))
+                self.assertNothingLeftOn()
+        self.assertEqual(len(Store(self.root).receipts('machines')), 2, 'both are written down')
+
+    def test_a_job_handed_in_while_a_runner_is_told_to_end_gets_a_new_one(self):
+        self.submit(options={'seconds': 20.0})
+        self.plan(G4='ok', stop_s=2)
         runner = self.start_real_runner()
-        self.until(lambda: self.calls('new'))
-        self.kill(runner)
-        self.assertEqual(self.ours(), [], 'Google has not given it yet')
-        self.run_line()
-        self.assertEqual((self.job(job)['state'], self.granted()), ('done', 2))
-        self.assertNothingLeftOn()
+        self.until(lambda: any(self.job(j)['state'] == 'running' for j in Store(self.root).live()))
+        os.kill(runner.pid, signal.SIGTERM)
+        self.until(lambda: not Store(self.root).is_open('pretend'))
+        with mock.patch.object(api, 'start_runner') as start:
+            api.submit(self.root, 'picture', 'a new fox', out=str(self.out))
+        self.assertIsNone(runner.poll(), 'the old one is still shutting its machine down')
+        start.assert_called_once()
 
     def test_a_runner_told_to_end_first_shuts_its_machine_down(self):
         for moment, grant_s in (('while Google looks for a card', 1.5), ('at work', 0)):
@@ -82,7 +99,7 @@ class MoneyTests(MakeCase):
         self.until(lambda: 'gave no clear answer' in self.job(job)['note'])
         self.plan(G4='ok', A100='ok')
         runner.join(30)
-        self.assertEqual([c[c.index('--gpu') + 1] for c in self.calls('new')], ['G4', 'G4'])
+        self.assertEqual([c[c.index('--gpu') + 1] for c in self.calls('new')], ['G4'], 'the one that came late is as good as any')
         self.assertEqual(self.job(job)['state'], 'done')
         self.assertNothingLeftOn()
 
@@ -98,7 +115,7 @@ class MoneyTests(MakeCase):
                 self.assertFalse(Store(self.root).receipts('machines')[-1]['confirmed_gone'])
                 second = self.submit()
                 self.run_line()
-                self.assertIn('Google has not confirmed yet that the last machine is off', self.job(second)['note'])
+                self.assertIn('Google has not said yet what became of the last machine', self.job(second)['note'])
                 self.assertEqual((self.granted() - before, len(self.ours())), (1, 1))
                 self.plan(G4='ok')
                 self.run_line()

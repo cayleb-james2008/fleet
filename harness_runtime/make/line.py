@@ -22,15 +22,12 @@ SETTINGS = {
     'weights_from': 'hf',    # hf or drive
     'comfy': 'v0.50.0',      # the ComfyUI version every graph here was checked against
 }
+UNSURE_RETRY_S = 10  # while a machine of ours may still be on, look again this often
 DUDS = 2  # this many machines in a row on which no job even began: more machines will not help
 
 
 def clock(when=None):
     return time.strftime('%H:%M', time.localtime(when))
-
-
-def stop_cleanly(*_):
-    raise SystemExit(143)  # runs every finally on the way out, so the machine is shut down
 
 
 class Line:
@@ -45,8 +42,12 @@ class Line:
         self.began, self.duds, self.trouble = time.time(), 0, ''
 
     # -- the line -----------------------------------------------------------------
+    def told_to_end(self, *_):
+        self.store.set_open(self.model, False)  # a job that arrives from here on gets a runner of its own
+        raise SystemExit(143)                   # runs every finally on the way out, so the machine is shut down
+
     def run(self):
-        signal.signal(signal.SIGTERM, stop_cleanly)
+        signal.signal(signal.SIGTERM, self.told_to_end)
         while True:
             with self.store.lock(f'{self.model}.run', wait=False) as mine:
                 if mine:
@@ -64,10 +65,10 @@ class Line:
             while True:
                 if self.no_luck():
                     self.give_up_on_all()
-                clear = self.rent.settle()
+                clear = self.rent.settle(wanted=bool(self.store.in_line(self.model)) and not self.store.stop_asked(self.began))
                 if clear and self.leave():
                     return
-                machine, tried = self.rent.find() if clear else (None, ['Google has not confirmed yet that the last machine is off'])
+                machine, tried = self.rent.find() if clear else (None, ['Google has not said yet what became of the last machine, so no other is asked for'])
                 if machine:
                     self.work(machine, tried)
                     since = time.time()
@@ -77,24 +78,24 @@ class Line:
                 if self.turns.crowded():
                     since = time.time()  # waiting for a machine of ours is not asking in vain
                 more = time.time() - since < self.settings['give_up_s']
+                pause = self.settings['retry_s'] if clear else min(self.settings['retry_s'], UNSURE_RETRY_S)
                 self.tell(self.store.in_line(self.model), 'In line. ' + '. '.join(tried) + '. ' + (
-                    f'Asking again at {clock(time.time() + self.settings["retry_s"])}.' if more else
-                    'Stopped asking for now; the next fleet make takes it up again.'))
-                if not more or self.stopped_while_waiting():
+                    f'Asking again at {clock(time.time() + pause)}.' if more else 'Stopped asking for now; the next fleet make takes it up again.'))
+                if not more or self.stopped_while_waiting(pause):
                     return
         finally:
             self.rent.settle()  # whatever ended this runner, no machine stays on because of it
             self.store.set_open(self.model, False)
 
-    def stopped_while_waiting(self):
+    def stopped_while_waiting(self, pause):
         """Wait until it is time to ask again, or sooner: a machine is offered to this line, or the one in its way is gone."""
-        until, crowded = time.time() + self.settings['retry_s'], self.turns.crowded()
+        until, crowded = time.time() + pause, self.turns.crowded()
         while time.time() < until:
             if self.store.stop_asked(self.began):
                 return True
             if self.turns.offer.exists() or crowded and not self.turns.crowded():
                 break
-            time.sleep(min(1, self.settings['retry_s']))
+            time.sleep(min(1, pause))
         return self.store.stop_asked(self.began)
 
     def leave(self):

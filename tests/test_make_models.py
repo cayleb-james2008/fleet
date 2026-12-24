@@ -6,6 +6,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 VM = Path(__file__).resolve().parents[1] / 'harness_runtime/make/vm'
@@ -112,6 +113,16 @@ class MachineTests(unittest.TestCase):
         worker.config['on_colab'] = False
         engine.install()
         self.assertEqual(said, ['patch it'], "the owner's own ComfyUI is left as it is")
+
+    def test_a_small_card_holds_an_option_down_and_says_so(self):
+        (self.root / 'g.json').write_text('{"x": {"class_type": "SaveIt", "inputs": {"detail": "{{DETAIL}}", "faces": "{{FACES}}"}}}')
+        entry = {'vram_gb': 24, 'graph': 'g.json', 'lighter': {'vram_gb': 14, 'at_most': {'detail': 1024}}}
+        for memory, detail, told in ((24, 1536, {}), (15, 1024, {'lowered_for_this_card': {'detail': 1024}})):
+            worker = types.SimpleNamespace(root=self.root, config=entries.fitted(entry, memory))
+            (self.root / 'in').mkdir(exist_ok=True)
+            with mock.patch.object(engine_comfy.comfy_run, 'run', return_value={'seconds': 1}) as run:
+                said = engine_comfy.Engine(worker).run({'prompt': '', 'options': {'detail': 1536, 'faces': 9}}, self.root / 'in', self.root)
+            self.assertEqual((run.call_args[0][2]['DETAIL'], run.call_args[0][2]['FACES'], said), (detail, 9, {'model_s': 1, **told}))
 
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'needs Pillow, which the machine has')
     def test_a_cut_out_picture_keeps_its_edges_or_gets_a_white_ground(self):

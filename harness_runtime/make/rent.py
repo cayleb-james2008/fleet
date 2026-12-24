@@ -13,7 +13,7 @@ from .colab import ColabError
 from .feed import LOST_S
 from .here import LocalMachine, free_gb
 from .machines import ColabMachine
-from .turns import settle
+from .turns import look_up, settle
 
 WHY = {'busy': 'none free', 'refused': 'not available to this account', 'error': 'Google returned an error', 'unsure': 'Google gave no clear answer',
        'full': 'Google allows no more machines at a time'}
@@ -34,15 +34,25 @@ class Rent:
     def __init__(self, line):
         self.line, self.store, self.colab, self.turns = line, line.store, line.colab, line.turns
         self.model, self.entry, self.settings = line.model, line.entry, line.settings
+        self.late = {}
 
-    def settle(self):
-        return settle(self.turns, self.colab)
+    def settle(self, wanted=False):
+        """True when this line has no machine on, or when it has one it can use: Google was slow to answer, and the machine came after all."""
+        self.late = {}
+        left = look_up(self.turns, self.colab) if wanted else {}
+        if left and left.get('late') and left['on']:
+            with contextlib.suppress(ColabError):
+                usage = self.colab.usage()
+                left.update(rate=usage['rate'] if usage['machines'] == 1 else None)
+            self.late = {**left, 'vram_gb': entries.GPUS[left['gpu']], 'since': left['asked']}
+            return True
+        return left is not None and settle(self.turns, self.colab)
 
     # -- finding a machine --------------------------------------------------------
     def find(self):
         """A machine another line is done with, else the big card, then a smaller one the model fits on, then this computer. Also says what was tried."""
         tried = []
-        offer = self.turns.take()
+        offer = self.late or self.turns.take()
         if offer:
             machine = ColabMachine(self.store.lines / f'{offer["name"]}-{secrets.token_hex(2)}', self.colab, offer['name'], offer['gpu'], offer['high_mem'])
             machine.take_over(offer)
@@ -50,9 +60,10 @@ class Rent:
             version = entries.fitted(self.entry, offer['vram_gb'])
             machine.begin(self.config(version, time.time() - machine.since))
             wrong = self.wrong_with(machine, version)
+            came = f'was on already for {offer["from"]}' if 'from' in offer else 'came late'
             if not wrong:
-                return machine, [f'A {offer["gpu"]} was on already for {offer["from"]}']
-            tried.append(f'The {offer["gpu"]} from {offer["from"]}: {wrong}')
+                return machine, [f'A {offer["gpu"]} {came}']
+            tried.append(f'A {offer["gpu"]} {came}, but {wrong}')
             if not self.shut(machine):
                 return None, tried
         for gpu in entries.gpus_for(self.entry):
@@ -92,9 +103,11 @@ class Rent:
             with self.store.lock('ask-colab'):  # one at a time, so the rate before and after belongs to this machine
                 if self.store.taken(gpu, self.settings['retry_s'] * 2 / 3):
                     raise ColabError('busy', '')
+                before = self.colab.usage()
+                machine.balance_before, machine.asked = before['balance'], time.time()
                 self.turns.hold(**machine.note())
                 with unhurried():
-                    before = machine.open()
+                    machine.open()
                     self.turns.hold(**machine.note())
                 machine.begin(self.config(version))
                 machine.measure(before)
