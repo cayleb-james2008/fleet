@@ -11,6 +11,8 @@ Checks:
      either in the baseline or carries an owner/proposed comment.
   5. Adapter drift - an active adapter target matches its source, so a sync
      cannot bring back an old rule.
+  6. No real-IP bans - skills, Open-Ro, Fleet, and vault rules stay free of
+     anti-IP clauses (owner(2026-12-24)).
 
 Usage:
   authority_check.py [--json] [--update-baseline [--owner-ok]]
@@ -133,6 +135,67 @@ def permission_entries():
     return out
 
 
+# owner(2026-12-24): Check 6 prevents agents from re-introducing "no real IP" / anti-IP rules.
+NO_REAL_IP_BAN_PATTERNS = tuple(
+    re.compile(pat, re.I)
+    for pat in (
+        r"\bno\s+real[- ]ip\b",
+        r"\bnever\s+pass\s+a\s+real[- ]ip\b",
+        r"\bnot\s+who\s+to\s+draw\b",
+        r"\bno\s+franchise\s+character\b",
+        r"\bnever\s+(?:a\s+)?franchise\s+character\b",
+        r"\b(?:original,\s*\*?inspired\*?|anime-\*?inspired\*?)\s+designs\s+only\b",
+        r"\bno\s+real\s+brands\b.*\bcharacters\b",
+        r"FORBIDDEN_INPUT_FRAGMENTS\s*=.*ip-pack",
+    )
+)
+NO_REAL_IP_SKIP_NAMES = {"vault_lint.py", "authority_check.py", "guard.py"}
+NO_REAL_IP_SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "node_modules", "target", ".venv", "graphify-out"}
+
+
+def check_no_real_ip_bans() -> list[str]:
+    """Scan local skills, Open-Ro, Fleet, and vault rules for banned anti-IP wording (owner(2026-12-24))."""
+    roots: list[Path] = []
+    skills_dir = HOME / ".agents" / "skills"
+    if skills_dir.is_dir():
+        roots.extend(sorted(skills_dir.rglob("*.md")))
+    openro = HOME / "Work" / "projects" / "open-ro"
+    for sub in ("playbook", "scripts", "docs", "decisions"):
+        d = openro / sub
+        if d.is_dir():
+            for ext in ("*.md", "*.py"):
+                roots.extend(sorted(d.rglob(ext)))
+    if (openro / "AGENTS.md").is_file():
+        roots.append(openro / "AGENTS.md")
+    if FLEET.is_dir():
+        for ext in ("*.md", "*.py"):
+            roots.extend(sorted(FLEET.rglob(ext)))
+    vault_rules = HOME / "Work" / "vault" / "rules"
+    if vault_rules.is_dir():
+        roots.extend(sorted(vault_rules.rglob("*.md")))
+
+    hits: list[str] = []
+    for p in sorted(set(roots)):
+        if any(part in NO_REAL_IP_SKIP_DIRS for part in p.parts):
+            continue
+        if p.name in NO_REAL_IP_SKIP_NAMES or (p.name.startswith("test_") and p.suffix == ".py"):
+            continue
+        if not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if "owner(2026-12-24)" in line:
+                continue
+            for rx in NO_REAL_IP_BAN_PATTERNS:
+                if rx.search(line):
+                    hits.append(f"no_real_ip_bans: {p}:{lineno}: /{rx.pattern}/ (owner(2026-12-24))")
+                    break
+    return hits
+
+
 def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     findings = []
     report = {}
@@ -206,6 +269,11 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     report["adapter_drift"] = drift
     findings += [f"adapter drift: {d}" for d in drift]
 
+    # 6. no real-IP bans (owner(2026-12-24))
+    ip_bans = check_no_real_ip_bans()
+    report["no_real_ip_bans"] = ip_bans
+    findings += ip_bans
+
     if update:
         if scan_problems:
             print("refusing to bless an incomplete gate scan: " + "; ".join(scan_problems), file=sys.stderr)
@@ -232,6 +300,7 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
         print(f"  gate provenance    {'PASS' if not untagged and not scan_problems else 'FAIL'} ({len(gates)} gate lines, {len(untagged)} new untagged, {len(scan_problems)} unscanned)")
         print(f"  permission origin  {'PASS' if not new_perms else 'FAIL'} ({len(perms)} entries, {len(new_perms)} new untagged)")
         print(f"  adapter drift      {'PASS' if not drift else 'FAIL'} ({len(drift)})")
+        print(f"  no real-IP bans    {'PASS' if not ip_bans else 'FAIL'} ({len(ip_bans)})")
         for f in findings:
             print(f"  - {f}")
     return 0 if not findings else 1
