@@ -1,8 +1,10 @@
 """Models that bring a script of their own: how the script is run, a batch of questions, and voice lines that are listened to."""
+import hashlib
 import http.server
 import json
 import re
 import sys
+import tarfile
 import tempfile
 import threading
 import types
@@ -190,6 +192,10 @@ class BatchTests(ScriptCase):
         self.assertEqual((said['unanswered'], asked[2:]), (0, ['b']))
 
 
+def drama_sample():
+    return re.search(r'^SAMPLE = "(.+)"$', (VM / 'script_drama.py').read_text(encoding='utf-8'), re.M)[1]
+
+
 @unittest.skipIf(sys.platform == 'win32', 'fleet make needs Linux or macOS')
 class VoiceTests(ScriptCase):
     def drama(self, heard):
@@ -203,7 +209,10 @@ class VoiceTests(ScriptCase):
         patch.start()
         self.addCleanup(patch.stop)
         takes = iter(heard)
-        script_drama.engine = types.SimpleNamespace(inference=lambda request: [types.SimpleNamespace(code='final', audio=(44100, 'sound'))])
+        stubs['soundfile'].info.return_value.duration = 5
+        script_drama.engine = types.SimpleNamespace(say=lambda *ask: self.asked.append(ask) or (44100, 'sound'), voice=lambda clip, text, number: (clip.name, text, number),
+                                                    invent=lambda about, seed, target: self.asked.append((about, seed)))
+        self.asked = []
         script_drama.heard = lambda path: next(takes)
         script_drama.trimmed = lambda sound, rate: sound
         return script_drama
@@ -222,9 +231,30 @@ class VoiceTests(ScriptCase):
         with self.assertRaisesRegex(RuntimeError, 'every line came out unclear'):
             self.drama(['a clip', *['mm'] * 12]).make(job, [clip], self.root)
 
+    def test_a_described_voice_is_made_once_and_speaks_every_line(self):
+        drama = self.drama(['mumble', drama_sample(), 'one', 'two'])
+        said = drama.make({'prompt': 'One!\nTwo!', 'options': {'seed': 5, 'format': 'wav', 'voice': 'an old king'}}, [], self.root)
+        self.assertEqual(self.asked[:2], [('an old king', 5), ('an old king', 6)], 'an unclear voice is made again')
+        self.assertEqual([ask[:3] for ask in self.asked[2:]], [(text, [('voice.flac', drama.SAMPLE, 0)], 5) for text in ('One!', 'Two!')])
+        self.assertEqual(said, {'lines': 2, 'takes': 2, 'worst_match': 1.0})
+
+    def test_each_card_gets_the_engine_that_fits(self):
+        drama = self.drama([])
+        (self.root / drama.SMALL).write_bytes(b'')
+        parts = {name: mock.MagicMock() for name in ('transformers', 'tools', 'tools.server', 'tools.server.model_manager', 'drama3_torch', 'drama3_torch.generate')}
+        with mock.patch.dict(sys.modules, parts):
+            for generation, kind in ((7, 'float16'), (8, 'bfloat16')):
+                drama.torch.cuda.get_device_capability.return_value = (generation, 5)
+                drama.load({'home': str(self.root)})
+                self.assertIsInstance(drama.engine, drama.Small)
+                self.assertIs(parts['drama3_torch.generate'].Drama3TTS.call_args[0][2], getattr(drama.torch, kind))
+            (self.root / drama.SMALL).unlink()
+            drama.load({'home': str(self.root)})
+            self.assertIsInstance(drama.engine, drama.Full)
+
     def test_only_spoken_words_are_compared(self):
         match = self.drama([]).match
-        self.assertEqual(match('<|speaker:0|> Ready? [laughs] <|speaker:1|> Always!', 'ready always'), 1.0)
+        self.assertEqual(match('<|speaker:0|> Ready? [laughs] <|speaker:1|> <whisper>Always!</whisper>', 'ready always'), 1.0)
         self.assertLess(match('Ready? Always!', 'something else entirely'), 0.4)
         self.assertGreater(match('Kaelith, no!', 'Kaylith, no.'), 0.8, 'Whisper spells an invented name its own way')
         self.assertLess(match('Stand back, it is going to blow!', 'Stand, it is going to blow.'), 0.93, 'a missing word')
@@ -237,8 +267,35 @@ class VoiceTests(ScriptCase):
             import script_phonon
         self.addCleanup(sys.modules.pop, 'script_phonon', None)
         with mock.patch.object(script_phonon, 'speaker', types.SimpleNamespace(save=lambda path, line, voice: saved.append(Path(path).name))):
-            script_phonon.make({'prompt': '\n'.join(['Go!'] * 1001), 'options': {'voice': 'x'}}, [], self.root)
+            script_phonon.make({'prompt': '\n'.join(['Go!'] * 1001), 'options': {'speaker': 'x'}}, [], self.root)
         self.assertEqual((saved[0], saved[-1], saved == sorted(saved)), ('0001.wav', '1001.wav', True))
+
+    def test_a_voice_that_cannot_act_does_not_read_the_cues_out_loud(self):
+        said = []
+        with mock.patch.dict(sys.modules, {'ptts': mock.MagicMock()}):
+            import script_phonon
+        self.addCleanup(sys.modules.pop, 'script_phonon', None)
+        with mock.patch.object(script_phonon, 'speaker', types.SimpleNamespace(save=lambda path, line, voice: said.append(line))):
+            made = script_phonon.make({'prompt': '[shouting] Stand back, <whisper>it is</whisper> [laughs] alive!\n[sighs]', 'options': {'speaker': 'x'}}, [], self.root)
+        self.assertEqual((said, made), (['Stand back, it is alive!'], {'lines': 1}))
+
+
+@unittest.skipIf(sys.platform == 'win32', 'fleet make needs Linux or macOS')
+class LlamaTests(ScriptCase):
+    def test_only_the_file_that_was_checked_is_unpacked(self):
+        import get_llama
+        (self.root / 'llama-b1').mkdir()
+        (self.root / 'llama-b1/llama-server').write_text('serves')
+        with tarfile.open(self.root / 'llama.tar.gz', 'w:gz') as tar:
+            tar.add(self.root / 'llama-b1', arcname='llama-b1')
+        digest = hashlib.sha256((self.root / 'llama.tar.gz').read_bytes()).hexdigest()
+        with mock.patch.object(get_llama, 'SOURCE', self.root.as_uri()), mock.patch.object(get_llama, 'FILES', {'llama.tar.gz': digest}):
+            get_llama.main(self.root / 'llama')
+            self.assertEqual((self.root / 'llama/llama-server').read_text(), 'serves')
+            get_llama.FILES['llama.tar.gz'] = '0' * 64
+            with self.assertRaisesRegex(SystemExit, 'not the file that was checked'):
+                get_llama.main(self.root / 'other')
+        self.assertFalse((self.root / 'other/llama-server').exists())
 
 
 if __name__ == '__main__':

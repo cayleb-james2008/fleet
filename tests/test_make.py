@@ -12,6 +12,7 @@ from make_case import MakeCase  # noqa: E402
 if sys.platform != 'win32':
     from harness_runtime.make import api, entries  # noqa: E402
     from harness_runtime.make.store import Store  # noqa: E402
+    from harness_runtime.make.turns import Turns  # noqa: E402
 
 
 class WorkTests(MakeCase):
@@ -97,7 +98,7 @@ class FallbackTests(MakeCase):
         self.run_line()
         done = self.job(job)
         self.assertEqual((done['state'], done['gpu'].split()[0]), ('done', 'L4'))
-        self.assertEqual(done['how'], 'G4: none free. A100: not available to this account. So it ran on L4.')
+        self.assertEqual(done['how'], 'G4: none free. A100: not available to this account. So pretend ran on L4.')
 
     def test_a_card_the_model_does_not_fit_on_is_never_asked_for(self):
         self.models(pretend={'vram_gb': 60})
@@ -111,7 +112,7 @@ class FallbackTests(MakeCase):
         self.plan(H100='ok')
         job = self.submit()
         self.run_line()
-        self.assertEqual(self.job(job)['how'], 'G4: none free. A100: none free. L4: none free. So it ran on H100.')
+        self.assertEqual(self.job(job)['how'], 'G4: none free. A100: none free. L4: none free. So pretend ran on H100.')
 
     def test_a_card_smaller_than_its_name_is_given_back(self):
         self.models(pretend={'vram_gb': 60, 'gpus': ['A100']})
@@ -129,12 +130,56 @@ class FallbackTests(MakeCase):
         self.run_line()
         done = self.job(job)
         self.assertEqual((done['state'], done['where'], done['units']), ('done', 'this computer', 0))
-        self.assertTrue(done['how'].endswith('So it ran on this computer.'))
+        self.assertTrue(done['how'].endswith('So pretend ran on this computer.'))
+
+    def hand_on(self, *models):
+        """Work the lines one after the other, as their own runners would."""
+        with mock.patch.object(api, 'start_runner') as start:
+            for model in models:
+                self.run_line(model)
+        return [call.args[1] for call in start.call_args_list]
+
+    def test_a_job_that_names_no_model_goes_on_to_the_next_best_when_no_card_is_free(self):
+        self.models(best={'vram_gb': 60, 'license': 'GPL'}, twin={'vram_gb': 60}, small={'vram_gb': 14}, tiny={'vram_gb': 12})
+        self.plan(T4='ok')
+        free, named = self.submit(options={'seed': 7}), self.submit(model='best')
+        self.assertEqual([other['model'] for other in free['others']], ['small'], 'the others have no other cards to hope for')
+        self.assertEqual(set(self.hand_on('best')), {'small'})
+        moved = api.report(self.job(free))
+        self.assertEqual((moved['model'], moved['state'], moved['license']), ('small', 'waiting', 'MIT'))
+        self.assertEqual(moved['how'], 'No machine for best (G4: none free; H100: none free; This computer cannot run this model).')
+        self.hand_on('small')
+        done = api.report(self.job(free))
+        self.assertEqual((done['state'], done['model'], done['gpu'].split()[0], done['seed']), ('done', 'small', 'T4', 7))
+        self.assertTrue(done['how'].endswith('L4: none free. So small ran on T4.'), done['how'])
+        self.assertEqual((self.job(named)['model'], self.job(named)['state']), ('best', 'waiting'), 'who names a model waits for it')
+        self.assertNothingLeftOn()
+
+    def test_a_model_that_cannot_do_the_job_is_no_next_best(self):
+        self.models(best={'vram_gb': 60}, no_files={'vram_gb': 14, 'inputs': [0, 0]}, no_seed={'vram_gb': 14, 'options': {}}, here={'gpus': [], 'local': {'ram_gb': 1}})
+        self.plan()
+        source = self.base / 'a.txt'
+        source.write_text('x')
+        job = self.submit(inputs=[str(source)], options={'seed': 7})
+        self.assertEqual([other['model'] for other in job['others']], ['here'])
+        self.assertEqual(self.hand_on('best', 'here'), ['here'])
+        self.assertEqual((self.job(job)['state'], self.job(job)['where']), ('done', 'this computer'))
+
+    def test_a_job_does_not_move_on_while_a_machine_it_can_use_is_on(self):
+        self.models({'give_up_s': 0}, best={'vram_gb': 60}, small={'vram_gb': 14})
+        self.plan(limit=1)
+        for gpu, model in (('G4', 'best'), ('T4', 'small')):
+            with self.subTest(gpu):
+                self.machine('m1', gpu=gpu)
+                Turns(Store(self.root), 'pretend').hold(name='m1', endpoint='e1', gpu=gpu)
+                job = self.submit()
+                self.hand_on('best')
+                self.assertEqual(self.job(job)['model'], model)
 
     def test_a_job_that_has_to_wait_is_told_what_could_do_it_here(self):
         self.models({'give_up_s': 0}, pretend={}, small={'gpus': [], 'local': {'ram_gb': 1}})
         self.plan()
-        job = self.submit()
+        job = self.submit(model='pretend')
         self.run_line()
         self.assertIn('This computer cannot run this model, but it can run small. ', self.job(job)['note'])
 

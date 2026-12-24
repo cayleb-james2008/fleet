@@ -67,7 +67,8 @@ class MakeCase(unittest.TestCase):
     def models(self, settings=None, **changes):
         path = self.root / 'make' / 'models.json'
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'defaults': {'picture': next(iter(changes))}, 'models': {k: {**PRETEND, **v} for k, v in changes.items()},
+        pictures = [name for name, change in changes.items() if change.get('type', 'picture') == 'picture']
+        path.write_text(json.dumps({'defaults': {'picture': pictures}, 'models': {k: {**PRETEND, **v} for k, v in changes.items()},
                                     'settings': {'linger_s': 0.2, 'retry_s': 0.2, 'give_up_s': 0.5, 'keep_free_gb': 0, 'cpus': '', **(settings or {})}}))
 
     def machine(self, name, by='fleet', gpu='G4', endpoint='e1'):

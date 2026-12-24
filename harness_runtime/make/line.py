@@ -4,7 +4,7 @@ from __future__ import annotations
 import signal
 import time
 
-from . import entries
+from . import api, entries
 from .colab import Colab
 from .feed import Feed
 from .rent import Rent
@@ -73,7 +73,7 @@ class Line:
                     self.work(machine, tried)
                     since = time.time()
                     continue
-                if self.no_luck():
+                if self.no_luck() or clear and self.move_on(tried):
                     continue
                 if self.turns.crowded():
                     since = time.time()  # waiting for a machine of ours is not asking in vain
@@ -105,6 +105,19 @@ class Line:
                 return False
             self.store.set_open(self.model, False)
             return True
+
+    def move_on(self, tried):
+        """No machine can be had for this model now. Jobs that did not ask for it by name go to the next best one. True if any went."""
+        if self.turns.marker.exists() or self.turns.coming(self.entry):
+            return False
+        jobs = [job for job in self.store.in_line(self.model) if job.get('others')]
+        for job in jobs:
+            moved = [*job.get('moved', []), f'No machine for {self.model} ({"; ".join(tried)})']
+            job.update(**job['others'].pop(0), moved=moved, how='. '.join(moved) + '.', note='Waiting for a machine.')
+            self.store.save(job)
+        if jobs:
+            api.wake(self.store.base.parent)
+        return bool(jobs)
 
     # -- working through the line ---------------------------------------------------
     def work(self, machine, tried):

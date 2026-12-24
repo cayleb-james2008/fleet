@@ -1,6 +1,7 @@
 """What the command and the agent tool both call: hand a job in, follow it, see what is going on, and stop everything."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -23,14 +24,27 @@ def submit(root, kind=None, prompt='', inputs=(), out='.', options=None, model=N
     store = Store(root)
     if store.held('stopping'):
         raise ValueError('fleet make stop is at work. Hand the job in again in a minute.')
-    files = [Path(p).expanduser().resolve() for p in inputs]
-    model, entry = entries.pick(entries.load(root), kind, model, len(files), options or {})
-    options, folder, name = handin.check(model, entry, prompt, files, out, options, name)
+    files, book, given = [Path(p).expanduser().resolve() for p in inputs], entries.load(root), options or {}
+    first, entry = entries.pick(book, kind, model, len(files), given)
+    options, folder, name = handin.check(first, entry, prompt, files, out, given, name)
+    others = [] if model else next_best(book, first, entry, (prompt, files, out, given, name))
     store.tidy()
-    job = store.add({'type': entry['type'], 'model': model, 'prompt': prompt, 'options': options,
+    job = store.add({'type': entry['type'], 'model': first, 'prompt': prompt, 'options': options, 'others': others,
                      'out': str(folder), 'name': name, 'license': entry['license'], 'note': 'Waiting for a machine.'}, files)
     wake(root)
     return job
+
+
+def next_best(book, first, entry, job):
+    """The other models that could do this job if no machine can be had for the first: those further down the list with a card, or this computer, still to try."""
+    found, names, tried = [], book['defaults'][entry['type']], set(entries.gpus_for(entry))
+    for name in names[names.index(first) + 1:]:
+        other = book['models'][name]
+        if other.get('local') or set(entries.gpus_for(other)) - tried:
+            with contextlib.suppress(ValueError):  # it does not take these files or options
+                found.append({'model': name, 'options': handin.check(name, other, *job)[0], 'license': other['license']})
+                tried |= set(entries.gpus_for(other))
+    return found
 
 
 def wake(root):

@@ -36,7 +36,7 @@ class TurnTests(MakeCase):
         self.assertLess(time.time() - begun, 8, 'nobody lingers while another line waits')
         two.join(30)
         self.assertEqual([self.job(first)['state'], self.job(second)['state']], ['done', 'done'])
-        self.assertEqual(self.job(second)['how'], 'A G4 was on already for pretend. So it ran on G4.')
+        self.assertEqual(self.job(second)['how'], 'A G4 was on already for pretend. So other ran on G4.')
         self.assertEqual(self.granted(), 1)
         self.assertEqual(len(self.calls('stop')), 1)
         rows = self.store.receipts('machines')

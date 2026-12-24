@@ -90,6 +90,10 @@ class Turns:
         others = self.others()
         return others if young(self.limit, 86400) and 0 < int(self.limit.read_text(encoding='ascii')) <= len(others) else []
 
+    def coming(self, entry):
+        """Is a machine of ours on that this model can run on? Then it comes to this line in its turn."""
+        return any(read(self.store.lines / f'{model}.machine').get('gpu') in entries.gpus_for(entry) for model in self.others())
+
     # -- handing a machine over ---------------------------------------------------
     def next_lines(self, machine, max_s):
         """Lines with a job this machine can do and a runner that waits for one, longest wait first."""

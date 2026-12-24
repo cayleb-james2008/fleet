@@ -58,7 +58,7 @@ class Engine:
         """The model's own environment. What was installed is written down, so an unchanged one is used as it is."""
         recipe = json.dumps([self.config.get(k) for k in ('before', 'python', 'pip', 'python_path')])
         room, note = self.keep / 'env', self.keep / 'installed.json'
-        python = str(self.keep / self.config['python_path']) if 'python_path' in self.config else str(room / 'bin/python')
+        python = str(self.keep / (self.config.get('python_path') or 'env/bin/python'))
         if note.is_file() and note.read_text(encoding='utf-8') == recipe:
             return python
         self.worker.say('Installing what the model needs.')
@@ -66,7 +66,7 @@ class Engine:
             self.worker.sh([sys.executable, '-m', 'pip', 'install', '-q', UV], times=3)
         for command in self.config.get('before', []):
             self.worker.sh(command, cwd=self.keep)
-        if 'python_path' not in self.config:
+        if not self.config.get('python_path'):
             self.worker.sh(['uv', 'venv', '-q', '--clear', '--python', self.config['python'], str(room)])
             self.worker.sh(['uv', 'pip', 'install', '-q', '--python', python, *self.config['pip']], times=3)
         note.write_text(recipe, encoding='utf-8')

@@ -200,9 +200,15 @@ class ChoiceTests(MakeCase):
         self.assertGreaterEqual(min(seeds), 0)
         self.assertEqual(self.submit(options={'seed': 7})['options']['seed'], 7)
 
+    def test_a_lighter_version_has_to_say_how_much_memory_it_needs(self):
+        for wrong in ({'vram_gb': 14}, [{'fill': {}}]):
+            with self.subTest(wrong), self.assertRaisesRegex(ValueError, "model 'pretend': lighter is a list"):
+                self.models(pretend={'lighter': wrong})
+                self.submit()
+
     def test_a_smaller_card_gets_the_lighter_files(self):
-        self.models(pretend={'vram_gb': 60, 'fill': {'MODEL': 'full', 'VAE': 'same'}, 'lighter': {'vram_gb': 20, 'fill': {'MODEL': 'small'}}})
-        for plan, card, fill in (({'G4': 'ok'}, 'G4', 'full same'), ({'G4': 'busy', 'L4': 'ok'}, 'L4', 'small same')):
+        self.models(pretend={'vram_gb': 60, 'fill': {'MODEL': 'full', 'VAE': 'same'}, 'lighter': [{'vram_gb': 20, 'fill': {'MODEL': 'small'}}, {'vram_gb': 14, 'fill': {'MODEL': 'tiny'}}]})
+        for plan, card, fill in (({'G4': 'ok'}, 'G4', 'full same'), ({'L4': 'ok'}, 'L4', 'small same'), ({'T4': 'ok'}, 'T4', 'tiny same')):
             with self.subTest(card):
                 self.plan(**plan)
                 job = self.submit()

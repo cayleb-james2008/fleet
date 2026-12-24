@@ -57,6 +57,9 @@ def check(name, entry):
             raise ValueError(f'model {name!r} needs {key!r}')
     if entry['type'] not in KINDS:
         raise ValueError(f'model {name!r}: type must be one of {", ".join(KINDS)}')
+    lighter = entry.get('lighter', [])
+    if not isinstance(lighter, list) or not all(isinstance(one, dict) and isinstance(one.get('vram_gb'), (int, float)) for one in lighter):
+        raise ValueError(f'model {name!r}: lighter is a list, and each version in it needs a vram_gb of its own')
     if len(entry.get('input_names') or [''] * takes(entry)[1]) != takes(entry)[1]:
         raise ValueError(f'model {name!r}: input_names must name every one of its {takes(entry)[1]} input files')
     unknown = set(entry.get('gpus') or ()) - set(GPUS)
@@ -88,14 +91,14 @@ def pick(book, kind=None, model=None, files=None, given=()):
     return name, book['models'][name]
 
 
+def versions(entry):
+    """The entry as written, then as each of its lighter versions changes it for a smaller card."""
+    return [entry, *({**entry, **light, 'fill': {**entry.get('fill', {}), **light.get('fill', {})}} for light in entry.get('lighter', []))]
+
+
 def fitted(entry, memory_gb):
-    """The entry as it runs on a card with this much memory: as written, else with its lighter files. None when neither fits."""
-    if memory_gb >= entry['vram_gb']:
-        return entry
-    light = entry.get('lighter')
-    if not light or memory_gb < light['vram_gb']:
-        return None
-    return {**entry, **light, 'fill': {**entry.get('fill', {}), **light.get('fill', {})}}
+    """The entry as it runs on a card with this much memory: the first version that fits, or None."""
+    return next((version for version in versions(entry) if memory_gb >= version['vram_gb']), None)
 
 
 def workflows(entry):

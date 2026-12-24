@@ -31,7 +31,7 @@ The answer always says which model made it, on which GPU, how long it took, how 
 ## What happens to a job
 
 1. It is checked first: files the model cannot read, options it does not have, a folder that cannot be written to. Past this point a mistake costs a machine start. Then it joins the line of its model. Everything in one line shares one machine, so the model loads once.
-2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`.
+2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, the job goes on to the next best model of its type that has a smaller card, or this computer, to try. A job that names its model with `--model` waits for that model instead. What is left stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`. The answer says all of this under `how`.
 3. Files travel through Google's command and are checked on arrival. Nothing in your folder is ever overwritten.
 4. When a line is done, its machine goes to the line that has waited longest and fits on it. Google may let an account have only one machine at a time, and a new one can be hours away. Fleet learns that limit from Google's own refusal, and the other lines then say which model they are waiting for.
 5. With nobody waiting, the machine is shut down one minute after the last job, and Fleet checks with Google that it is gone. Until Google says so, that line rents no other. After 4 hours a machine takes no new work.
@@ -73,12 +73,12 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 
 | Field | What it does |
 | --- | --- |
-| `defaults` | For each type a list; the first model that takes this many input files and knows the given options gets the job |
+| `defaults` | For each type a list, best first. The first model that takes this many input files and knows the given options gets the job; the ones after it step in when no card for it is free |
 | `inputs` | Fewest and most input files |
 | `input_names` | What a workflow of your own calls its files, in order, like `["START_IMAGE", "CONTROL_VIDEO"]`. The endings `_IMAGE`, `_VIDEO` and `_AUDIO` count |
 | `vram_gb` | Memory it needs; decides which cards are asked for |
 | `weights` | Files to download, under `repo@commit` on Hugging Face or under a web address. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
-| `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on. `at_most` holds number options down there, like `{"detail": 1024}`; the answer then says so under `lowered_for_this_card` |
+| `lighter` | A list of versions for smaller cards, biggest first. Each has a `vram_gb` of its own and whatever else differs, mostly `weights` and `fill`. `at_most` holds number options down there, like `{"detail": 1024}`; the answer then says so under `lowered_for_this_card` |
 | `options`, `limits`, `choices` | What a caller may change, with the default. A seed of -1 means a new one each time; the answer names the one used |
 | `good_at`, `tips` | Shown to agents |
 | `longest` | Most characters of prompt and options together, for a model that silently cuts longer text |
@@ -93,7 +93,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 
 **`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs) (or keep it anywhere and give its full path as `graph`), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what works on it. `{{COUNT}}` is the number of input files. `{{CUTOUT}}` is true when picture 1 has a see-through background; a workflow that does not ask for it gets its pictures on white. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
 
-**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment. Whatever `make` returns comes back to the caller under `details`. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`hy-flash` runs llama.cpp that way). Its answers come back row by row as `answers.jsonl`; a row without an answer says why in `error`.
+**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment. Whatever `make` returns comes back to the caller under `details`. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`qwen4` runs llama.cpp that way, fetched by `get_llama.py`). Its answers come back row by row as `answers.jsonl`; a row without an answer says why in `error`.
 
 ## Settings
 

@@ -95,6 +95,7 @@ class Feed:
         if self.ending or time.time() < self.send_at:
             return False
         for job in self.store.in_line(self.line.model)[:1]:
+            tried = [*job.get('moved', []), *self.tried]
             try:
                 self.machine.send(self.store.folder(job['id']), job)
             except (ColabError, OSError) as exc:
@@ -105,7 +106,7 @@ class Feed:
                 return False
             job.update(state='running', where='Google Colab' if self.machine.where == 'colab' else 'this computer', gpu=self.card(), sent=now(),
                        note='Sent to the machine.' if self.ready else 'The machine is setting the model up.',
-                       how='. '.join(self.tried) + f'. So it ran on {self.machine.gpu or "this computer"}.' if self.tried else '')
+                       how='. '.join(tried) + f'. So {job["model"]} ran on {self.machine.gpu or "this computer"}.' if tried else '')
             self.store.save(job)
             self.sent[job['id']] = job
             self.quiet_since = time.time()

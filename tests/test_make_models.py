@@ -36,7 +36,9 @@ class EntryTests(unittest.TestCase):
                 self.assertTrue(entry['engine'] != 'script' or (VM / f'script_{entry["script"]}.py').is_file())
                 self.assertTrue(entries.gpus_for(entry) or entry.get('local'), 'runs nowhere')
                 self.assertLessEqual(len(json.dumps(entry)), 3000, 'an entry stays small')
-                for version in filter(None, (entry, entry.get('lighter'))):
+                sizes = [version['vram_gb'] for version in entries.versions(entry)]
+                self.assertEqual(sizes, sorted(set(sizes), reverse=True), 'the biggest version that fits is the first that fits')
+                for version in entries.versions(entry):
                     for source in version.get('weights', {}):
                         self.assertRegex(source, r'^([\w.-]+/[\w.-]+@|https://\S+/)[0-9a-f]{40}$', 'weights are pinned to one commit')
                 handin.options_for(name, entry, {})
@@ -53,7 +55,7 @@ class EntryTests(unittest.TestCase):
                     with self.subTest(name, card=card, files=count):
                         values = {**version.get('fill', {}), 'PROMPT': 'a "quoted" fox', **{k.upper(): v for k, v in handin.options_for(name, entry, {}).items()},
                                   'COUNT': count, 'CUTOUT': False, **{f'IN{i}_IMAGE': f'{i}.png' for i in range(1, count + 1)}}
-                        graph = json.loads((machines.GRAPHS / engine_comfy.graph_for(entry['graph'], count)).read_text())
+                        graph = json.loads((machines.GRAPHS / engine_comfy.graph_for(version['graph'], count)).read_text())
                         ready = comfy_run.fill(comfy_run.prune(graph, values), values)
                         self.assertNotIn('{{', json.dumps(ready))
                         for node in ready.values():
@@ -118,7 +120,7 @@ class MachineTests(unittest.TestCase):
 
     def test_a_small_card_holds_an_option_down_and_says_so(self):
         (self.root / 'g.json').write_text('{"x": {"class_type": "SaveIt", "inputs": {"detail": "{{DETAIL}}", "faces": "{{FACES}}"}}}')
-        entry = {'vram_gb': 24, 'graph': 'g.json', 'lighter': {'vram_gb': 14, 'at_most': {'detail': 1024}}}
+        entry = {'vram_gb': 24, 'graph': 'g.json', 'lighter': [{'vram_gb': 14, 'at_most': {'detail': 1024}}]}
         for memory, detail, told in ((24, 1536, {}), (15, 1024, {'lowered_for_this_card': {'detail': 1024}})):
             worker = types.SimpleNamespace(root=self.root, config=entries.fitted(entry, memory))
             (self.root / 'in').mkdir(exist_ok=True)
