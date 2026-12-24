@@ -26,12 +26,12 @@ fleet make                # what is in line, what is running, every model and op
 
 An agent calls the tool with the same words: `make({type: "picture", prompt: "...", inputs: ["/full/path.png"], out: "/full/folder"})`. A job that needs longer than about 45 seconds comes back with an id; the agent calls again with only `job` to keep waiting.
 
-The answer always says which model made it, on which GPU, how long it took, how many compute units it used, what was tried first if the big card was not free, and the license with anything you owe (a credit, a notice that it is AI-made).
+The answer always says which model made it, on which GPU, how long it took, how many compute units it used, what was tried first if the big card was not free, the seed that gives the same result again, and the license with anything you owe (a credit, a notice that it is AI-made).
 
 ## What happens to a job
 
 1. It joins the line of its model. Everything in one line shares one machine, so the model loads once.
-2. Fleet asks Colab for the biggest card, then for smaller ones the model fits on. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`.
+2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, a few small models run on this computer at the lowest priority. Otherwise the job stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`.
 3. Files travel through Google's command and are checked on arrival. Nothing in your folder is ever overwritten.
 4. One minute after the last job the machine is shut down, and Fleet checks with Google that it is gone. If Fleet itself dies, the machine gives itself back a few minutes after the work stops, and no machine lives longer than 4 hours.
 
@@ -69,15 +69,17 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | `vram_gb` | Memory it needs; decides which cards are asked for |
 | `weights` | Files to download, under `repo@commit`. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
 | `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on |
-| `options`, `limits`, `choices` | What a caller may change, with the default. A seed of -1 means a new one each time; the one used is in the receipt |
+| `options`, `limits`, `choices` | What a caller may change, with the default. A seed of -1 means a new one each time; the answer names the one used |
 | `good_at`, `tips` | Shown to agents |
+| `longest` | Most characters of prompt and options together, for a model that silently cuts longer text |
+| `before` | Shell commands to run on the machine: for `comfy` in ComfyUI's folder once it is installed, for `script` before the packages |
 | `accept` | Page where the owner has to agree to the license; `fleet make signin` offers it |
 | `gpus` | Only these cards, best first. `[]` means never on Colab |
 | `local` | `{"ram_gb": 3}` if it may run on this computer |
 
-**`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what hangs on it. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
+**`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what works on it. `{{COUNT}}` is the number of input files. `{{CUTOUT}}` is true when picture 1 has a see-through background; a workflow that does not ask for it gets its pictures on white. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
 
-**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment, `before` lists shell commands to run first. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`hy-flash` runs llama.cpp that way).
+**`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment. Whatever `make` returns comes back to the caller under `details`. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`hy-flash` runs llama.cpp that way).
 
 ## Settings
 

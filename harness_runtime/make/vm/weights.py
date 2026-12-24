@@ -1,9 +1,10 @@
-"""Bring a model's files to this machine: from Hugging Face, or from the owner's Google Drive when that measured faster."""
+"""Bring a model's files to this machine: from Hugging Face or a web address, or from the owner's Google Drive when that measured faster."""
 from __future__ import annotations
 
 import os
 import shutil
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,7 +14,7 @@ DRIVE = Path('/content/drive/MyDrive/fleet-make')
 def wanted(config, listing=None):
     """[(repo, revision, path in repo, path under models/)] from {"repo@revision": ["file", "file => folder/name", "*", "* => folder"]}.
 
-    A * is the whole repo, kept in its own shape."""
+    A * is the whole repo, kept in its own shape. A repo can also be a web address that the file names are added to."""
     rows = []
     for source, files in (config.get('weights') or {}).items():
         repo, _, revision = source.partition('@')
@@ -39,7 +40,7 @@ def fetch(worker, models):
     if not rows:
         return 0
     worker.say(f'Loading the model files ({len(rows)}).')
-    take = from_drive if worker.config.get('weights_from') == 'drive' else from_hub
+    take = from_drive if worker.config.get('weights_from') == 'drive' else from_source
     begun = time.time()
     with ThreadPoolExecutor(4) as pool:
         sizes = list(pool.map(lambda row: take(models, *row), rows))
@@ -48,12 +49,20 @@ def fetch(worker, models):
     return round(total, 1)
 
 
-def from_hub(models, repo, revision, path, target):
-    os.environ.setdefault('HF_XET_HIGH_PERFORMANCE', '1')
-    os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
-    from huggingface_hub import hf_hub_download
+def from_source(models, repo, revision, path, target):
     room = models.parent / 'arriving' / repo.replace('/', '--')
-    got = Path(hf_hub_download(repo, path, revision=revision, local_dir=room, token=False))  # looking for one asks Colab, which only answers a browser
+    if repo.startswith('https://'):
+        got = room / path
+        got.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(f'{repo}/{path}', timeout=60) as source, open(got, 'wb') as sink:
+            shutil.copyfileobj(source, sink, 16 * 1024 * 1024)
+            if sink.tell() != int(source.headers.get('Content-Length') or sink.tell()):
+                raise RuntimeError(f'{path} arrived incomplete')
+    else:
+        os.environ.setdefault('HF_XET_HIGH_PERFORMANCE', '1')
+        os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
+        from huggingface_hub import hf_hub_download
+        got = Path(hf_hub_download(repo, path, revision=revision, local_dir=room, token=False))  # looking for one asks Colab, which only answers a browser
     final = models / target
     final.parent.mkdir(parents=True, exist_ok=True)
     os.replace(got, final)
@@ -62,9 +71,9 @@ def from_hub(models, repo, revision, path, target):
 
 def from_drive(models, repo, revision, path, target):
     """Straight copies in big blocks; the first time a file is not in Drive yet, it comes from Hugging Face and is saved there."""
-    kept, final = DRIVE / repo / path, models / target
+    kept, final = DRIVE / repo.removeprefix('https://') / path, models / target
     if not kept.is_file():
-        size = from_hub(models, repo, revision, path, target)
+        size = from_source(models, repo, revision, path, target)
         kept.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(final, kept.with_suffix('.part'))
         kept.with_suffix('.part').rename(kept)

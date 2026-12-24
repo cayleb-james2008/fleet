@@ -169,6 +169,33 @@
    "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1},
    "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
   },
+  "ltx-fine": {
+   "type": "video",
+   "title": "LTX-2.5, its makers' production settings",
+   "license": "LTX-2 Community: free under $10M yearly revenue; say that content is AI-made",
+   "accept": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler",
+   "good_at": "The same clips as ltx with finer detail, in about twice the time.",
+   "tips": "Describe the motion, the camera and the sound in order. Width and height 0 follow the first frame, or 1280x704 without one.",
+   "engine": "comfy",
+   "graph": {"0": "ltx-fine-0.json", "1": "ltx-fine-1.json"},
+   "inputs": [0, 1],
+   "vram_gb": 80,
+   "weights": {
+    "comfyicu/LTX-2.5@1026e00f808dbd9601911479b22d65b760737dc8": [
+     "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+     "vae/ltx-2.5-audio-vae-bf16.safetensors",
+     "vae/ltx-2.5-video-vae-bf16.safetensors"
+    ],
+    "unsloth/LTX-2.5-GGUF@ac3c540c6025903784336e99b2dc179385c4c3b7": ["text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"],
+    "https://www.modelscope.cn/models/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler/resolve/d6ef28ae7693a5686755fca60c9f989f973ee23e": [
+     "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors => loras/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
+    ]
+   },
+   "fill": {"MODEL": "ltx-2.5-22b-distilled-transformer-bf16.safetensors", "READER": "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"},
+   "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1},
+   "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
+  },
   "cosmos": {
    "type": "video",
    "title": "Cosmos 3 Super Image2Video 4-Step",

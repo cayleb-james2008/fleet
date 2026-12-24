@@ -42,7 +42,7 @@ class EntryTests(unittest.TestCase):
                 self.assertLessEqual(len(json.dumps(entry)), 3000, 'an entry stays small')
                 for version in filter(None, (entry, entry.get('lighter'))):
                     for source in version.get('weights', {}):
-                        self.assertRegex(source, r'^[\w.-]+/[\w.-]+@[0-9a-f]{40}$', 'weights are pinned to one commit')
+                        self.assertRegex(source, r'^([\w.-]+/[\w.-]+@|https://\S+/)[0-9a-f]{40}$', 'weights are pinned to one commit')
                 entries.options_for(name, entry, {})
 
     def test_every_graph_is_wired_and_filled_for_every_number_of_files(self):
@@ -92,6 +92,7 @@ class MachineTests(unittest.TestCase):
         rows = weights.wanted(config, listing=lambda repo, revision: ['config.json', 'sub/model.bin'])
         self.assertEqual([row[3] for row in rows], ['vae/x.safetensors', 'loras/z.bin', 'voice/config.json', 'voice/sub/model.bin', 'config.json', 'sub/model.bin'])
         self.assertEqual(rows[1][:3], ('a/b', 'c1', 'deep/y.bin'))
+        self.assertEqual(weights.wanted({'weights': {'https://host/repo/c4': ['x.bin => loras/x.bin']}}), [('https://host/repo/c4', None, 'x.bin', 'loras/x.bin')])
 
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'needs Pillow, which the machine has')
     def test_a_cut_out_picture_keeps_its_edges_or_gets_a_white_ground(self):
