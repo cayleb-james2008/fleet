@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 FAKES = ROOT / 'tests' / 'make_fakes'
+VM = ROOT / 'harness_runtime' / 'make' / 'vm'  # what runs on the machine itself
 
 if sys.platform != 'win32':
     from harness_runtime.make import api, machines  # noqa: E402
@@ -23,6 +24,14 @@ if sys.platform != 'win32':
     from harness_runtime.make.store import Store  # noqa: E402
 PRETEND = {'type': 'picture', 'title': 'Pretend', 'license': 'MIT', 'engine': 'pretend', 'vram_gb': 20, 'inputs': [0, 3], 'files': 'any', 'beat_s': 0.2,
            'options': {'count': 1, 'seconds': 0.0, 'seed': 1, 'fast': False}}
+
+
+class ScriptCase(unittest.TestCase):
+    """Ground for a script of the machine that is tested by itself."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
 
 
 @unittest.skipIf(sys.platform == 'win32', "Google's colab command needs Linux or macOS")

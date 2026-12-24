@@ -31,7 +31,7 @@ The answer always says which model made it, on which GPU, how long it took, how 
 ## What happens to a job
 
 1. It is checked first: files the model cannot read, options it does not have, a folder that cannot be written to. Past this point a mistake costs a machine start. Then it joins the line of its model. Everything in one line shares one machine, so the model loads once.
-2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, the job goes on to the next best model of its type that has a smaller card, or this computer, to try. A job that names its model with `--model` waits for that model instead. What is left stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`. The answer says all of this under `how`.
+2. Fleet asks Colab for the 96 GB card (G4), then for smaller ones the model fits on, and for an H100 last, because it costs twice as much an hour. If none is free, the job goes on to the next best model of its type that has a smaller card, or this computer, to try. If the cards are not the trouble (nobody is signed in, the connection is down, or a notebook of your own takes the only place), only a model that runs on this computer takes over. A job that names its model with `--model` waits for that model instead. What is left stays in line: Fleet asks again every 90 seconds for 3 hours, then keeps the job for the next `fleet make`. The answer says all of this under `how`.
 3. Files travel through Google's command and are checked on arrival. Nothing in your folder is ever overwritten.
 4. When a line is done, its machine goes to the line that has waited longest and fits on it. Google may let an account have only one machine at a time, and a new one can be hours away. Fleet learns that limit from Google's own refusal, and the other lines then say which model they are waiting for.
 5. With nobody waiting, the machine is shut down one minute after the last job, and Fleet checks with Google that it is gone. Until Google says so, that line rents no other. After 4 hours a machine takes no new work.
@@ -90,6 +90,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | `accept` | Page where the owner has to agree to the license; `fleet make signin` offers it |
 | `gpus` | Only these cards, best first. `[]` means never on Colab |
 | `local` | `{"ram_gb": 3}` if it may run on this computer |
+| `english_only` | `true` keeps text in another alphabet from moving on to this model by itself |
 
 **`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs) (or keep it anywhere and give its full path as `graph`), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what works on it. `{{COUNT}}` is the number of input files. `{{CUTOUT}}` is true when picture 1 has a see-through background; a workflow that does not ask for it gets its pictures on white. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
 

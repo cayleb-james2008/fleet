@@ -11,6 +11,7 @@ from make_case import MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
     from harness_runtime.make import api, entries  # noqa: E402
+    from harness_runtime.make.line import Line  # noqa: E402
     from harness_runtime.make.store import Store  # noqa: E402
     from harness_runtime.make.turns import Turns  # noqa: E402
 
@@ -164,6 +165,57 @@ class FallbackTests(MakeCase):
         self.assertEqual([other['model'] for other in job['others']], ['here'])
         self.assertEqual(self.hand_on('best', 'here'), ['here'])
         self.assertEqual((self.job(job)['state'], self.job(job)['where']), ('done', 'this computer'))
+
+    def test_trouble_that_would_stop_any_model_moves_no_job_to_a_weaker_one(self):
+        cards = {'G4': 'ok', 'T4': 'ok'}
+        for trouble, plan in (('not signed in', {'signed_in': False}), ('offline', {}), ("the owner's own notebook", {'limit': 1})):
+            with self.subTest(trouble):
+                self.models({'give_up_s': 0}, best={'vram_gb': 60}, small={'vram_gb': 14}, here={'gpus': [], 'local': {'ram_gb': 1}})
+                self.plan(**cards, **plan)
+                if 'limit' in plan:
+                    self.machine('opened in a browser', by='the owner', gpu='T4', endpoint='mine')
+                self.network(trouble != 'offline')
+                job = self.submit()
+                self.assertEqual([other['model'] for other in job['others']], ['small', 'here'])
+                self.hand_on('best')
+                self.assertEqual((self.job(job)['model'], self.job(job)['others']), ('here', []), 'this computer needs none of that')
+                self.models({'give_up_s': 0}, best={'vram_gb': 60}, small={'vram_gb': 14})
+                kept = self.submit()
+                self.hand_on('best')
+                self.assertEqual((self.job(kept)['model'], self.job(kept)['state']), ('best', 'waiting'))
+                self.network(True)
+
+    def test_a_model_taken_off_the_list_meanwhile_is_passed_over(self):
+        self.models({'give_up_s': 0}, best={'vram_gb': 60}, small={'vram_gb': 20}, tiny={'vram_gb': 14})
+        self.plan()
+        job, real = self.submit(), entries.load
+        without = lambda root: {**real(root), 'models': {k: v for k, v in real(root)['models'].items() if k != 'small'}}  # noqa: E731
+        line = Line(self.root, 'best')
+        with mock.patch.object(entries, 'load', without), mock.patch.object(api, 'start_runner'):
+            line.run()
+        self.assertEqual(self.job(job)['model'], 'tiny')
+
+    def test_a_stop_catches_a_job_on_its_way_to_the_next_model(self):
+        self.models(best={'vram_gb': 60}, small={'vram_gb': 14})
+        self.plan(T4='ok')
+        job, real, stopping = self.submit(), Store.save, []
+
+        def save(store, one):
+            if one['model'] == 'small' and not stopping:
+                stopping.append(threading.Thread(target=api.stop, args=(self.root,)))
+                stopping[0].start()
+                time.sleep(0.5)  # a stop without a lock would be through by now, and this would put the job back in line
+            return real(store, one)
+        with mock.patch.object(Store, 'save', save), mock.patch.object(api, 'STOP_S', 2):
+            self.hand_on('best')
+            stopping[0].join()
+        self.assertEqual((self.job(job)['state'], self.job(job)['error']), ('failed', 'Stopped before it ran.'))
+        self.assertEqual(self.granted(), 0)
+
+    def test_text_in_another_alphabet_does_not_go_to_a_voice_that_only_knows_english(self):
+        self.models(best={'vram_gb': 60}, plain={'vram_gb': 14, 'english_only': True})
+        for prompt, others in (('The gate is open: 5 °C!', ['plain']), ('門は開いている。', []), ('Das Tor ist geöffnet.', [])):
+            self.assertEqual([other['model'] for other in self.submit(prompt)['others']], others, prompt)
 
     def test_a_job_does_not_move_on_while_a_machine_it_can_use_is_on(self):
         self.models({'give_up_s': 0}, best={'vram_gb': 60}, small={'vram_gb': 14})

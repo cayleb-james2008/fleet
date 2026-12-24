@@ -109,7 +109,7 @@ def options_for(name, entry, given):
         if key in given and not low <= out[key] <= high:
             raise ValueError(f'{name}: {key} must be between {low} and {high}, not {out[key]}')
     for key, allowed in (entry.get('choices') or {}).items():
-        if out[key] not in allowed:
+        if key in out and out[key] not in allowed:
             raise ValueError(f'{name}: {key} must be one of {", ".join(map(str, allowed))}, not {out[key]}')
     if out.get('seed') == -1:  # -1 asks for a new result each time; the number used goes into the receipt
         out['seed'] = secrets.randbelow(2 ** 31)

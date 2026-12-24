@@ -20,6 +20,7 @@ SAMPLE = "Well, there you are at last. I have waited a very long time for this d
 DESIGN = ['--with', 'qwen-tts==0.1.1', '--with', 'torch==2.9.0', '--with', 'torchaudio==2.9.0']
 SMALL = 'drama3-small-IQ3_XXS.gguf'
 FRAMES = 21.5  # sound frames a second
+RATE = 44100   # samples a second in the compressed engine, both ways
 CLEAR = 0.6    # below this share of matching letters a take is reported as unclear
 engine = ears = home = None
 
@@ -64,16 +65,32 @@ class Small:
 
     def voice(self, clip, text, number):
         from drama3_torch.text import Take
-        sound, rate = soundfile.read(clip, dtype='float32', always_2d=True)
-        return Take(f'<|speaker:{number}|> {text}', self.model.encode_reference(torch.from_numpy(sound.T.copy()), rate))
+        return Take(f'<|speaker:{number}|> {text}', self.model.encode_reference(torch.from_numpy(at(RATE, clip)), RATE))
 
     def say(self, text, voices, seed, room):
         from drama3_torch.generate import Sampling
-        done = self.model.generate(text, voices, sampling=Sampling(max_frames=room, seed=seed))
-        return done.sample_rate, done.audio.numpy()
+        try:
+            return RATE, self.model.generate(self.named(text), voices, sampling=Sampling(max_frames=room, seed=seed)).audio.numpy()
+        except RuntimeError as exc:
+            if 'before producing audio' not in str(exc):
+                raise
+            return RATE, numpy.zeros(RATE // 10, dtype='float32')  # a silent take like any other: the next one has another seed
+
+    def named(self, text):
+        """The engine cuts a line in passages of 200 characters, and one that does not say who speaks goes to speaker 0. So every sentence says it."""
+        if len(text) <= 200 or '<|speaker:' not in text:
+            return text
+        who, out = '', []
+        for part in re.split(r'(<\|speaker:\d+\|>)', text):
+            if part.startswith('<|speaker:'):
+                who = part
+            else:
+                out += [f'{who} {sentence}'.strip() for sentence in re.split(r'(?<=[.!?])\s+|(?<=[。！？])', part.strip()) if sentence]
+        return ' '.join(out)
 
     def invent(self, about, seed, target):
-        rate, sound = self.say(f'[{re.sub(r"[][<>]", " ", about)}] {SAMPLE}', [], seed, int(20 * FRAMES))
+        about = ' '.join(re.sub(r'[][<>]', ' ', about).split())[:160]  # with more, the first passage would be all description and no words
+        rate, sound = self.say(f'[{about}] {SAMPLE}', [], seed, int(20 * FRAMES))
         soundfile.write(target, trimmed(sound, rate), rate)
 
 
@@ -85,11 +102,16 @@ def load(config):
     ears = pipeline('automatic-speech-recognition', model=str(home / 'ears'), dtype=torch.float16, device='cuda:0')
 
 
-def heard(path):
+def at(rate, path):
+    """A sound file as one channel with this many samples a second."""
     from scipy.signal import resample_poly
-    sound, rate = soundfile.read(path, dtype='float32', always_2d=True)
-    common = gcd(16000, rate)  # Whisper listens at 16 kHz
-    return ears({'raw': resample_poly(sound.mean(1), 16000 // common, rate // common), 'sampling_rate': 16000}, return_timestamps=True)['text'].strip()
+    sound, own = soundfile.read(path, dtype='float32', always_2d=True)
+    common = gcd(rate, own)
+    return resample_poly(sound.mean(1), rate // common, own // common).astype('float32')
+
+
+def heard(path):
+    return ears({'raw': at(16000, path), 'sampling_rate': 16000}, return_timestamps=True)['text'].strip()  # Whisper listens at 16 kHz
 
 
 def match(wanted, said):
@@ -127,7 +149,7 @@ def trimmed(sound, rate):
 
 def speak(text, voices, seed, target):
     """The best of up to four takes, with how much of the text it really says."""
-    room = int((min(len(text.encode()), 300) / 11 + 4) * FRAMES)  # enough for a slow reading of one 300-byte passage, so silence cannot run on
+    room = int((min(len(text.encode()), 300 if text.isascii() else 600) / 11 + 4) * FRAMES)  # a slow reading of one passage, so silence cannot run on
     best = (-1.0, None)
     for attempt in range(4):
         rate, sound = engine.say(text, voices, seed + attempt, room)
