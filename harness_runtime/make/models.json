@@ -153,6 +153,23 @@
    "options": {"width": 0, "height": 0, "seconds": 5.0, "seed": -1, "avoid": "blurry, low quality, distorted, watermark, text"},
    "limits": {"width": [0, 1920], "height": [0, 1920], "seconds": [1, 20]}
   },
+  "cosmos": {
+   "type": "video",
+   "title": "Cosmos 3 Super Image2Video 4-Step",
+   "license": "OpenMDW 1.1: free for any use",
+   "good_at": "A silent clip from a first frame.",
+   "tips": "Describe what is seen, then the motion from beginning to end in one shot. Size 480 is what NVIDIA advises; the shape follows the picture.",
+   "engine": "script",
+   "script": "cosmos",
+   "python": "3.12",
+   "pip": ["--torch-backend=cu128", "torch==2.11.0", "torchvision==0.26.0", "diffusers==0.43.0", "nvidia-modelopt==0.44.0", "transformers==5.5.4", "accelerate", "imageio", "imageio-ffmpeg", "av"],
+   "inputs": [1, 1],
+   "vram_gb": 80,
+   "weights": {"nvidia/Cosmos3-Super-Image2Video-4Step@e9def4306d3394f9dad8da1ab1108e33ff25a778": ["*"]},
+   "options": {"seconds": 5.0, "size": 480, "seed": -1},
+   "limits": {"seconds": [1, 16]},
+   "choices": {"size": [480, 720]}
+  },
   "stable-audio-music": {
    "type": "music",
    "title": "Stable Audio 3 Medium",
