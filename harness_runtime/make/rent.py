@@ -150,7 +150,7 @@ class Rent:
     def here(self, tried):
         local = self.entry.get('local')
         if not local:
-            tried.append('This computer cannot run this model')
+            tried.append('This computer cannot run this model' + (f', but it can run {" or ".join(self.line.stand_ins)}' if self.line.stand_ins else ''))
             return None
         spare = free_gb() - self.settings['keep_free_gb']
         if spare < local['ram_gb']:

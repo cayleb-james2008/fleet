@@ -131,6 +131,13 @@ class FallbackTests(MakeCase):
         self.assertEqual((done['state'], done['where'], done['units']), ('done', 'this computer', 0))
         self.assertTrue(done['how'].endswith('So it ran on this computer.'))
 
+    def test_a_job_that_has_to_wait_is_told_what_could_do_it_here(self):
+        self.models({'give_up_s': 0}, pretend={}, small={'gpus': [], 'local': {'ram_gb': 1}})
+        self.plan()
+        job = self.submit()
+        self.run_line()
+        self.assertIn('This computer cannot run this model, but it can run small. ', self.job(job)['note'])
+
     def test_a_job_with_nowhere_to_go_keeps_its_place_and_runs_later(self):
         self.models(pretend={'local': {'ram_gb': 10 ** 6}})
         self.plan(G4='busy')

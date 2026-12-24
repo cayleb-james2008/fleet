@@ -34,6 +34,7 @@ class Line:
         self.store = Store(root)
         book = entries.load(root)
         self.model, self.entry = entries.pick(book, model=model)
+        self.stand_ins = [n for n, e in book['models'].items() if e['type'] == self.entry['type'] and e.get('local') and n != model]
         self.settings = {**SETTINGS, **book['settings']}
         self.colab = Colab(self.store.base)
         self.turns = Turns(self.store, model)
