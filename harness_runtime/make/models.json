@@ -303,7 +303,7 @@
     "torchaudio==2.9.0",
     "moss-soundeffect-v2 @ git+https://github.com/OpenMOSS/MOSS-TTS@6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0#subdirectory=moss_soundeffect_v2"
    ],
-   "vram_gb": 12,
+   "vram_gb": 17,
    "env": {"TORCHDYNAMO_DISABLE": "1"},
    "weights": {"OpenMOSS-Team/MOSS-SoundEffect-v2.0@517659da401f2702565ddafda9379efc7ccfc6ab": ["*"]},
    "options": {"seconds": 3.0, "steps": 100, "seed": -1, "format": "flac"},
