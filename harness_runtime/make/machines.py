@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from .colab import ColabError, clean
+from .entries import workflows
 
 VM = Path(__file__).resolve().parent / 'vm'
 GRAPHS = Path(__file__).resolve().parent / 'graphs'
@@ -32,11 +33,16 @@ worker.main('/{root}', json.loads(base64.b64decode('{config}')))
 '''
 
 
-def bundle():
-    """Our own machine-side code and graphs, packed small enough to travel inside the first command."""
+def luggage(config):
+    """What the machine needs of ours: its code and Fleet's workflows, then the model's own workflow if that is kept elsewhere."""
+    return [*sorted([*VM.glob('*.py'), *GRAPHS.glob('*.json')]), *(path for path in workflows(config) if path.is_absolute())]
+
+
+def bundle(config):
+    """All of it packed small enough to travel inside the first command."""
     blob = io.BytesIO()
     with tarfile.open(fileobj=blob, mode='w:xz') as tar:
-        for path in sorted([*VM.glob('*.py'), *GRAPHS.glob('*.json')]):
+        for path in luggage(config):
             tar.add(path, arcname=path.name)
     return blob.getvalue()
 
@@ -228,7 +234,7 @@ class ColabMachine(Machine):
     def begin(self, config):
         script = self.room / 'boot.py'
         config = {**config, 'on_colab': True, 'comfy_home': f'/{REMOTE}/ComfyUI'}
-        script.write_text(BOOT.format(root=self.root, code=base64.b64encode(bundle()).decode(),
+        script.write_text(BOOT.format(root=self.root, code=base64.b64encode(bundle(config)).decode(),
                                       config=base64.b64encode(json.dumps(config).encode()).decode()), encoding='utf-8')
         self.start(self.colab.stream(self.name, script))
 

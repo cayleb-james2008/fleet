@@ -13,6 +13,7 @@ from pathlib import Path
 from . import entries
 
 FILES = {'picture': 'picture', 'video': 'picture', '3d': 'picture', 'voice': 'sound', 'text': 'text'}  # what each type takes as input
+NAMED = {'_IMAGE': 'picture', '_AUDIO': 'sound'}  # or, when a workflow has names of its own for its files, what the name says
 STARTS = {
     'picture': (b'\x89PNG', b'\xff\xd8\xff', b'GIF8', b'BM', b'II*\0', b'MM\0*'),
     'sound': (b'ID3', b'\xff\xfb', b'\xff\xfa', b'\xff\xf3', b'\xff\xf2', b'fLaC', b'OggS'),
@@ -31,8 +32,11 @@ def check(model, entry, prompt, files, out, given, name):
         prompt.encode()
     except UnicodeEncodeError:
         raise ValueError('the prompt holds a broken character (half of an emoji)') from None
-    for path in files:
-        look(path, entry.get('files') or FILES.get(entry['type']))
+    for path, own in zip(files, entry.get('input_names') or [''] * high):
+        look(path, NAMED.get(own[-6:], 'any') if own else entry.get('files') or FILES.get(entry['type']))
+    for path in entries.workflows(entry):
+        if path.is_absolute() and not path.is_file():
+            raise ValueError(f'the workflow of {model} is not there any more: {path}')
     options = options_for(model, entry, given or {})
     letters = len(prompt) + sum(len(v) for v in options.values() if isinstance(v, str))
     if letters > entry.get('longest', letters):

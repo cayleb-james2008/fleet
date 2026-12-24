@@ -10,8 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import machines
-from .machines import GRAPHS, Machine
+from .machines import Machine, luggage
 
 
 def free_gb():
@@ -40,10 +39,10 @@ class LocalMachine(Machine):
 
     def open(self):
         self.root.mkdir(parents=True, exist_ok=True)
-        for path in [*machines.VM.glob('*.py'), *GRAPHS.glob('*.json')]:
-            shutil.copyfile(path, self.root / path.name)
 
     def begin(self, config):
+        for path in luggage(config):
+            shutil.copyfile(path, self.root / path.name)
         settings = self.root / 'config.json'
         settings.write_text(json.dumps({**config, 'on_colab': False}), encoding='utf-8')
         command = [config.get('worker_python') or sys.executable, '-u', str(self.root / 'worker.py'), str(self.root), str(settings)]

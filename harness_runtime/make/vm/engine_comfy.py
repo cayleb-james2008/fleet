@@ -114,18 +114,17 @@ class Engine:
 
     def run(self, job, inputs, out):
         given = sorted(inputs.iterdir())
-        text = (self.worker.root / graph_for(self.config['graph'], len(given))).read_text(encoding='utf-8')
+        text = (self.worker.root / Path(graph_for(self.config['graph'], len(given))).name).read_text(encoding='utf-8')
         graph, wants_cutout = json.loads(text), '{{CUTOUT}}' in text
         lowered = {k: most for k, most in self.config.get('at_most', {}).items() if job['options'][k] > most}  # what this card has the memory for
         options = {**job['options'], **lowered}
         values = {**self.config.get('fill', {}), 'PROMPT': job['prompt'], **{k.upper(): v for k, v in options.items()}, 'COUNT': len(given)}
         if wants_cutout:
             values['CUTOUT'] = see_through(given[0])
-        for i, path in enumerate(given, 1):
-            kind = KINDS.get(path.suffix, 'IMAGE')
-            if kind == 'IMAGE' and not wants_cutout and see_through(path):
-                path = on_white(path)
-            values[f'IN{i}_{kind}'] = str(path)
+        kinds = [KINDS.get(path.suffix, 'IMAGE') for path in given]
+        names = self.config.get('input_names') or [f'IN{i}_{kind}' for i, kind in enumerate(kinds, 1)]
+        for name, kind, path in zip(names, kinds, given):
+            values[name] = str(on_white(path) if kind == 'IMAGE' and not wants_cutout and see_through(path) else path)
         try:
             done = comfy_run.run(self.server, graph, values, out, timeout=self.config.get('job_max_s', 2700))
         except SystemExit as exc:

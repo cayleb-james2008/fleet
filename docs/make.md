@@ -75,6 +75,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | --- | --- |
 | `defaults` | For each type a list; the first model that takes this many input files and knows the given options gets the job |
 | `inputs` | Fewest and most input files |
+| `input_names` | What a workflow of your own calls its files, in order, like `["START_IMAGE", "CONTROL_VIDEO"]`. The endings `_IMAGE`, `_VIDEO` and `_AUDIO` count |
 | `vram_gb` | Memory it needs; decides which cards are asked for |
 | `weights` | Files to download, under `repo@commit` on Hugging Face or under a web address. `=>` renames, `*` takes the whole repo, `* => folder` puts it in a folder |
 | `lighter` | Other `vram_gb`, `weights` and `fill` for cards the full version does not fit on. `at_most` holds number options down there, like `{"detail": 1024}`; the answer then says so under `lowered_for_this_card` |
@@ -90,7 +91,7 @@ A model is one entry in [`models.json`](../harness_runtime/make/models.json). To
 | `gpus` | Only these cards, best first. `[]` means never on Colab |
 | `local` | `{"ram_gb": 3}` if it may run on this computer |
 
-**`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what works on it. `{{COUNT}}` is the number of input files. `{{CUTOUT}}` is true when picture 1 has a see-through background; a workflow that does not ask for it gets its pictures on white. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
+**`"engine": "comfy"`** runs a ComfyUI workflow. Build it in ComfyUI, export it in API format into [`graphs/`](../harness_runtime/make/graphs) (or keep it anywhere and give its full path as `graph`), and write `{{PROMPT}}`, `{{SEED}}` or any other option name in capitals where the value belongs. Input files are `{{IN1_IMAGE}}`, `{{IN2_IMAGE}}`, or `_AUDIO` and `_VIDEO`; a loader without a file is dropped together with what works on it. `{{COUNT}}` is the number of input files. `{{CUTOUT}}` is true when picture 1 has a see-through background; a workflow that does not ask for it gets its pictures on white. `"nodes": {"https://github.com/...": "<commit>"}` adds custom nodes.
 
 **`"engine": "script"`** is for a model without ComfyUI nodes: a file `vm/script_<name>.py` with `load(config)` and `make(job, files, out)`. `python` and `pip` describe its own environment. Whatever `make` returns comes back to the caller under `details`. A language model needs no new file: `"script": "llm"` starts vLLM with the options in `serve`, or the program in `server` (`hy-flash` runs llama.cpp that way). Its answers come back row by row as `answers.jsonl`; a row without an answer says why in `error`.
 

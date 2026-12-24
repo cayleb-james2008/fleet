@@ -57,6 +57,8 @@ def check(name, entry):
             raise ValueError(f'model {name!r} needs {key!r}')
     if entry['type'] not in KINDS:
         raise ValueError(f'model {name!r}: type must be one of {", ".join(KINDS)}')
+    if len(entry.get('input_names') or [''] * takes(entry)[1]) != takes(entry)[1]:
+        raise ValueError(f'model {name!r}: input_names must name every one of its {takes(entry)[1]} input files')
     unknown = set(entry.get('gpus') or ()) - set(GPUS)
     if unknown:
         raise ValueError(f'model {name!r}: unknown GPU {", ".join(sorted(unknown))}')
@@ -94,6 +96,12 @@ def fitted(entry, memory_gb):
     if not light or memory_gb < light['vram_gb']:
         return None
     return {**entry, **light, 'fill': {**entry.get('fill', {}), **light.get('fill', {})}}
+
+
+def workflows(entry):
+    """The workflow files an entry names: one of Fleet's own by its name, one kept elsewhere by its full path."""
+    named = entry.get('graph') or {}
+    return [Path(name).expanduser() for name in ([named] if isinstance(named, str) else named.values())]
 
 
 def gpus_for(entry):

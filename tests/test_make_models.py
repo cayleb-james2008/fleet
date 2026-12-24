@@ -1,7 +1,9 @@
 """The shipped model list, and how ComfyUI and its model files are set up on the machine, as far as that goes without a GPU."""
 import importlib.util
+import io
 import json
 import sys
+import tarfile
 import tempfile
 import types
 import unittest
@@ -123,6 +125,37 @@ class MachineTests(unittest.TestCase):
             with mock.patch.object(engine_comfy.comfy_run, 'run', return_value={'seconds': 1}) as run:
                 said = engine_comfy.Engine(worker).run({'prompt': '', 'options': {'detail': 1536, 'faces': 9}}, self.root / 'in', self.root)
             self.assertEqual((run.call_args[0][2]['DETAIL'], run.call_args[0][2]['FACES'], said), (detail, 9, {'model_s': 1, **told}))
+
+    def test_a_workflow_kept_elsewhere_travels_along_and_keeps_its_own_names(self):
+        own = self.root / 'far away' / 'trellis.json'  # one of Fleet's graphs has the same name: the owner's own goes first
+        own.parent.mkdir()
+        own.write_text('{"a": {"class_type": "SaveIt", "inputs": {"from": "{{START_IMAGE}}", "by": "{{CONTROL_VIDEO}}"}}}')
+        config = {'graph': {'2': str(own)}, 'input_names': ['START_IMAGE', 'CONTROL_VIDEO']}
+        with tarfile.open(fileobj=io.BytesIO(machines.bundle(config))) as tar:
+            tar.extractall(self.root / 'there', filter='data')
+        self.assertTrue((self.root / 'there/worker.py').is_file())
+        inputs = self.root / 'in'
+        inputs.mkdir()
+        (inputs / '1.gif').write_bytes(b'')
+        (inputs / '2.mp4').write_bytes(b'')
+        worker = types.SimpleNamespace(root=self.root / 'there', config=config)
+        with mock.patch.object(engine_comfy.comfy_run, 'run', return_value={'seconds': 1}) as run, mock.patch.object(engine_comfy, 'see_through', return_value=False):
+            engine_comfy.Engine(worker).run({'prompt': '', 'options': {}}, inputs, self.root)
+        graph, values = run.call_args[0][1:3]
+        self.assertEqual(graph, json.loads(own.read_text()))
+        self.assertEqual((values['START_IMAGE'], values['CONTROL_VIDEO']), (str(inputs / '1.gif'), str(inputs / '2.mp4')))
+        entry = {'type': 'video', 'inputs': [2, 2], **config}
+        for name, start in (('still.png', b'\x89PNG'), ('moves.mp4', b'\0\0\0 ftyp')):
+            (self.root / name).write_bytes(start)
+        still, moves = self.root / 'still.png', self.root / 'moves.mp4'
+        self.assertEqual(handin.check('own', entry, 'run', [still, moves], self.root / 'out', {}, 'jump.mp4')[2], 'jump')
+        with self.assertRaisesRegex(ValueError, 'not a picture'):
+            handin.check('own', entry, 'run', [moves, still], self.root / 'out', {}, '')
+        with self.assertRaisesRegex(ValueError, 'every one of its 3'):
+            entries.check('own', {'title': '', 'license': '', 'engine': 'comfy', 'vram_gb': 1, **entry, 'inputs': [1, 3]})
+        own.unlink()
+        with self.assertRaisesRegex(ValueError, 'far away'):
+            handin.check('own', entry, 'run', [still, moves], self.root / 'out', {}, '')
 
     @unittest.skipUnless(importlib.util.find_spec('PIL'), 'needs Pillow, which the machine has')
     def test_a_cut_out_picture_keeps_its_edges_or_gets_a_white_ground(self):
