@@ -24,7 +24,7 @@ Preconditions:
 - **Verify harness authority.** Run `python3 scripts/authority_check.py --json`. Exit code `0` and JSON contains `"ok": true` with empty `single_source`, `new_untagged_gates`, `new_untagged_permissions`, and `adapter_drift`.
 - **Audit repository environment.** Run `fleet audit --json`. Exit code `0`; JSON reports `"ok": true`, `codebase.oversized_files`, `codebase.any_casts`, `verification.has_feature_map: true`, and `prose.est_root_tokens`.
 - **Verify package & prose budgets.** Run `python3 scripts/doctor.py --no-hindsight`. Exit code `0`; prints `OK scripts/env_audit.py` and `OK prose budgets`.
-- **Run unit tests.** Run `pytest -q tests/test_env_audit.py tests/test_lessons.py tests/test_package.py tests/test_evolve.py`. Exit code `0`; all assertions pass including planted-violation and malformed-input edge cases.
+- **Run unit tests.** Run `pytest -q tests/test_env_audit.py tests/test_lessons.py tests/test_package.py tests/test_evolve*.py`. Exit code `0`; all assertions pass including planted-violation and malformed-input edge cases.
 
 ## Gotchas
 

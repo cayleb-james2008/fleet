@@ -14,8 +14,13 @@ ONE_WAY_FILES = (
     'CORE.md',
     'rules/owner.md',
     'scripts/guard.py',
+    'scripts/guard_probes.py',
     'scripts/authority_check.py',
     'scripts/evolve.py',
+    'scripts/evolve_agents.py',
+    'scripts/evolve_evidence.py',
+    'scripts/evolve_gate.py',
+    'scripts/evolve_ship.py',
     'scripts/ratchet.py',
     'scripts/install.py',
     'scripts/install_apps.py',
@@ -32,7 +37,8 @@ ONE_WAY_CONTENT_RE = re.compile(
     r'(?:\.env\b|secret|token|cookie|credential|password|wallet|schema|publish|rm\s+-rf|force[- ]?push|Hard lines)',
     re.I,
 )
-LARGE_CORE_FILES = ('CORE.md', 'harness.py', 'harness_runtime/', 'scripts/evolve.py', 'scripts/ratchet.py', 'scripts/guard.py', 'scripts/install')
+LARGE_CORE_FILES = ('CORE.md', 'harness.py', 'harness_runtime/', 'scripts/evolve.py', 'scripts/ratchet.py', 'scripts/guard.py', 'scripts/install',
+                    'scripts/evolve_agents.py', 'scripts/evolve_evidence.py', 'scripts/evolve_gate.py', 'scripts/evolve_ship.py', 'scripts/guard_probes.py')
 
 
 def _parse_diff(diff_text: str) -> dict[str, Any]:

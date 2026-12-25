@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import ratchet  # noqa: E402
-import evolve  # noqa: E402
+import evolve_evidence  # noqa: E402
 
 AI = 'UCLKPca3kwwd-B59HNr-_lvA'
 TAP = 'UCNb_ad3Qpo1uKZp2ZwfPIrw'
@@ -85,10 +86,10 @@ class IntakeTests(unittest.TestCase):
         rows = [json.loads(l) for l in talks_file.read_text(encoding='utf-8').splitlines()]
         today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
         talks_file.write_text('\n'.join(json.dumps({**r, 'seen': today}) for r in rows) + '\n', encoding='utf-8')
-        with mock.patch.object(evolve, 'state_dir', lambda: self.state), \
-                mock.patch.object(evolve, 'run', lambda *a, **k: evolve.subprocess.CompletedProcess(a, 1, '', '')), \
-                mock.patch.object(evolve.shutil, 'which', lambda name: None):
-            signals = evolve.collect({})
+        with mock.patch.object(evolve_evidence, 'state_dir', lambda: self.state), \
+                mock.patch.object(evolve_evidence, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 1, '', '')), \
+                mock.patch.object(evolve_evidence.shutil, 'which', lambda name: None):
+            signals = evolve_evidence.collect({})
         self.assertEqual([t['title'] for t in signals['talks']], ['Fresh talk'])
         self.assertTrue(signals['talks'][0]['url'].startswith('https://www.youtube.com/watch?v='))
 

@@ -8,7 +8,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'scripts'), str(ROOT / 'tests')]
-import evolve  # noqa: E402
+import evolve_evidence  # noqa: E402
 from harness_runtime.efficiency import losses, report  # noqa: E402
 from test_efficiency import Book  # noqa: E402
 
@@ -31,20 +31,20 @@ class SessionLossesTests(unittest.TestCase):
         book.link.commit()
         with self.history('opencode.db'):
             self.assertIn('title of', report.text(report.measure(48)))
-            told = evolve._session_losses_summary()
+            told = evolve_evidence._session_losses_summary()
         self.assertIn('big model on a small job', told)
         self.assertNotIn('title of', told)
 
     def test_a_long_report_is_cut(self):
         with mock.patch.object(report, 'measure', lambda hours: hours), \
                 mock.patch.object(report, 'text', lambda hours: f'{hours} hours ' + 'x' * 3000):
-            told = evolve._session_losses_summary()
+            told = evolve_evidence._session_losses_summary()
         self.assertTrue(told.startswith('48 hours '))
         self.assertEqual(len(told), 1500)
 
     def test_a_history_that_cannot_be_read_says_so(self):
         with self.history('none.db'):
-            self.assertEqual(evolve._session_losses_summary(), 'Session losses unavailable.')
+            self.assertEqual(evolve_evidence._session_losses_summary(), 'Session losses unavailable.')
 
 
 if __name__ == '__main__':
