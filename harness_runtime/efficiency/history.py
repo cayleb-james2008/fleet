@@ -18,6 +18,7 @@ class Session:
     title: str
     agent: str
     folder: str
+    began: float  # seconds
 
 
 @dataclass
@@ -68,6 +69,7 @@ class History:
     steps: list[Step]
     messages: list[Message]
     calls: list[Call] = field(default_factory=list)
+    since: float = 0  # nothing older was read
 
     def root(self, session: str) -> str:
         seen = set()
@@ -104,8 +106,8 @@ def read(since: float, until: float, calls: bool = True, path: Path | None = Non
     link = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=5)
     try:
         window = (int(since * 1000), int(until * 1000))
-        sessions = {row[0]: Session(row[0], row[1], row[2] or '', row[3] or '', row[4] or '')
-                    for row in link.execute('select id, parent_id, title, agent, directory from session_v2')}
+        sessions = {row[0]: Session(row[0], row[1], row[2] or '', row[3] or '', row[4] or '', row[5] / 1000)
+                    for row in link.execute('select id, parent_id, title, agent, directory, time_created from session_v2')}
         steps = [Step(row[0], row[1], row[3] / 1000, (row[4] or row[3]) / 1000, row[2], row[5] or '', row[6] or '', row[7] or 0,
                       (row[8] or 0) + (row[9] or 0), row[10] or 0, row[11] or 0, row[12]) for row in link.execute(STEPS, window)]
         messages = []
@@ -115,7 +117,7 @@ def read(since: float, until: float, calls: bool = True, path: Path | None = Non
             helper = bool(sessions.get(session) and sessions[session].parent)
             origin = (body.get('metadata') or {}).get('sessionOrigin')
             messages.append(Message(session, at / 1000, str(body.get('text') or ''), not helper and not origin))
-        history = History(sessions, steps, messages)
+        history = History(sessions, steps, messages, since=since)
         if calls:
             history.calls = [_call(*row) for row in link.execute(
                 """select session_id, message_id, data from session_part where type = 'tool' and message_id in
