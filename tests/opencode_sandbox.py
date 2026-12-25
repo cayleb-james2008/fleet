@@ -31,11 +31,15 @@ def spare_port() -> int:
 
 
 class FakeModel(BaseHTTPRequestHandler):
-    """Answers OK, sums up when asked to, and starts a helper when the prompt says DELEGATE:<agent>."""
+    """Answers OK, sums up when asked to, starts a helper on DELEGATE:<agent> and runs a slow command on SLEEP."""
     received: list[dict] = []
 
     def log_message(self, *args):
         pass
+
+    @staticmethod
+    def call(tool: str, arguments: str) -> dict:
+        return {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_1', 'type': 'function', 'function': {'name': tool, 'arguments': arguments}}]}
 
     def do_POST(self):
         self.received.append(json.loads(self.rfile.read(int(self.headers.get('content-length', '0')))))
@@ -44,7 +48,9 @@ class FakeModel(BaseHTTPRequestHandler):
         if 'DELEGATE' in last:
             agent = last.split('DELEGATE:')[1].split()[0].strip('"\\') if 'DELEGATE:' in last else 'general'
             brief = json.dumps({'agent': agent, 'description': 'One slice', 'prompt': '/fleet WORKER_BRIEF do the slice'})
-            delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_1', 'type': 'function', 'function': {'name': 'subagent', 'arguments': brief}}]}
+            delta = self.call('subagent', brief)
+        elif 'SLEEP' in last:
+            delta = self.call('execute', json.dumps({'code': 'await tools.shell({ command: "sleep 3" }); return "rested"'}))
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()

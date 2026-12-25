@@ -100,6 +100,9 @@ assert.match(skills.get("omarchy").description, /Also: omarchy-make-app\.$/);
 assert.equal(skills.get("omarchy-make-app").autoinvoke, false);
 assert.equal(skills.get("browser").autoinvoke, undefined);
 assert.equal(skills.get("hidden").description, undefined);
+const once = skills.get("omarchy").description;
+budgetSkills(skills);
+assert.equal(skills.get("omarchy").description, once, "a second pass changes nothing");
 
 // One vault read serves everyone who asks at once; a failed one is asked again
 let runs = 0;

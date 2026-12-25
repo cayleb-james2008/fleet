@@ -16,9 +16,13 @@ export function brief(description, budget = BUDGET) {
   return `${both.slice(0, budget - 1).replace(/[\s,;:(]+\S*$/, "")}…`;
 }
 
+const listed = (skills) => skills.filter((skill) => skill.description && skill.autoinvoke !== false);
+const FAMILY = / Also: [\w-]+(?:, [\w-]+)*\.$/;
+const tooLong = (skills) => listed(skills).some((skill) => skill.description.replace(FAMILY, "").length > BUDGET);
+
 /** Skills named "<other skill>-..." are listed as one family on that skill's line, still loadable by name. */
 export function budgetSkills(skills) {
-  const all = skills.list().filter((skill) => skill.description && skill.autoinvoke !== false);
+  const all = listed(skills.list());
   const ids = new Set(all.map((skill) => skill.id));
   const families = new Map();
   for (const { id } of all) {
@@ -29,21 +33,31 @@ export function budgetSkills(skills) {
   for (const { id } of all) {
     skills.update(id, (skill) => {
       if (members.has(id)) skill.autoinvoke = false;
-      else skill.description = brief(skill.description) + (families.has(id) ? ` Also: ${families.get(id).join(", ")}.` : "");
+      else {
+        const family = families.has(id) ? ` Also: ${families.get(id).join(", ")}.` : (FAMILY.exec(skill.description)?.[0] ?? "");
+        skill.description = brief(skill.description.replace(FAMILY, "")) + family;
+      }
     });
   }
 }
 
 /**
- * The host adds the skills it finds on disk after every plugin's setup, so the budget goes on at the first prompt: it
- * then runs last, also after a skill is added or edited, and before that session's list is written.
+ * The host adds the skills it finds on disk after every plugin's setup, and a budget must run after that. So look until
+ * they are there: at once, because a reload would otherwise send the long list to every session at work, and at every prompt.
  * @param {any} ctx
  */
 export async function registerSkillBudget(ctx) {
-  if (!ctx?.skill?.transform || !ctx?.session?.hook) return;
-  let done;
-  await ctx.session.hook("prompt", async () => {
-    done ??= ctx.skill.transform(budgetSkills).catch(() => {});
-    await done;
-  });
+  if (!ctx?.skill?.transform || !ctx?.skill?.list || !ctx?.session?.hook) return;
+  const shorten = async () => {
+    if (!tooLong((await ctx.skill.list()).data)) return false;
+    await ctx.skill.transform(budgetSkills);
+    return true;
+  };
+  await ctx.session.hook("prompt", () => shorten().catch(() => {}));
+  void (async () => {
+    for (let looks = 0; looks < 200; looks += 1) {
+      if (await shorten().catch(() => false)) return;
+      await new Promise((resolve) => { setTimeout(resolve, 50).unref?.(); });
+    }
+  })();
 }
