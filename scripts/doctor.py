@@ -15,6 +15,22 @@ if str(PLUGIN) not in sys.path:
 from harness_runtime.core import CORE_LIMIT, EDITABLE_RE  # noqa: E402
 
 BODY_LIMIT = 24000
+# Every session reads every description, matched or not.
+DESCRIPTION_LIMIT = 500
+
+
+def skill_problem(skill: Path) -> str:
+    """What is wrong with one Fleet skill folder's SKILL.md, or ''."""
+    try:
+        content = (skill / 'SKILL.md').read_text(encoding='utf-8')
+        header = re.match(r'^---\nname: ' + re.escape(skill.name) + r'\ndescription: (.+)\n---\n', content)
+        assert header, 'frontmatter'
+        assert len(header.group(1)) <= DESCRIPTION_LIMIT, f'description over {DESCRIPTION_LIMIT} characters'
+        # Antigravity loads only the first 24000 bytes of a skill body.
+        assert len(content[header.end():].encode()) <= BODY_LIMIT, f'body over {BODY_LIMIT} bytes'
+    except (OSError, AssertionError) as exc:
+        return str(exc)
+    return ''
 
 
 def check_budgets(root: Path) -> list[str]:
@@ -68,15 +84,11 @@ def main(argv=None) -> int:
     for skill in sorted((root / 'skills').iterdir()):
         if not skill.is_dir():
             continue
-        try:
-            content = (skill / 'SKILL.md').read_text(encoding='utf-8')
-            header = re.match(r'^---\nname: ' + re.escape(skill.name) + r'\ndescription: .+\n---\n', content)
-            assert header, 'frontmatter'
-            # Antigravity loads only the first 24000 bytes of a skill body.
-            assert len(content[header.end():].encode()) <= BODY_LIMIT, f'body over {BODY_LIMIT} bytes'
+        problem = skill_problem(skill)
+        if problem:
+            errors.append(f'{skill.name}: {problem}')
+        else:
             print('OK', skill.name)
-        except (OSError, AssertionError) as exc:
-            errors.append(f'{skill.name}: {exc}')
     required_paths = (
         'CORE.md',
         'INSTALL.md',

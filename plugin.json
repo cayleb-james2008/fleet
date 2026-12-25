@@ -3,7 +3,7 @@
   "name": "fleet",
   "displayName": "Fleet",
   "version": "3.4.0",
-  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode: live progress, questions that need you, a screenshot timeline, team messaging, always-on rules, nine core skills, Hindsight memory, upstream Swarm drift checks, and cross-app sync.",
+  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode: live progress, questions that need you, a screenshot timeline, team messaging, always-on rules, eleven core skills, Hindsight memory, upstream Swarm drift checks, and cross-app sync.",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",
