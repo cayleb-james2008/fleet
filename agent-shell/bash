@@ -19,7 +19,8 @@ box_ok() {
 if [[ "${1:-}" == -*c* && $# -ge 2 ]] && box_ok; then
   export FLEET_BOX=1
   echo 500 2>/dev/null >/proc/self/oom_score_adj || true  # if the whole PC runs out, a job goes first
-  exec systemd-run --user --scope --quiet --collect --slice=agents.slice \
+  # Without the last option systemd fills in ${...} and $$ before bash reads the command.
+  exec systemd-run --user --scope --quiet --collect --slice=agents.slice --expand-environment=no \
     --description="agent command" \
     -p MemoryMax="${FLEET_BOX_MAX:-24G}" -p MemorySwapMax=4G -p OOMPolicy=continue \
     -- /usr/bin/bash "$@"
