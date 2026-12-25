@@ -1,6 +1,6 @@
 # Harness Sync and Trust Pyramid Audit
 
-Verifies that Fleet's single rule source, 9 core skills, cross-app links, Trust Pyramid repo auditor, and pyramid-aware lesson promotion all behave cleanly without silent gates or machine-path leaks.
+Verifies that Fleet's single rule source, 11 core skills, cross-app links, Trust Pyramid repo auditor, and pyramid-aware lesson promotion all behave cleanly without silent gates or machine-path leaks.
 
 ## Sub-features
 

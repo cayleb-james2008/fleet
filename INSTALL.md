@@ -77,7 +77,7 @@ Or download `fleet-antigravity-plugin-<version>.tar.gz` from [Releases](https://
 
 `scripts/install.py` links:
 - `~/.config/opencode/AGENTS.md` -> `~/.agents/AGENTS.md`
-- `~/.config/opencode/skills/*` -> Fleet's 9 skills
+- `~/.config/opencode/skills/*` -> Fleet's 11 skills
 - `~/.config/opencode/agents/{architect,verifier}.md`
 - `~/.config/opencode/plugins/fleet.ts` -> Fleet's `SessionStart` + opt-in `Stop` plugin
 - `~/.config/opencode/commands/fleet.md`

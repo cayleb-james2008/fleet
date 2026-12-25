@@ -24,6 +24,37 @@ class PackageTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertLessEqual(len(body(ROOT / 'skills' / name / 'SKILL.md').encode()), BODY_LIMIT)
 
+    def test_every_description_is_short_and_doctor_says_so(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        import doctor
+        for name in SKILLS:
+            with self.subTest(name):
+                self.assertEqual(doctor.skill_problem(ROOT / 'skills' / name), '')
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / 'long'
+            skill.mkdir()
+            text = '---\nname: long\ndescription: {}\n---\nBody.\n'
+            (skill / 'SKILL.md').write_text(text.format('x' * 500), encoding='utf-8')
+            self.assertEqual(doctor.skill_problem(skill), '')
+            (skill / 'SKILL.md').write_text(text.format('x' * 501), encoding='utf-8')
+            self.assertEqual(doctor.skill_problem(skill), 'description over 500 characters')
+
+    def test_the_documented_skill_counts_are_true(self):
+        count = str(len(SKILLS))
+        for doc, patterns in (
+            ('README.md', (r'(\d+) core skills', r'### Skills \((\d+)\)', r'(\d+) skills, lifecycle',
+                           r'(\d+) shared skills')),
+            ('INSTALL.md', (r"Fleet's (\d+) skills", r'all (\d+) Fleet skills')),
+        ):
+            text = (ROOT / doc).read_text(encoding='utf-8')
+            for pattern in patterns:
+                with self.subTest(doc=doc, pattern=pattern):
+                    self.assertEqual(re.findall(pattern, text), [count])
+        table = (ROOT / 'README.md').read_text(encoding='utf-8').split('### Skills (')[1].split('\n### ')[0]
+        self.assertEqual(tuple(sorted(re.findall(r'(?m)^\| `([a-z-]+)` \|', table))), SKILLS)
+
     def test_no_machine_paths(self):
         home = re.compile(r'/(?:home|Users)/(?!<)[A-Za-z0-9_.-]+/')
         for path in ROOT.rglob('*'):

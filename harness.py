@@ -54,6 +54,11 @@ def parser():
     skills.add_argument('--check', action='store_true', help='Report catalog entries whose skill file is missing')
     skills.add_argument('--refresh', nargs='+', metavar='SOURCE', help='Update these skill sources now')
     skills.add_argument('--apply', nargs='+', metavar='SOURCE', help='Apply a held update after reading it')
+    skills.add_argument('--add', metavar='REPO', help='Put a skill or pack on the shelf (git address or folder) and say its price')
+    skills.add_argument('--path', default='', help='With --add: the folder in REPO that holds the skills')
+    skills.add_argument('--id', default='', help='With --add: the pack name (default: the repo name)')
+    skills.add_argument('--when', nargs='+', action='extend', default=[], metavar='SKILL=REGEX', help='With --add: the words that call a skill')
+    skills.add_argument('--approve', default='', metavar='COMMIT', help='With --add: install what was held at this commit, after reading it')
     ref = commands.add_parser('ref', help='Save a video or link the owner sent, with his words, in the vault references/ folder')
     ref.add_argument('ref_args', nargs=argparse.REMAINDER, help='add URL --words TEXT [--meaning TEXT] | list')
     ratchet = commands.add_parser('ratchet', help='Measure the always-on budget, run the golden tasks, keep a harness change only if it scores better')
@@ -153,6 +158,9 @@ def main(argv=None):
             return efficiency_main(raw_argv[raw_argv.index('efficiency') + 1:])
         if args.command == 'lessons':
             return subprocess.run([sys.executable, str(here / 'scripts' / 'lessons.py'), *args.lesson_args]).returncode
+        if args.command == 'skills' and args.add:
+            extra = ['--add', args.add, '--path', args.path, '--id', args.id, *(['--when', *args.when] if args.when else [])]
+            return subprocess.run([sys.executable, '-I', str(here / 'scripts' / 'skill_add.py'), *extra, *(['--approve', args.approve] if args.approve else [])]).returncode
         if args.command == 'skills':
             extra = ['--check'] if args.check else ['--refresh', *args.refresh] if args.refresh else ['--apply', *args.apply] if args.apply else ['--route', ' '.join(args.request)]
             return subprocess.run([sys.executable, '-I', str(here / 'scripts' / 'skill_router.py'), *extra]).returncode

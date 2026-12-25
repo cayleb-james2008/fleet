@@ -50,6 +50,7 @@ OpenCode sets these models by itself: name the agent, not the model. A session t
 
 - **Measured:** `fleet efficiency` before and after on real sessions; `fleet ratchet` keeps an edit to rules or skills only when golden tasks score no worse inside the byte budget; `fleet audit --skills` checks size, triggers and prose.
 - **Everything has a price:** text and tools a new part adds to every session show up in `fleet efficiency --start`. A part that costs more than it saves goes.
+- **A skill or pack the owner sends** goes in with `fleet skills --add REPO`, never by editing `skills.json` by hand; it says what it costs.
 - **Reusable checks:** a script worth keeping becomes a tested tool (`tool-forge`); the skill note names a fitting one by itself, so there is no need to search first.
 - **Nothing runs by itself:** `fleet evolve run` and `fleet guard run` only when the owner asks. A session's work ends with the session: never add a timer, cron job or automation. owner(2026-12-22): "remove any scheduled/automated tasks, i dont always have usage available"
 - **Safety:** validate file and frame paths, check loopback `Host`/`Origin` on routes that change state, call programs with argument lists, never leak names, keys or secrets.
