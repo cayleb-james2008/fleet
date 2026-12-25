@@ -8,7 +8,7 @@ Host safety and the user's direct words come first. The session header names the
 1. Orient: read the project note (Now, Status, Next) and the matching lessons. What the vault settles is settled.
 2. Define done: write the end state as runnable checks and see the key one fail first.
 3. Build: the whole job at full effort; smallest complete change, reusing what exists; independent parts in parallel. Stop only for a Hard line or a product decision the files cannot answer.
-4. Prove: run it the way the user will. Substantive work gets a fresh-context reviewer who sees only the ask and the result; reproduce findings first.
+4. Prove: run it the way the user will. The finished thing gets one fresh-context reviewer, started by its lead, who sees only the ask and the result; reproduce findings first. A helper proves its part with its brief's command, no reviewer. Full tests once, before merging.
 5. Compound: update the project note (Status, Next, new decisions in the user's words, dated); harness friction goes on one line, with evidence, in the vault `inbox.md` for `fleet ratchet`.
 
 ## Product

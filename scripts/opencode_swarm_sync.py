@@ -20,6 +20,8 @@ stale brain directories are moved to brain-archive/ instead of flooding the
 pane picker. Messages are fetched only for sessions changed since the last
 fetch and inside the fetch window (default 24h, or busy).
 
+Nothing is polled unless the pane has a viewer (see sync_idle.py).
+
 Auth: loopback service password from ~/.config/opencode/service.json (Basic
 auth, never printed). Base URL from `opencode service status` or
 FLEET_OPENCODE_SERVICE_URL. Swarm root from FLEET_OPENCODE_SWARM_ROOT or
@@ -43,6 +45,9 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` leaves it off
+import sync_idle  # noqa: E402
 
 SESSION_ID_RE = re.compile(r"^ses_[A-Za-z0-9_-]+$")
 DAY_MS = 24 * 3600 * 1000
@@ -490,7 +495,14 @@ def _tool_status(part: dict) -> str:
     return str(state.get("status") or "")
 
 
+# Every match of _REDACT_RE contains one of these; most text has none.
+_REDACT_HINT_RE = re.compile(r"(?i)passw|secret|token|api|authorization|bearer")
+
+
 def _redact(line: str) -> str:
+    if not _REDACT_HINT_RE.search(line):
+        return line
+
     def repl(m: re.Match) -> str:
         if m.group("key"):
             return f"{m.group('key')}=REDACTED"
@@ -723,11 +735,26 @@ def steps_from_messages(messages: list[dict]) -> list[dict]:
     return steps
 
 
+_STATE_CACHE: dict[str, tuple[int, int, str]] = {}
+
+
 def _transcript_state(root: Path, sid: str) -> str:
     """missing | terminal | working | other, from the last transcript line only."""
     path = root / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
     try:
-        size = path.stat().st_size
+        st = path.stat()
+    except OSError:
+        return "missing"
+    hit = _STATE_CACHE.get(str(path))
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2]
+    state = _read_transcript_state(path, st.st_size)
+    _STATE_CACHE[str(path)] = (st.st_mtime_ns, st.st_size, state)
+    return state
+
+
+def _read_transcript_state(path: Path, size: int) -> str:
+    try:
         if size == 0:
             return "missing"
         with path.open("rb") as fh:
@@ -1211,6 +1238,12 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
     state = state if state is not None else new_sync_state()
     fetched = state.setdefault("fetched_updated", {})
+    # A transcript that still disagrees after one refetch of the same data is not
+    # fetched again until something changes (or 15 s while the session runs).
+    retried = state.setdefault("retried", {})
+    retries: dict[str, tuple] = {}
+    scanned = state.setdefault("scanned", {})  # sid -> finished messages already searched for images
+    plans_new: dict[str, dict] = {}
     sessions = fetcher.sessions()
     active_ids = fetcher.active_ids() if hasattr(fetcher, "active_ids") else None
     by_all: dict[str, dict] = {}
@@ -1222,6 +1255,8 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
         # A successful-but-empty session list must never GC the whole brain.
         return 0, 0, 0
     kept = select_sessions(sessions, now_ms, active_ids=active_ids)
+    for sid in [s for s in scanned if s not in kept]:
+        del scanned[sid]  # archived brain dirs take their screenshots with them
     writes = 0
     messages_by_id: dict[str, list[dict] | None] = {}
     fetch_window_ms = MESSAGE_FETCH_WINDOW_HOURS * 3600 * 1000
@@ -1231,8 +1266,14 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
         messages_by_id[sid] = None
         upd = _session_updated_ms(session)
         active = (sid in active_ids) if active_ids is not None else None
-        if fetched.get(sid) == upd and not _transcript_conflicts(root, sid, session, active=active, now_ms=now_ms):
-            continue
+        if fetched.get(sid) == upd:
+            if not _transcript_conflicts(root, sid, session, active=active, now_ms=now_ms):
+                continue
+            sig = (upd, active, is_busy(session, now_ms=now_ms))
+            last = retried.get(sid)
+            if last and last[0] == sig and (active is not True or now_ms - last[1] < 15_000):
+                continue
+            retries[sid] = (sig, now_ms)
         tstate = _transcript_state(root, sid) if sid not in fetched else "other"
         if active is True or is_busy(session, active_ids=active_ids, now_ms=now_ms) or now_ms - upd <= 3600 * 1000:
             urgent.append((upd, sid, session, upd))
@@ -1250,8 +1291,12 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
             msgs = fetcher.fetch_messages(sid)
         except Exception:
             continue
-        messages_by_id[sid] = msgs
         fetched[sid] = upd
+        if sid in retries:
+            retried[sid] = retries[sid]
+        todo_plan = plan_from_messages(msgs)
+        if todo_plan:
+            plans_new[sid] = todo_plan
         active = (sid in active_ids) if active_ids is not None else None
         busy_now = derive_busy(session, msgs, now_ms, active=active)
         steps = terminalize_steps(
@@ -1270,7 +1315,11 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
             payload = "".join(json.dumps(s, ensure_ascii=False) + "\n" for s in steps)
             if write_if_changed(tpath, payload):
                 writes += 1
-        writes += _sync_screenshots(root, sid, msgs)
+        new_msgs, finished = sync_idle.unscanned(msgs, scanned.get(sid, ()), _msg_kind)
+        writes += _sync_screenshots(root, sid, new_msgs)
+        scanned[sid] = finished
+        messages_by_id[sid] = sync_idle.slim_messages(msgs, _msg_kind, _parts)
+        msgs = new_msgs = steps = payload = None  # do not hold bodies across the next fetch
     busy_by_id = {
         sid: effective_busy(s, messages_by_id.get(sid), now_ms, active=(sid in active_ids) if active_ids is not None else None)
         for sid, s in kept.items()
@@ -1295,8 +1344,7 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
             if sid != root_id:
                 remove_ghost(root, sid)
         ppath = root / "brain" / root_id / ".system_generated" / "swarm" / "plan.json"
-        root_msgs = messages_by_id.get(root_id)
-        todo_plan = plan_from_messages(root_msgs) if root_msgs is not None else None
+        todo_plan = plans_new.get(root_id)
         if todo_plan:
             plans_cache[root_id] = todo_plan
             payload = json.dumps({"title": doc["title"], "goal": doc["title"], "tasks": todo_plan["tasks"]}, indent=1, ensure_ascii=False) + "\n"
@@ -1365,7 +1413,11 @@ def sync_once(fetcher, root: Path, *, now_ms: int | None = None, state: dict | N
                     changed_m = True
             if changed_m and write_if_changed(mpath, canonical_members_payload(str(doc.get("title") or ""), doc["members"])):
                 writes += 1
-    gc = gc_stale(root, set(kept.keys()), now_ms, fetched_ids=set(by_all.keys()))
+    gc = 0
+    # Archiving walks every brain dir (tens of thousands): once a minute is enough.
+    if abs(now_ms - state.get("gc_at", 0)) >= 60_000:
+        state["gc_at"] = now_ms
+        gc = gc_stale(root, set(kept.keys()), now_ms, fetched_ids=set(by_all.keys()))
     return len(groups), writes, gc
 
 
@@ -1398,13 +1450,16 @@ def main() -> int:
     pid_path.write_text(str(os.getpid()) + "\n", encoding="utf-8")
     print(f"opencode-swarm-sync: pid={os.getpid()} base={base} root={root} interval={args.interval}s", flush=True)
     state = new_sync_state()
+    sync_idle.pin_mmap_threshold()
+
+    def sync_pass() -> None:
+        try:
+            sync_once(fetcher, root, state=state)
+        except Exception as exc:  # keep polling through transient API errors
+            print(f"opencode-swarm-sync: poll failed: {exc}", file=sys.stderr, flush=True)
+
     try:
-        while True:
-            try:
-                sync_once(fetcher, root, state=state)
-            except Exception as exc:  # keep polling through transient API errors
-                print(f"opencode-swarm-sync: poll failed: {exc}", file=sys.stderr, flush=True)
-            time.sleep(max(0.5, args.interval))
+        sync_idle.run_loop(root, sync_pass, args.interval)
     except KeyboardInterrupt:
         return 0
     finally:

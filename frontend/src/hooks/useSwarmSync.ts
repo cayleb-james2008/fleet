@@ -27,6 +27,13 @@ export function useSwarmSync() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [sseConnected, setSseConnected] = useState(false);
+  // A hidden page drops its stream, so the server and the sync can go idle.
+  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   const etagRef = useRef("");
   const snapRef = useRef<SwarmSnapshot | null>(null);
@@ -288,7 +295,7 @@ export function useSwarmSync() {
   }, [canSse, canDelta, sseConnected, deltaTargetId, activeConvId]);
 
   useEffect(() => {
-    if (!canSse || !activeConvId || typeof EventSource === "undefined") {
+    if (!canSse || hidden || !activeConvId || typeof EventSource === "undefined") {
       setSseConnected(false);
       return;
     }
@@ -332,7 +339,7 @@ export function useSwarmSync() {
       es.close();
       setSseConnected(false);
     };
-  }, [canSse, canDelta, activeConvId]);
+  }, [canSse, canDelta, activeConvId, hidden]);
 
   return {
     snap,

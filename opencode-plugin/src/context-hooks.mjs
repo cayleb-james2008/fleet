@@ -1,63 +1,67 @@
-// Both primary requests and compaction must see the same project context.
-const userPrompts = (messages) =>
-  (Array.isArray(messages) ? messages : [])
-    .filter((m) => m?.role === "user")
-    .map((m) => (typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => (p?.type === "text" ? p.text : "")).join(" ")).slice(0, 4000))
-    .filter((text) => text.trim())
-    .slice(-20);
+// Everything Fleet tells a session goes in as a session instruction (a "note" here): it reaches every provider (text
+// added to a request by the context hook never reached Claude Agent sessions) and is repeated after each summary.
+
+const WAIT = 1500;
 
 /**
+ * One prompt hook for every note. They run side by side and the prompt waits for them (60 to 100 ms), so the first
+ * request already carries them; a slow or failed one never holds up or rejects what the owner typed.
+ * The host calls this hook only for sessions in the plugin's own project folder.
  * @param {any} session
- * @param {() => string} getContext
- * @param {(prompts: string[], sessionID: any) => string} [getSkills]
- * @param {Map<string, string>} [pinnedSessions]
+ * @param {((event: any) => Promise<unknown>)[]} notes
  */
-export async function registerContextHooks(session, getContext, getSkills = (_prompts, _sessionID) => "", pinnedSessions = undefined) {
-  const addContext = (event) => {
-    if (!Array.isArray(event?.system)) return;
-    const ctx = pinnedSessions?.has(event?.sessionID) ? "" : getContext();
-    for (const text of [ctx, getSkills(userPrompts(event.messages), event.sessionID)]) {
-      if (text) event.system.push({ type: "text", text });
-    }
+export async function registerNotes(session, notes, wait = WAIT) {
+  await session.hook("prompt", async (event) => {
+    let timer;
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, wait)));
+    await Promise.race([Promise.allSettled(notes.map(async (note) => note(event))), late]);
+    clearTimeout(timer);
+  });
+}
+
+/**
+ * For a host without session instructions: put the project context into the request itself.
+ * @param {any} session
+ * @param {() => Promise<string>} getContext
+ */
+export async function registerContextHooks(session, getContext) {
+  const addContext = async (event) => {
+    const text = Array.isArray(event?.system) && (await getContext());
+    if (text) event.system.push({ type: "text", text });
   };
   await session.hook("context", addContext);
   await session.hook("compaction", addContext);
 }
 
-/**
- * Pin project/vault context as a session instruction so it reaches Claude Agent sessions and survives compaction.
- * @param {any} session
- * @param {string} sessionID
- * @param {() => string} getContext
- * @param {Map<string, string>} [pinnedSessions]
- */
-export async function pinSessionContext(session, sessionID, getContext, pinnedSessions = undefined) {
-  if (!sessionID || !session?.instructions?.entry?.put) return false;
-  const text = getContext();
-  if (!text) return false;
-  if (pinnedSessions?.get(sessionID) === text) return true;
-  await session.instructions.entry.put({
-    sessionID,
-    key: "fleet-session-context",
-    value: text,
-  });
-  if (pinnedSessions) {
-    if (pinnedSessions.size > 500) pinnedSessions.clear();
-    pinnedSessions.set(sessionID, text);
-  }
-  return true;
+// What each session holds now, shared by every project's copy of the plugin: a session that moves to another folder and
+// back gets the right text again.
+const pinned = new Map();
+
+/** Pin a text under one key, again only when it changed. */
+async function pin(session, sessionID, key, value) {
+  const spot = `${sessionID} ${key}`;
+  if (!value || pinned.get(spot) === value) return;
+  await session.instructions.entry.put({ sessionID, key, value });
+  if (pinned.size > 1000) pinned.clear();
+  pinned.set(spot, value);
 }
 
 /**
+ * The vault's decisions, lessons and project note for this folder.
  * @param {any} session
- * @param {() => string} getContext
- * @param {Map<string, string>} [pinnedSessions]
+ * @param {() => Promise<string>} getContext
  */
-export async function registerSessionContext(session, getContext, pinnedSessions = undefined) {
-  await session.hook("prompt", ({ sessionID }) => {
-    void pinSessionContext(session, sessionID, getContext, pinnedSessions).catch(() => {});
-  });
-}
+export const contextNote = (session, getContext) => async ({ sessionID }) => pin(session, sessionID, "fleet-session-context", await getContext());
+
+/**
+ * Name the skills that fit what was just typed. A prompt that matches none keeps the last note: "continue" is still the same work.
+ * @param {any} session
+ * @param {(prompt: string, sessionID: string) => Promise<string>} getNote
+ */
+export const skillsNote = (session, getNote) => async ({ sessionID, prompt }) => {
+  const text = String(prompt?.text ?? "").trim().slice(0, 4000);
+  if (text) await pin(session, sessionID, "fleet-skills", await getNote(text, sessionID));
+};
 
 // Skill commands the owner typed: the command's own skill, then any `/name` directly after it. Only the start of the
 // message counts, so a quoted "/fleet" or a worker brief that repeats the ask never matches.
@@ -73,10 +77,9 @@ export function typedSkills(prompt) {
   return [...new Set(names.filter(Boolean))];
 }
 
-// Pin each typed skill as a session instruction. Compaction leaves a loaded skill's text out of its summary, and text
-// added by the context hook above does not reach Claude Agent sessions. Session instructions survive one and reach both.
-export async function registerTypedSkills(session, listSkills) {
-  const pin = async ({ sessionID, prompt }) => {
+/** Pin each typed skill: the summary of a chat leaves a loaded skill's text out. */
+export function typedSkillNotes(session, listSkills) {
+  return async ({ sessionID, prompt }) => {
     const typed = typedSkills(prompt);
     if (!typed.length || (await session.get({ sessionID })).parentID) return; // a worker's prompts come from an agent
     const installed = new Set((await listSkills()).map((skill) => skill.id));
@@ -88,6 +91,4 @@ export async function registerTypedSkills(session, listSkills) {
       });
     }
   };
-  // Not awaited: a slow or failed pin must never hold up or reject the owner's prompt.
-  await session.hook("prompt", (event) => void pin(event).catch(() => {}));
 }

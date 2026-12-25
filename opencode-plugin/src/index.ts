@@ -1,68 +1,17 @@
 // Fleet OpenCode plugin: injects SessionStart decisions/lessons/recall and enforces opt-in Stop contracts.
-import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
-import { pinSessionContext, registerContextHooks, registerSessionContext, registerTypedSkills } from "./context-hooks.mjs";
+import { contextNote, registerContextHooks, registerNotes, skillsNote, typedSkillNotes } from "./context-hooks.mjs";
+import { efficiencyLine } from "./efficiency-line.mjs";
+import { registerHelpers } from "./helpers.mjs";
+import { FLEET_ROOT, runHook, sessionContext, skillNote } from "./hook-runner.mjs";
+import { registerSkillBudget } from "./skill-budget.mjs";
+import { wrapUp } from "./wrap-up.mjs";
 import { Plugin } from "@opencode/plugin";
 
 // Canonical server part lives in this package (src/); hooks/opencode-fleet.ts is a legacy shim.
-const FLEET_ROOT = dirname(dirname(dirname(realpathSync(fileURLToPath(import.meta.url)))));
-const DECISIONS_HOOK = join(FLEET_ROOT, "scripts", "decisions_hook.py");
-const SKILL_ROUTER = join(FLEET_ROOT, "scripts", "skill_router.py");
-const STOP_GATE = join(FLEET_ROOT, "scripts", "stop_gate.py");
-
-let cachedContext = "";
-let cachedCwd = "";
-let cachedAt = 0;
-const CONTEXT_TTL_MS = 15_000;
-
-function runHook(script: string, format: string, payload: Record<string, unknown>, timeoutMs: number): Record<string, unknown> {
-  try {
-    const res = spawnSync("python3", ["-I", script, "--format", format], {
-      input: JSON.stringify(payload),
-      encoding: "utf8",
-      timeout: timeoutMs,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    if (res.status !== 0 || !res.stdout) return {};
-    const parsed = JSON.parse(res.stdout.trim());
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function getSessionContext(cwd: string): string {
-  const now = Date.now();
-  if (cachedContext && cachedCwd === cwd && now - cachedAt < CONTEXT_TTL_MS) {
-    return cachedContext;
-  }
-  const out = runHook(DECISIONS_HOOK, "opencode", { cwd }, 3_000);
-  const ctx = typeof out.context === "string" ? out.context : "";
-  if (ctx) {
-    cachedContext = ctx;
-    cachedCwd = cwd;
-    cachedAt = now;
-  }
-  return ctx;
-}
-
-const skillNotes = new Map<string, string>();
-
-function getSkillNote(cwd: string, prompts: string[], sessionID: unknown): string {
-  if (!prompts.length) return "";
-  const key = JSON.stringify([cwd, sessionID, prompts]);
-  let note = skillNotes.get(key);
-  if (note === undefined) {
-    const out = runHook(SKILL_ROUTER, "opencode", { cwd, prompts, session_id: String(sessionID ?? "") }, 8_000);
-    note = typeof out.context === "string" ? out.context : "";
-    if (skillNotes.size > 200) skillNotes.clear();
-    skillNotes.set(key, note);
-  }
-  return note;
-}
 
 function sessionOf(event: any): string {
   const data = event?.data ?? event?.properties ?? event;
@@ -125,6 +74,18 @@ function ensureLivePreview(force = false): void {
   })();
 }
 
+// An opt-in Stop contract that is not met is shown to the owner; it never holds the event loop.
+async function checkStop(ctx: any, cwd: string, sessionID: string): Promise<void> {
+  const out = await runHook("stop_gate.py", { cwd, conversationId: sessionID, terminationReason: "NO_TOOL_CALL" }, 22_000);
+  if (out.blocked !== true || typeof out.reason !== "string" || !out.reason) return;
+  try {
+    if (!ctx?.client?.tui?.showToast) throw new Error("no toast");
+    await ctx.client.tui.showToast({ body: { message: out.reason, variant: "warning" } });
+  } catch {
+    console.error(out.reason);
+  }
+}
+
 const GLOBAL_KEY = "__fleetOpenCodePlugin";
 
 // Seed the swarm bridge with sessions that already exist: subscribing only sees
@@ -176,17 +137,18 @@ export default Plugin.define({
     ensureLivePreview(true);
     // (ctx probe removed 2026-12-09: seed path verified live, see hooks/test_opencode_swarm_backfill.mjs)
 
-    const pinnedSessions = new Map<string, string>();
-    if (ctx?.session?.hook) {
-      await registerContextHooks(
-        ctx.session,
-        () => getSessionContext(cwd),
-        (prompts, id) => getSkillNote(cwd, prompts, id),
-        pinnedSessions,
-      );
-      await registerSessionContext(ctx.session, () => getSessionContext(cwd), pinnedSessions);
-      await registerTypedSkills(ctx.session, async () => (await ctx.skill.list()).data);
-    }
+    const getContext = sessionContext(cwd);
+    if (ctx?.session?.instructions?.entry?.put) {
+      await registerNotes(ctx.session, [
+        contextNote(ctx.session, getContext),
+        skillsNote(ctx.session, (prompt, id) => skillNote(cwd, prompt, id)),
+        typedSkillNotes(ctx.session, async () => (await ctx.skill.list()).data),
+        wrapUp(ctx.session),
+        efficiencyLine(ctx.session),
+      ]);
+    } else if (ctx?.session?.hook) await registerContextHooks(ctx.session, getContext);
+    // Each on its own: a host that lacks one of these still gets the rest.
+    for (const register of [registerHelpers, registerSkillBudget]) await register(ctx, FLEET_ROOT).catch(() => {});
 
     const controller = new AbortController();
     const backfillAttempts = new Map<string, number>();
@@ -196,12 +158,6 @@ export default Plugin.define({
           const kind = typeof event?.type === "string" ? event.type : "";
           if (kind === "session.created" || kind === "session.status") {
             ensureLivePreview();
-          }
-          if (kind === "session.created") {
-            const createdSid = sessionOf(event);
-            if (createdSid !== "default" && ctx?.session) {
-              void pinSessionContext(ctx.session, createdSid, () => getSessionContext(cwd), pinnedSessions).catch(() => {});
-            }
           }
           try {
             const recorded = recordEvent(event) as { sessionID?: string } | null;
@@ -233,23 +189,8 @@ export default Plugin.define({
             // the ledger must never break a session
           }
           if (kind !== "session.idle" && kind !== "session.execution.succeeded") continue;
-          const out = runHook(
-            STOP_GATE,
-            "opencode",
-            { cwd, conversationId: sessionOf(event), terminationReason: "NO_TOOL_CALL" },
-            22_000,
-          );
-          if (out.blocked === true && typeof out.reason === "string" && out.reason) {
-            try {
-              if (ctx?.client?.tui?.showToast) {
-                await ctx.client.tui.showToast({ body: { message: out.reason, variant: "warning" } });
-              } else {
-                console.error(out.reason);
-              }
-            } catch {
-              console.error(out.reason);
-            }
-          }
+          // One subscription hears every project's sessions: the event says whose folder it is.
+          void checkStop(ctx, (event as any)?.location?.directory ?? cwd, sessionOf(event)).catch(() => {});
         }
       })().catch(() => {
         // subscriber ended

@@ -1,0 +1,27 @@
+#!/usr/bin/bash
+# The shell every OpenCode agent command runs in: each command gets its own memory box.
+#
+# owner(2026-12-24): "Yes, raise it now" to "Heavy agent jobs get their own limit, so a runaway job
+# dies alone instead of taking the app with it."
+#
+# Without it every command lives in the OpenCode app's own memory group, and systemd-oomd
+# answers one heavy job by killing the app and every session in it.
+# The boxes live in agents.slice, outside app.slice, which is the group systemd-oomd watches.
+# Named "bash" because OpenCode picks a shell's arguments by its file name.
+
+box_ok() {
+  [[ -z "${FLEET_BOX:-}" && "${FLEET_BOX_OFF:-0}" != 1 ]] || return 1
+  [[ -S "${XDG_RUNTIME_DIR:-/run/user/$UID}/systemd/private" ]] || return 1
+  command -v systemd-run >/dev/null 2>&1
+}
+
+# Only "bash -c <command>" is boxed; an interactive terminal stays a plain shell.
+if [[ "${1:-}" == -*c* && $# -ge 2 ]] && box_ok; then
+  export FLEET_BOX=1
+  echo 500 2>/dev/null >/proc/self/oom_score_adj || true  # if the whole PC runs out, a job goes first
+  exec systemd-run --user --scope --quiet --collect --slice=agents.slice \
+    --description="agent command" \
+    -p MemoryMax="${FLEET_BOX_MAX:-24G}" -p MemorySwapMax=4G -p OOMPolicy=continue \
+    -- /usr/bin/bash "$@"
+fi
+exec /usr/bin/bash "$@"

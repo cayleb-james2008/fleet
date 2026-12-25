@@ -1,0 +1,10 @@
+# Commands started by agents. Each one runs in its own scope in here (Fleet's agent shell),
+# outside app.slice, so a heavy job can never get the OpenCode app and its sessions killed.
+# owner(2026-12-24): "Yes, raise it now" to "Heavy agent jobs get their own limit".
+[Unit]
+Description=Commands started by agents
+
+[Slice]
+MemoryHigh=64G
+MemoryMax=72G
+CPUWeight=40

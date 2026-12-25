@@ -10,7 +10,6 @@ declare module "electron" {
 
 declare module "node:child_process" {
   export function spawn(command: string, args?: readonly string[], options?: any): any;
-  export function spawnSync(command: string, args?: readonly string[], options?: any): { status: number | null; stdout: string };
 }
 
 declare module "node:fs" {

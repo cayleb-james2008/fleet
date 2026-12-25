@@ -1,0 +1,7 @@
+{
+  "about": "How the owner says a session must end, in his own words. Read by the OpenCode plugin (wrap-up.mjs) and by fleet efficiency.",
+  "longest": 300,
+  "ending": "\\b(?:wrap(?:ping)?|finish(?:ing)?)\\s+(?:(?:it|this|that|things|everything|all)\\s+)*up\\b",
+  "notYet": "\\b(?:don'?t|do not|never|not|before (?:you|we|i))\\b[^.!?\\n]{0,24}\\b(?:wrap|finish)",
+  "nudge": "^(?:continue|keep going|go on|go ahead|resume|ok(?:ay)?|k|yes|yep|y|thanks?|ty|\\?+)[\\s.!?]*$"
+}

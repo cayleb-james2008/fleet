@@ -54,6 +54,12 @@ ONE_WAY_FILES = (
     'scripts/evolve.py',
     'scripts/ratchet.py',
     'scripts/install.py',
+    'scripts/install_apps.py',
+    'scripts/install_bundle.py',
+    'scripts/install_freebuff.py',
+    'scripts/install_journal.py',
+    'scripts/install_names.py',
+    'scripts/install_opencode.py',
     'harness_runtime/mcp_server.py',
     'harness_runtime/mcp_calls.py',
     'harness_runtime/mcp_tools.py',
@@ -62,7 +68,7 @@ ONE_WAY_CONTENT_RE = re.compile(
     r'(?:\.env\b|secret|token|cookie|credential|password|wallet|schema|publish|rm\s+-rf|force[- ]?push|Hard lines)',
     re.I,
 )
-LARGE_CORE_FILES = ('CORE.md', 'harness.py', 'harness_runtime/', 'scripts/evolve.py', 'scripts/ratchet.py', 'scripts/guard.py', 'scripts/install.py')
+LARGE_CORE_FILES = ('CORE.md', 'harness.py', 'harness_runtime/', 'scripts/evolve.py', 'scripts/ratchet.py', 'scripts/guard.py', 'scripts/install')
 
 
 INCIDENTS: tuple[dict[str, str], ...] = (
