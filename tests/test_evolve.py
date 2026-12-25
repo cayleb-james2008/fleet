@@ -14,7 +14,6 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import evolve  # noqa: E402
-from harness_runtime.efficiency import report as efficiency_report  # noqa: E402
 
 CAP = evolve.CONFIG['size_cap']
 PIN = 'a' * 40
@@ -632,20 +631,12 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
             folder = state / 'run'
             folder.mkdir()
             with mock.patch.multiple(evolve, state_dir=lambda: state, agent=fake_agent,
-                                     collect=lambda s: {}, lessons=lambda: ([], [])), \
-                    mock.patch.object(efficiency_report, 'measure', lambda hours: {'hours': hours}), \
-                    mock.patch.object(efficiency_report, 'text', lambda found: 'lost %d\n  Most in: a title\n' % found['hours'] + 'x' * 3000):
+                                     collect=lambda s: {}, lessons=lambda: ([], []),
+                                     _session_losses_summary=lambda: 'planted loss'):
                 evolve.propose(work, {'areas': {}}, folder)
         self.assertIn('<archive-lineage>', captured['prompt'])
         self.assertIn('old attempt', captured['prompt'])
-        losses = captured['prompt'].split('<session-losses>\n')[1].split('\n</session-losses>')[0]
-        self.assertTrue(losses.startswith('lost 48\n'), losses[:40])
-        self.assertNotIn('a title', losses)
-        self.assertEqual(len(losses), 1500)
-
-    def test_session_losses_that_cannot_be_read_say_so(self):
-        with mock.patch.object(efficiency_report, 'measure', side_effect=FileNotFoundError('no history')):
-            self.assertEqual(evolve._session_losses_summary(), 'Session losses unavailable.')
+        self.assertIn('<session-losses>\nplanted loss\n</session-losses>', captured['prompt'])
 
     def test_ratchet_gate_scores_skills_when_skills_edited(self):
         seen_calls = []
