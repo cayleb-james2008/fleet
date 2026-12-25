@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from harness_runtime.core import state_dir
+
 from .history import Call, History, Step
 from .price import PRICES, carried, dollars, family
 
@@ -242,7 +244,41 @@ def _oom_kills(since: float, until: float) -> list[float]:
     return [float(line.split()[0]) for line in out.splitlines() if 'opencode' in line.lower()]
 
 
-DETECTORS = (after_wrap_up, helpers_reviewing, big_model_small_job, start_up_text, read_again, long_outputs, waiting, failed_calls, app_kills)
+def server_froze(book: Ledger, rows=None) -> Loss:
+    loss = Loss('OpenCode stood still', fix='one slow piece of plugin code held every session: `freezes.jsonl` in Fleet\'s store names the call; give the code that checked it a limit')
+    longest = 0.0
+    for row in _freezes() if rows is None else rows:
+        until, seconds = row['at'], row['seconds']
+        if not book.h.steps or not book.h.steps[0].start <= until <= book.h.steps[-1].end + 60:
+            continue
+        loss.count += 1
+        longest = max(longest, seconds)
+        for root, sessions in book.trees.items():
+            if any(s.start < until + 60 and s.end > until - seconds - 60 for name in sessions for s in book.by_session[name]):
+                loss.hours += seconds / 3600
+                loss.by[root] += seconds / 3600
+    loss.what = f'{loss.count} times, at most {longest:.0f} seconds, for {len(loss.by)} sessions'
+    return loss
+
+
+def _freezes() -> list[dict]:
+    """What the plugin's heartbeat noted (heartbeat.mjs)."""
+    try:
+        lines = (state_dir() / 'freezes.jsonl').read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            rows.append({'at': float(row['at']), 'seconds': float(row['seconds'])})
+        except (ValueError, KeyError, TypeError):
+            continue  # a line cut short by a crash
+    return rows
+
+
+DETECTORS = (after_wrap_up, helpers_reviewing, big_model_small_job, start_up_text, read_again, long_outputs, waiting, failed_calls, app_kills,
+             server_froze)
 
 
 def find(history: History) -> tuple[Ledger, list[Loss]]:

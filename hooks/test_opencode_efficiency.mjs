@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { efficiencyLine, lastLine } from "../opencode-plugin/src/efficiency-line.mjs";
+import { beat } from "../opencode-plugin/src/heartbeat.mjs";
 import { keepOwnModel, readAgent, setHelpers } from "../opencode-plugin/src/helpers.mjs";
 import { sessionContext } from "../opencode-plugin/src/hook-runner.mjs";
 import { brief, budgetSkills } from "../opencode-plugin/src/skill-budget.mjs";
@@ -80,6 +81,13 @@ for (const sessionID of ["root", "root", "worker", "second"]) await tell({ sessi
 assert.deepEqual(told, [["root", "fleet-efficiency", "biggest loss"], ["second", "fleet-efficiency", "biggest loss"]]);
 assert.equal(updates, 1);
 assert.deepEqual(lastLine("/nonexistent"), { line: "", age: Infinity });
+
+// A server that stood still is noted once, with how long; an ordinary beat is not
+let clock = 0;
+const freezes = [];
+const tick = beat((row) => freezes.push(row), () => clock, () => 1_800_000_000_000);
+for (const pause of [1000, 1200, 78_000, 1000]) { clock += pause; tick(); }
+assert.deepEqual(freezes, [{ at: 1_800_000_000, seconds: 77, call: "" }]);
 
 // Skill list budget
 const long = "Build things that work. ".repeat(3) + "Use when the user asks for a build or says \"make it\", in any repo, for apps, games and sites. " + "More detail. ".repeat(40);

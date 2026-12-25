@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { needsInfo, recordEvent, swarmRoot } from "./opencode-swarm.mjs";
 import { contextNote, registerContextHooks, registerNotes, skillsNote, typedSkillNotes } from "./context-hooks.mjs";
 import { efficiencyLine } from "./efficiency-line.mjs";
+import { registerHeartbeat } from "./heartbeat.mjs";
 import { registerHelpers } from "./helpers.mjs";
 import { FLEET_ROOT, runHook, sessionContext, skillNote } from "./hook-runner.mjs";
 import { registerSkillBudget } from "./skill-budget.mjs";
@@ -148,7 +149,7 @@ export default Plugin.define({
       ]);
     } else if (ctx?.session?.hook) await registerContextHooks(ctx.session, getContext);
     // Each on its own: a host that lacks one of these still gets the rest.
-    for (const register of [registerHelpers, registerSkillBudget]) await register(ctx, FLEET_ROOT).catch(() => {});
+    for (const register of [registerHelpers, registerSkillBudget, registerHeartbeat]) await register(ctx, FLEET_ROOT).catch(() => {});
 
     const controller = new AbortController();
     const backfillAttempts = new Map<string, number>();

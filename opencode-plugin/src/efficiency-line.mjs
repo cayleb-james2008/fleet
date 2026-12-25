@@ -2,22 +2,19 @@
 // file beside the sessions, so nobody waits for it, and nothing runs unless a session starts.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { FLEET_ROOT } from "./hook-runner.mjs";
+import { FLEET_ROOT, statePath } from "./hook-runner.mjs";
 
 const HOUR = 3600_000;
 const FRESH = 6 * HOUR;
 const USABLE = 72 * HOUR;
-
-const file = () => join(process.env.HARNESS_HOME || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "unified-agent-harness"), "efficiency.json");
 
 function refresh() {
   spawn("python3", ["-I", join(FLEET_ROOT, "scripts", "efficiency.py"), "--line"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }
 
 /** @returns {{ line: string, age: number }} */
-export function lastLine(path = file(), now = Date.now()) {
+export function lastLine(path = statePath("efficiency.json"), now = Date.now()) {
   try {
     const { at, line } = JSON.parse(readFileSync(path, "utf8"));
     return { line: String(line ?? ""), age: now - at * 1000 };

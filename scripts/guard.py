@@ -148,10 +148,10 @@ def probe_opencode():
     if not shutil.which('opencode'):
         return {'app': 'opencode', 'ok': None, 'detail': 'opencode not installed'}
     if PROBE_MODELS:
-        attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', '-m', model, QUESTION]
+        attempts = [['opencode', 'run', '--archived', '--format', 'json', '--title', 'harness guard', '-m', model, QUESTION]
                     for model in PROBE_MODELS for _ in range(2)]
     else:
-        attempts = [['opencode', 'run', '--standalone', '--archived', '--format', 'json', '--title', 'harness guard', QUESTION]
+        attempts = [['opencode', 'run', '--archived', '--format', 'json', '--title', 'harness guard', QUESTION]
                     for _ in range(2)]
     return live_probe('opencode', attempts, read_opencode)
 

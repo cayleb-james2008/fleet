@@ -181,13 +181,13 @@ class AloneTests(MakeCase):
     def test_a_machine_nobody_talks_to_gives_itself_back_and_takes_no_silence_for_an_answer(self):
         self.plan(G4='ok', unassign_fails=1)
         self.worker()
-        self.until(lambda: not self.on())
+        self.until(lambda: not self.on() and self.rows('ledger.jsonl'))  # the ledger is written a moment later
         self.assertEqual([row['why'] for row in self.rows('ledger.jsonl')], ['gave itself back'])
         self.assertEqual(len(self.rows('unassign.log')), 2)
 
     def test_a_model_that_hangs_with_nobody_watching_is_ended_too(self):
         self.worker(serve='hangs', setup_max_s=1)
-        self.until(lambda: not self.on())
+        self.until(lambda: not self.on() and self.rows('ledger.jsonl'))
         self.assertEqual([row['why'] for row in self.rows('ledger.jsonl')], ['gave itself back'])
 
     def test_on_this_computer_it_ends_when_its_runner_is_gone(self):

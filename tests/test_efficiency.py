@@ -51,7 +51,7 @@ class Book:
 
     def losses(self):
         self.link.commit()
-        with mock.patch.object(losses, '_oom_kills', lambda *_: []):
+        with mock.patch.object(losses, '_oom_kills', lambda *_: []), mock.patch.object(losses, '_freezes', lambda: []):
             return {loss.cause: loss for loss in losses.find(history.read(0, NOW * 2, path=self.path))[1]}
 
 
@@ -134,6 +134,17 @@ class MeterTest(unittest.TestCase):
         book = losses.Ledger(history.read(0, NOW * 2, path=self.book.path))
         found = losses.app_kills(book, lambda *_: [NOW + 100])
         self.assertEqual((found.count, round(found.hours, 1)), (1, 2.0))
+
+    def test_a_standstill_costs_every_session_at_work(self):
+        self.book.session('other')
+        self.book.session('later')
+        for name in ('lead', 'other'):
+            self.steps(name, NOW, 10, read=0)
+        self.steps('later', NOW + 90_000, 1, read=0)
+        self.book.link.commit()
+        book = losses.Ledger(history.read(0, NOW * 2, path=self.book.path))
+        found = losses.server_froze(book, [{'at': NOW + 300, 'seconds': 90}, {'at': NOW - 9000, 'seconds': 50}])
+        self.assertEqual((found.count, round(found.hours, 3), len(found.by)), (1, 0.05, 2))
 
     def test_a_point_is_measured_from_the_plans_own_meter(self):
         for n in range(11):

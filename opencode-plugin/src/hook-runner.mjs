@@ -1,11 +1,16 @@
 // Runs Fleet's Python hooks beside the server, never inside its loop: a synchronous spawn froze every open session for
 // 50 to 145 ms each time one session started, was typed in or went idle.
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const FLEET_ROOT = dirname(dirname(dirname(realpathSync(fileURLToPath(import.meta.url)))));
+
+/** A file in Fleet's own store, the folder harness_runtime/core.py calls state_dir. */
+export const statePath = (name) =>
+  join(process.env.HARNESS_HOME || join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "unified-agent-harness"), name);
 
 /**
  * @param {string} script file name under scripts/

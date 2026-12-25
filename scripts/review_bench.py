@@ -555,7 +555,7 @@ def _run_model_reviewer(diff_text: str, model: str) -> dict[str, Any]:
         + '\nReply with JSON: {"verdict": "approve"|"reject", "reasons": ["..."]}\n'
     )
     done = subprocess.run(
-        ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json', '-m', model],
+        ['opencode', 'run', '--auto', '--archived', '--format', 'json', '-m', model],
         input=ask,
         capture_output=True,
         text=True,

@@ -34,6 +34,8 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import opencode_swarm_sync as oc_sync  # noqa: E402
+from harness_runtime.core import state_dir  # noqa: E402
+from harness_runtime.private_opencode import private_env  # noqa: E402
 
 BUILTIN_AGENTS: tuple[dict[str, str], ...] = (
     {
@@ -669,6 +671,10 @@ def run_agent(
         cmd.extend(["--title", validated_title])
 
     env = {**os.environ, "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+    if standalone:  # one database for all private runs, so a later --session finds its run
+        private = state_dir() / "private-opencode"
+        private.mkdir(parents=True, exist_ok=True)
+        env.update(private_env(private))
     if xdg_config_home is not None:
         env["XDG_CONFIG_HOME"] = str(Path(xdg_config_home).expanduser().resolve())
 
@@ -854,7 +860,7 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--run-id", dest="run_id", default=None, help="Optional external run ID for Fleet telemetry")
     rn.add_argument("--auto", action="store_true", help="Auto-approve non-denied permissions")
     rn.add_argument("--archived", action="store_true", help="Create session archived out of main list")
-    rn.add_argument("--standalone", action="store_true", help="Run with a private OpenCode server")
+    rn.add_argument("--standalone", action="store_true", help="Run with a private OpenCode server and its own database (no sign-ins: free models and the Claude plan only)")
     rn.add_argument("--timeout", type=int, default=600, help="Execution timeout in seconds (10..3600)")
     rn.add_argument("--json", action="store_true", help="Emit JSON output")
     return p

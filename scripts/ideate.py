@@ -24,6 +24,7 @@ if str(PLUGIN) not in sys.path:
     sys.path.insert(0, str(PLUGIN))
 
 from harness_runtime import signals as sig_rt  # noqa: E402
+from harness_runtime.private_opencode import PROVIDERS, private_env  # noqa: E402
 
 _RAW_PROPOSER = os.environ.get("FLEET_IDEATE_MODELS", "").strip()
 PROPOSER_MODELS = tuple(m.strip() for m in _RAW_PROPOSER.split(",") if m.strip())
@@ -463,9 +464,10 @@ def _opencode_json_call(model: str | None, prompt_text: str, schema: dict[str, A
                 {"action": "read", "resource": "*", "effect": "allow"},
             ],
             "tools": HOST_TOOLS_OFF,
+            "providers": PROVIDERS,
         }
         (cfg_dir / "opencode.jsonc").write_text(json.dumps(cfg), encoding="utf-8")
-        env = {**os.environ, "XDG_CONFIG_HOME": tmp, "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+        env = {**os.environ, "XDG_CONFIG_HOME": tmp, **private_env(Path(tmp))}
         full_prompt = (
             prompt_text
             + "\n\nReply with ONLY one JSON object inside a ```json fence matching this schema:\n"
