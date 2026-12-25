@@ -143,7 +143,7 @@ class VaultContextTest(unittest.TestCase):
             os.environ['FLEET_VAULT'] = str(self.vault)
             os.environ['HARNESS_NO_HINDSIGHT'] = '1'
             rules = Path(self.tmp.name) / 'AGENTS.md'
-            rules.write_text('# Core rules\n## Every session\n1. Orient: RULES-LINE-1\n', encoding='utf-8')
+            rules.write_text('# Core rules\n## Every session\n1. Orient: RULES-LINE-1\n' + 'More.\n' * 4000 + 'LAST-RULE: never without a yes\n', encoding='utf-8')
             os.environ['HARNESS_RULES'] = str(rules)
             for name in ('HARNESS_DECISIONS', 'HARNESS_LESSONS', 'HARNESS_HOME'):
                 os.environ.pop(name, None)
@@ -157,6 +157,7 @@ class VaultContextTest(unittest.TestCase):
         self.assertNotIn('old history line', ctx['project_note'])
         # Claude Desktop chat gets the same rule file every app loads, and is told to fetch it first
         self.assertIn('RULES-LINE-1', ctx['rules'])
+        self.assertIn('LAST-RULE', ctx['rules'])  # whole: the strictest rules stand at the end
         init = mcp_server.handle(str(Path(self.tmp.name) / 'state'), {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})
         self.assertIn('call harness_context at the start of every conversation', init['result']['instructions'])
 

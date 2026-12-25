@@ -58,6 +58,12 @@ class Routing(Sandbox):
         (self.root / 'work' / 'a.html').write_text('')
         self.assertEqual(len(self.ids('fix the wrong datastore on phones')), 2)
 
+    def test_a_file_name_is_not_cut_at_its_dot(self):
+        catalog = dict(self.catalog, categories=[{'id': 'board', 'name': 'Board', 'when': [r'\w\.canvas\b', r'\bnext\.js\b'], 'read': ['lib:web']},
+                                                 {'id': 'far', 'name': 'Far', 'when': ['one.*two'], 'read': ['lib:web']}])
+        for prompt, ids in (('open plan.canvas and tidy it', ['board']), ('is this next.js?', ['board']), ('First one. Then two.', [])):
+            self.assertEqual([c['id'] for c in router.match(catalog, prompt, self.root)], ids, prompt)
+
     def test_a_skill_that_loses_its_place_is_still_named(self):
         (self.root / 'work' / 'default.project.json').write_text('{}')
         (self.root / 'work' / 'a.html').write_text('')
