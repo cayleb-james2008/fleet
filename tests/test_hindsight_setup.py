@@ -37,6 +37,17 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(hindsight_setup.setup(dry_run=True), 0)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_a_copied_home_never_reaches_the_real_service(self):
+        with tempfile.TemporaryDirectory() as tmp, self.env(tmp), \
+                mock.patch.object(hindsight_setup, 'healthy', return_value=False), \
+                mock.patch.object(hindsight_setup.subprocess, 'run') as run, \
+                mock.patch.object(hindsight_setup.subprocess, 'Popen') as popen:
+            self.assertEqual(hindsight_setup.setup(), 0)
+            self.assertFalse(hindsight_setup.ensure_background())
+            run.assert_not_called()
+            popen.assert_not_called()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_service_is_loopback_only_and_keyless_by_default(self):
         lines = hindsight_setup.env_lines(hindsight_setup.load_config({'config': Path('/nonexistent')}))
         self.assertIn('HINDSIGHT_API_HOST=127.0.0.1', lines)
@@ -54,6 +65,7 @@ class SetupTests(unittest.TestCase):
     def test_a_session_start_sets_memory_up_once_an_hour_and_never_over_a_manual_setup(self):
         with tempfile.TemporaryDirectory() as tmp, self.env(tmp), \
                 mock.patch.object(hindsight_setup, 'healthy', return_value=False), \
+                mock.patch.object(hindsight_setup, 'own_home', return_value=True), \
                 mock.patch.object(hindsight_setup.subprocess, 'Popen') as popen:
             self.assertTrue(hindsight_setup.ensure_background())
             self.assertFalse(hindsight_setup.ensure_background())

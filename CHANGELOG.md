@@ -6,6 +6,7 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 ## [Unreleased]
 
 - **`fleet make` no longer pays twice for finished work.** When a job took its machine's program down, results that were made but not yet fetched were given up after 75 seconds and made again on a new machine. They are brought home first now.
+- **Setup in a copied home leaves the real memory service alone.** A trial of `fleet setup` in a throwaway folder downloaded 7 GB there and restarted the memory service every other session was using.
 - **Claude Desktop chats get the whole rule file.** `harness_context` cut it at 9,000 characters without a word, which dropped the last rules: what an agent may never do without a yes.
 - **No skill vanishes as the shelf grows.** A request still reads only the strongest few skills; whatever else fits is named in one line, with its path. Before, more than a third of real requests dropped skills without a word.
 - **`fleet skills --add REPO`.** A skill or pack you send goes on the shelf with one command, and so does a folder with a SKILL.md of your own; skills that lie on the shelf but no request calls get their words the same way. Licence named, nothing from it run, the same screen as updates, one entry however often you add it, folders of one repo side by side, a warning when its words also call a skill you have, and its price in tokens. `--check` names duplicate entries, a Fleet skill description over 500 characters fails the doctor, and the skill router is now five files.
