@@ -56,7 +56,7 @@ def _save(catalog: dict) -> None:
     os.replace(partial, path)
 
 
-def add(repo: str, path: str = '', pack: str = '', whens: tuple | list = (), approve: bool = False) -> list[str]:
+def add(repo: str, path: str = '', pack: str = '', whens: tuple | list = (), approve: str = '') -> list[str]:
     """Add or replace one pack. Returns the lines to show; raises Stop with skills.json untouched."""
     catalog = load_catalog()
     sources = catalog.setdefault('sources', [])
@@ -87,6 +87,9 @@ def add(repo: str, path: str = '', pack: str = '', whens: tuple | list = (), app
         except (OSError, subprocess.SubprocessError) as exc:
             why = (getattr(exc, 'stderr', '') or str(exc)).strip().splitlines()
             raise Stop(f'could not fetch {repo}: {plain(why[-1]) if why else "git failed"}') from exc
+        now = _git('-C', str(clone), 'rev-parse', 'HEAD', timeout=20).strip()
+        if approve and not (len(approve) >= 7 and now.startswith(approve)):  # what was read is what goes in
+            raise Stop(f'{repo} is now at commit {now[:10]}, not at {plain(approve)}; read it again, then --approve {now[:10]}')
         base, skills, licences = inspect(clone, path, pack)
         unknown = sorted(set(patterns) - set(skills))
         if unknown:
@@ -102,15 +105,15 @@ def add(repo: str, path: str = '', pack: str = '', whens: tuple | list = (), app
         _record(pack).unlink(missing_ok=True)  # compare the files again, even at a commit seen before
         held: list[str] = []
         # from this clone, so what gets installed is what was just looked at
-        result = refresh(dict(source, repo=str(clone)), approve=approve, held=held)
+        result = refresh(dict(source, repo=str(clone)), approve=bool(approve), held=held)
         if result['status'] not in ('updated', 'current'):
             _record(pack).unlink(missing_ok=True)
             if made:
                 target.rmdir()
             linked = any(reason.endswith('is a link') for reason in held)
             next_step = ('A link is never installed: point --path at a folder without one.' if linked else
-                         f'Read those files at {repo} (commit {str(result["sha"])[:10]}), then run the same command '
-                         'with --approve.')
+                         f'Read those files at {repo} (commit {now[:10]}), then run the same command '
+                         f'with --approve {now[:10]}')
             raise Stop('\n'.join(['held for a person to read, skills.json is unchanged:',
                                   *('  ' + plain(r) for r in held or [result['detail']]), next_step]))
         sizes = [len((target / f.relative_to(base) / 'SKILL.md').read_text(encoding='utf-8', errors='replace'))
@@ -156,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--path', default='')
     parser.add_argument('--id', default='')
     parser.add_argument('--when', nargs='+', action='extend', default=[], metavar='SKILL=REGEX')
-    parser.add_argument('--approve', action='store_true')
+    parser.add_argument('--approve', default='', metavar='COMMIT')
     args = parser.parse_args(argv)
     try:
         print('\n'.join(add(args.add, args.path, args.id, args.when, args.approve)))

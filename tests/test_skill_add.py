@@ -51,6 +51,9 @@ class Add(unittest.TestCase):
         self.git('add', '-A')
         self.git('commit', '-qm', 'c')
 
+    def head(self):
+        return subprocess.run(['git', '-C', str(self.up), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout[:10]
+
     def fleet(self, *args):
         env = dict(os.environ, HOME=str(self.home), FLEET_VAULT=str(self.vault), HARNESS_HOME=str(self.root / 'state'))
         env.pop('FLEET_SKILLS_DIR', None)
@@ -155,17 +158,28 @@ class Add(unittest.TestCase):
         out = self.stopped()
         self.assertIn('new.example', out)
         self.assertIn('run.sh is not a text file', out)
-        self.assertIn('--approve', out)
         self.assertFalse((self.shelf / 'my-pack').exists())
         self.assertNotIn('held', (self.vault / 'inbox.md').read_text())
-        code, out = self.add('--approve')
+        approve = out.split('run the same command with ')[1].split()
+        self.assertEqual(approve[0], '--approve')
+        code, out = self.add(*approve)
         self.assertEqual(code, 0, out)
         self.assertTrue((self.shelf / 'my-pack' / 'canvas' / 'run.sh').is_file())
+
+    def test_only_the_commit_that_was_read_goes_in(self):
+        self.write('skills/canvas/SKILL.md', skill('canvas', 'Read https://new.example/x\n'))
+        self.commit()
+        read = self.head()
+        self.write('skills/canvas/SKILL.md', skill('canvas', 'Read https://other.example/x\n'))
+        self.commit()
+        out = self.stopped('--approve', read)
+        self.assertIn(f'now at commit {self.head()}, not at {read}', out)
+        self.assertIn('not at x', self.stopped('--approve', 'x'))
 
     def test_a_link_is_held_even_when_approved(self):
         (self.up / 'skills' / 'canvas' / 'ref.md').symlink_to('/etc/hostname')
         self.commit()
-        self.assertIn('link', self.stopped('--approve'))
+        self.assertIn('link', self.stopped('--approve', self.head()))
 
     def test_it_never_writes_over_something_else(self):
         (self.shelf / 'mine').mkdir(parents=True)
