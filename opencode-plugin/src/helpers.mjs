@@ -14,7 +14,8 @@ const DESCRIPTIONS = {
 };
 
 // What a builder may hand down: chores and reading. Its lead does the one cold check of the finished thing.
-// proposed(claude, 2026-12-24): in two days helpers started 79 of the 124 reviewers, 7.8 points of the weekly plan.
+// owner(2026-12-24): "Keep it", to: builder helpers can't start their own reviewers, only the main session can.
+// In two days helpers had started 79 of the 124 reviewers, 7.8 points of the weekly plan.
 const HANDS_DOWN_TO = ["runner", "explore"];
 const only = (names) => [
   { action: "subagent", resource: "*", effect: "deny" },
