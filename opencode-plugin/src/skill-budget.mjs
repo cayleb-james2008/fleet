@@ -42,22 +42,26 @@ export function budgetSkills(skills) {
 }
 
 /**
- * The host adds the skills it finds on disk after every plugin's setup, and a budget must run after that. So look until
- * they are there: at once, because a reload would otherwise send the long list to every session at work, and at every prompt.
+ * The host adds the skills it finds on disk after every plugin's setup, and a budget only counts for what was added before
+ * it. So look again and again right after setup, because a reload would otherwise send the long list to every session at
+ * work, and once at every prompt.
  * @param {any} ctx
  */
 export async function registerSkillBudget(ctx) {
   if (!ctx?.skill?.transform || !ctx?.skill?.list || !ctx?.session?.hook) return;
   const shorten = async () => {
-    if (!tooLong((await ctx.skill.list()).data)) return false;
-    await ctx.skill.transform(budgetSkills);
-    return true;
+    try {
+      if (tooLong((await ctx.skill.list()).data)) await ctx.skill.transform(budgetSkills);
+    } catch {
+      // the long list works too
+    }
   };
-  await ctx.session.hook("prompt", () => shorten().catch(() => {}));
+  await ctx.session.hook("prompt", shorten);
   void (async () => {
-    for (let looks = 0; looks < 200; looks += 1) {
-      if (await shorten().catch(() => false)) return;
-      await new Promise((resolve) => { setTimeout(resolve, 50).unref?.(); });
+    for (let waited = 0, pause = 50; waited < 10_000; waited += pause) {
+      pause = waited < 2000 ? 50 : 500;
+      await new Promise((resolve) => { setTimeout(resolve, pause).unref?.(); });
+      await shorten();
     }
   })();
 }
