@@ -103,6 +103,9 @@ assert.equal(skills.get("hidden").description, undefined);
 const once = skills.get("omarchy").description;
 budgetSkills(skills);
 assert.equal(skills.get("omarchy").description, once, "a second pass changes nothing");
+skills.update("omarchy", (skill) => { skill.description = long; });
+budgetSkills(skills);
+assert.equal(skills.get("omarchy").description, once, "read again from a second folder, it still names its family");
 
 // One vault read serves everyone who asks at once; a failed one is asked again
 let runs = 0;

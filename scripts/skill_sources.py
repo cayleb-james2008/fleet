@@ -55,7 +55,7 @@ def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
     """Why this update needs a person, or '' when it is plain method text."""
     for new, old in changed:
         if new.suffix.lower() not in TEXT_SUFFIXES and new.name != 'LICENSE':
-            return f'{new.name} is not a text file'
+            return f'{new.name} is a script or data file'
         if new.stat().st_mode & 0o111:
             return f'{new.name} is executable'
         try:
