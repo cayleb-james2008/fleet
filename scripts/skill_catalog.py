@@ -1,6 +1,7 @@
 """The skill catalog, `<vault>/skills.json`: reading it and checking it. See skill_router.py."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,18 @@ def skill_path(catalog: dict, ref: str) -> Path:
 
 
 def check(catalog: dict) -> list[str]:
-    """Catalog problems: a named skill file or source target that is not there, or a bad pattern."""
+    """Catalog problems: a missing skill file or source target, a bad pattern, or the same thing entered twice."""
     problems = []
+    for kind in ('categories', 'sources'):
+        ids = Counter(str(x.get('id')) for x in catalog.get(kind) or [] if isinstance(x, dict))
+        problems += [f'two {kind} with the id {name}' for name, count in ids.items() if count > 1]
+    folders: dict[str, list[str]] = {}
+    for source in catalog.get('sources') or []:
+        if isinstance(source, dict) and str(source.get('to') or '').strip():
+            folder = os.path.realpath(os.path.expanduser(source['to'].strip()))
+            folders.setdefault(folder, []).append(str(source.get('id') or '?'))
+    problems += [f"sources {', '.join(ids)} write to the same folder {folder}"
+                 for folder, ids in folders.items() if len(ids) > 1]
     for category in catalog['categories']:
         for ref in category['read']:
             if ref.partition(':')[0] not in catalog['roots']:

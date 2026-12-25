@@ -120,6 +120,16 @@ class Add(unittest.TestCase):
         self.assertEqual(self.add('--path', 'skills')[0], 0)
         self.assertEqual([c['id'] for c in self.catalog()['categories']], ['my-pack-note-taking'])
 
+    def test_a_dot_folder_keeps_its_name_and_later_refreshes_work(self):
+        self.write('.claude/skills/hidden/SKILL.md', skill('hidden'))
+        self.commit()
+        self.assertEqual(self.add('--path', '.claude')[0], 0)
+        self.assertEqual(self.catalog()['sources'][0]['path'], '.claude/skills')
+        self.write('.claude/skills/hidden/more.md', 'More.\n')
+        self.commit()
+        self.assertIn("'updated'", self.fleet('--refresh', 'my-pack')[1])
+        self.assertTrue((self.shelf / 'my-pack' / 'hidden' / 'more.md').is_file())
+
     def test_no_licence_stops(self):
         self.git('rm', '-q', 'LICENSE')
         self.commit()

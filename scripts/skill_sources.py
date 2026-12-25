@@ -46,8 +46,9 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def _git(*args: str, timeout: int) -> str:
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
-    return subprocess.run(['git', *args], check=True, capture_output=True, text=True, timeout=timeout, env=env).stdout
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_LFS_SKIP_SMUDGE='1')  # no hooks, no large files
+    return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *args], check=True, capture_output=True, text=True,
+                          timeout=timeout, env=env).stdout
 
 
 def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
@@ -87,9 +88,10 @@ def _tell_once(source: dict, sha: str, reason: str) -> None:
         pass  # the held state itself is recorded
 
 
-def refresh(source: dict, approve: bool = False) -> dict:
+def refresh(source: dict, approve: bool = False, held: list | None = None) -> dict:
     """Bring one installed skill folder up to its upstream. Returns and records {status, sha, detail}.
-    `approve` applies a held change after someone has read it."""
+    `approve` applies a held change after someone has read it. A caller who is watching passes `held`: every reason
+    is collected there and no inbox line is written."""
     record = _record(source['id'])
     last = _read_json(record)
     target = Path(source['to']).expanduser()
@@ -103,14 +105,14 @@ def refresh(source: dict, approve: bool = False) -> dict:
 
     _write_json(record, {**last, 'checked': now})  # claimed: later prompts neither repeat it nor wait
     try:
-        sha = _git('ls-remote', source['repo'], 'HEAD', timeout=15).split()[0]
+        sha = _git('ls-remote', '--', source['repo'], 'HEAD', timeout=15).split()[0]
     except (OSError, subprocess.SubprocessError, IndexError):
         return done('offline')
     if not approve and sha == last.get('sha') and last.get('status') in ('updated', 'current', 'held'):
         return done('held' if last['status'] == 'held' else 'current', sha, last.get('detail', ''))
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            _git('clone', '--quiet', '--depth', '1', source['repo'], tmp, timeout=90)
+            _git('clone', '--quiet', '--depth', '1', '--', source['repo'], tmp, timeout=90)
         except (OSError, subprocess.SubprocessError):
             return done('offline')
         root = Path(tmp) / source.get('path', '')
@@ -137,14 +139,20 @@ def refresh(source: dict, approve: bool = False) -> dict:
                  or any(p.is_file() for p in old.parents if p.is_relative_to(target))]
         # a link is held even on approval: copying it would pull in whatever file it points at
         if linked:
-            reason = f'{linked[0].name} is a link'
+            reasons = [f'{new.name} is a link' for new in linked]
         elif clash:
-            reason = f'{clash[0].name} changed between a file and a folder'
+            reasons = [f'{old.name} changed between a file and a folder' for old in clash]
         else:
-            reason = '' if approve else _screen(changed, old_hosts)
-        if reason:
-            _tell_once(source, sha, reason)
-            return done('held', sha, reason)
+            found = [] if approve else [(old, _screen([(new, old)], old_hosts)) for new, old in changed]
+            reasons = [why for _, why in found if why]
+            if held is not None:  # many skills have a file of one name: say which
+                reasons = [why.replace(old.name, old.relative_to(target).as_posix(), 1) for old, why in found if why]
+        if reasons:
+            if held is None:
+                _tell_once(source, sha, reasons[0])
+            else:
+                held.extend(reasons)
+            return done('held', sha, reasons[0])
         backup = state_dir() / 'skill-backups' / source['id'] / f'{int(now)}-{sha[:10]}'
         for new, old in changed:
             relative = old.relative_to(target)
