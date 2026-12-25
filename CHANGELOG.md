@@ -5,6 +5,7 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
 ## [Unreleased]
 
+- **Claude Desktop chats get the whole rule file.** `harness_context` cut it at 9,000 characters without a word, which dropped the last rules: what an agent may never do without a yes.
 - **No skill vanishes as the shelf grows.** A request still reads only the strongest few skills; whatever else fits is named in one line, with its path. Before, more than a third of real requests dropped skills without a word.
 - **`fleet skills --add REPO`.** A skill or pack you send goes on the shelf with one command, and so does a folder with a SKILL.md of your own; skills that lie on the shelf but no request calls get their words the same way. Licence named, nothing from it run, the same screen as updates, one entry however often you add it, folders of one repo side by side, a warning when its words also call a skill you have, and its price in tokens. `--check` names duplicate entries, a Fleet skill description over 500 characters fails the doctor, and the skill router is now five files.
 - **`fleet efficiency`.** Where time and usage went in your OpenCode sessions, what was lost, biggest first, and the fix for each: a big model on a small job, reviewers started by helpers, a lost prompt cache, work after "wrap up", waiting, long or repeated reading, heavy start-up text, refused calls, an app killed for memory. It reads the history only: no model, no timer, seven seconds for two days. The lead of each new piece of work gets one line about the last day's biggest loss.

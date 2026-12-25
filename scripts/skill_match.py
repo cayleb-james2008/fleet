@@ -16,7 +16,7 @@ _EXPLICIT_SKILL_PATH = re.compile(
 )
 _URL_RE = re.compile(r'https?://\S+')
 _FILE_PATH_RE = re.compile(r'(?:~|/home/[^/\s]+|/usr|/etc|/var|/tmp)/[^\s)\]\'"]+')
-_CLAUSE_SPLIT_RE = re.compile(r'(?:[.!?\n]+|(?:\s+--\s+))')
+_CLAUSE_SPLIT_RE = re.compile(r'[.!?]+(?=\s|$)|\n+|\s+--\s+')  # a sentence ends before a space: next.js and a.canvas stay whole
 
 
 def _installed_skill_slugs(catalog: dict) -> list[str]:

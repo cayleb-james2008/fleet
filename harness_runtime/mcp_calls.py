@@ -103,7 +103,8 @@ def call_tool(root, name, args):
         rules_path = Path(os.environ.get('HARNESS_RULES') or Path.home() / '.agents' / 'AGENTS.md')
         if not rules_path.is_file():
             rules_path = Path(__file__).resolve().parent.parent / 'CORE.md'
-        rules_text = rules_path.read_text(encoding='utf-8', errors='replace')[:9000] if rules_path.is_file() else ''
+        # whole, always: the end is where the strictest rules stand, and a cut at 9,000 had silently dropped them
+        rules_text = rules_path.read_text(encoding='utf-8', errors='replace') if rules_path.is_file() else ''
         return {
             'rules': rules_text,
             'decisions': decisions_text,
