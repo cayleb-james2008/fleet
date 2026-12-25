@@ -100,11 +100,12 @@ jobs:
           rm -rf "$stage" dist
           mkdir -p "$stage/sidecars/fleet_pane/dist" dist
           cp plugin.json hooks.json mcp.json mcp_config.json .mcp.json CORE.md THIRD-PARTY-NOTICES.md README.md INSTALL.md CHANGELOG.md LICENSE install.sh harness.py "$stage/"
-          cp -r .claude-plugin .codex-plugin .agents skills rules agents hooks assets licenses harness_runtime scripts "$stage/"
+          cp -r .claude-plugin .codex-plugin .agents skills rules agents agent-shell hooks assets licenses harness_runtime scripts "$stage/"
           find "$stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
           cp sidecars/fleet_pane/sidecar.json sidecars/fleet_pane/package.json \
              sidecars/fleet_pane/main.mjs sidecars/fleet_pane/server_core.mjs \
              sidecars/fleet_pane/security_headers.mjs \
+             sidecars/fleet_pane/viewer_signal.mjs \
              sidecars/fleet_pane/swarm_store.mjs sidecars/fleet_pane/harness_store.mjs \
              sidecars/fleet_pane/git_probe.mjs sidecars/fleet_pane/channels.mjs \
              sidecars/fleet_pane/swarm_upstream_baseline.json \

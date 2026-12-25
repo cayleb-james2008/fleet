@@ -122,13 +122,16 @@ class RuntimeTest(unittest.TestCase):
             def prompt(session, text):
                 api('/api/session/' + session + '/prompt', {'text': text})
                 api('/api/experimental/session/' + session + '/wait', {})
-            def assert_marker(requests, correct, other):
+            def assert_marker(requests, correct, other, moved=False):
                 self.assertTrue(requests)
                 for body in requests:
                     data = json.dumps(body)
                     self.assertIn('GAME PRODUCTION PRESET (', data)
                     self.assertTrue(correct in data, f'missing {correct}; other marker present: {other in data}; location unknown: {"PROJECT LOCATION UNKNOWN" in data}')
-                    self.assertFalse(other in data, f'wrong project marker {other}')
+                    if moved:  # the host says "supersedes the previous value" further down
+                        self.assertGreater(data.rindex(correct), data.rfind(other), f'the newest sheet is {other}')
+                    else:
+                        self.assertFalse(other in data, f'wrong project marker {other}')
                     # The live preset's own heading proves the whole file arrived; method wording changes with the owner's art decisions.
                     name = 'untitled-anime-card-game.md' if correct == 'UACG_TEST_MARKER' else 'anime-card-legends.md'
                     heading = (projects / 'open-ro/playbook/presets' / name).read_text().splitlines()[0]
@@ -177,7 +180,7 @@ class RuntimeTest(unittest.TestCase):
                 self.assertEqual(api('/api/session/' + session)['data']['location']['directory'], str(projects/'untitled-anime-card-game-v2'))
                 start = len(received)
                 prompt(session, 'Continue in the other project.')
-                assert_marker(received[start:], 'UACG_TEST_MARKER', 'ACL_TEST_MARKER')
+                assert_marker(received[start:], 'UACG_TEST_MARKER', 'ACL_TEST_MARKER', moved=True)
                 for game, (_, marker) in fixtures.items():
                     wrong = 'ACL_TEST_MARKER' if marker == 'UACG_TEST_MARKER' else 'UACG_TEST_MARKER'
                     worker = create(base / ('worker-' + game), title='Detached worker test')

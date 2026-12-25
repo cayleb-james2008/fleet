@@ -31,7 +31,8 @@ class InstallTests(unittest.TestCase):
         self.backup = base / 'backup'
         bin_dir = base / 'bin'
         bin_dir.mkdir()
-        for name in ('claude', 'codex', 'agy', 'opencode', 'freebuff-desktop'):
+        # systemctl too: installing the agent shell reloads systemd, and a test must never reach the real one.
+        for name in ('claude', 'codex', 'agy', 'opencode', 'freebuff-desktop', 'systemctl'):
             (bin_dir / name).write_text(FAKE)
             (bin_dir / name).chmod(0o755)
         self.log = base / 'calls.log'

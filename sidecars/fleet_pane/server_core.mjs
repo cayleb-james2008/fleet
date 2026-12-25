@@ -14,6 +14,7 @@ import { existsSync, readFileSync, readdirSync, watch } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { SECURITY_HEADERS } from './security_headers.mjs';
+import { createViewerSignal } from './viewer_signal.mjs';
 
 if (!process.env.UV_THREADPOOL_SIZE) {
   process.env.UV_THREADPOOL_SIZE = '1';
@@ -2399,6 +2400,8 @@ export async function createStandaloneRouter({
   const SSE_POLL_MS = 150;
   const SSE_PING_MS = 15000;
   const sseClients = new Set();
+  const viewer = createViewerSignal();
+  const nextScanAt = new Map();
   let sseTimer = null;
   let idleSleep = true;
 
@@ -2408,6 +2411,7 @@ export async function createStandaloneRouter({
         clearInterval(sseTimer);
         sseTimer = null;
       }
+      nextScanAt.clear();
       idleSleep = true;
     }
   }
@@ -2434,7 +2438,13 @@ export async function createStandaloneRouter({
         const key = `${client.appData}\0${client.swarm}`;
         let fp = fpCache.get(key);
         if (fp === undefined) {
-          fp = handlers?.computeSwarmFingerprint ? handlers.computeSwarmFingerprint(client.appData, client.swarm) : null;
+          fp = null;
+          // Scan only while a page is asking; a slow swarm is scanned less often.
+          if (viewer.active() && now >= (nextScanAt.get(key) || 0) && handlers?.computeSwarmFingerprint) {
+            const started = performance.now();
+            fp = handlers.computeSwarmFingerprint(client.appData, client.swarm);
+            nextScanAt.set(key, now + Math.min(1000, (performance.now() - started) * 10));
+          }
           fpCache.set(key, fp);
         }
         if (fp) {
@@ -2554,6 +2564,11 @@ export async function createStandaloneRouter({
       res.writeHead(403, { 'Content-Type': 'application/json', Connection: 'close', ...SECURITY_HEADERS });
       res.end(JSON.stringify({ error: 'forbidden origin' }));
       return;
+    }
+
+    // Health checks are machines, not somebody looking.
+    if (pathname === '/' || pathname === '/index.html' || (pathname.startsWith('/api/') && pathname !== '/api/health')) {
+      viewer.touch();
     }
 
     if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
@@ -2925,6 +2940,10 @@ export async function runSidecarApp({ appDataDir = '' } = {}) {
   }
   const [{ SidecarApp, Response }, store] = await Promise.all([import('sidecar_sdk'), getStore(), ensureZlib()]);
   const app = new SidecarApp();
+  const viewer = createViewerSignal();
+  const addRoute = app.api.bind(app);
+  app.api = (route, handle, ...rest) =>
+    addRoute(route, route === '/api/health' ? handle : (data) => (viewer.touch(), handle(data)), ...rest);
   const handlers = createFleetHandlers({
     store,
     appDataDir,

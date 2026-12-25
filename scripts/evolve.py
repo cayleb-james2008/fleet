@@ -33,6 +33,7 @@ REPO = PLUGIN
 REL = ''
 sys.path.insert(0, str(PLUGIN))
 from harness_runtime.core import EDITABLE_RE as EDITABLE, state_dir, vault_root  # noqa: E402
+from harness_runtime.private_opencode import PROVIDERS, private_env  # noqa: E402
 
 CONFIG = json.loads((PLUGIN / 'evolve' / 'config.json').read_text(encoding='utf-8'))
 DENIED = (
@@ -266,7 +267,7 @@ def worker_config(role):
     # proposed(mahoraga, 2026-12-12): default deny for every evolve worker, then the role's own tools
     rules = [{'action': '*', 'resource': '*', 'effect': 'deny'}]
     rules += [{'action': action, 'resource': '*', 'effect': 'allow'} for action in ROLE_TOOLS[role]]
-    return {'$schema': 'https://opencode.ai/config.json', 'permissions': rules, 'tools': HOST_TOOLS_OFF}
+    return {'$schema': 'https://opencode.ai/config.json', 'permissions': rules, 'tools': HOST_TOOLS_OFF, 'providers': PROVIDERS}
 
 
 def _files(root, skip=None):
@@ -401,7 +402,7 @@ def _agent_once(prompt, cwd, *, role, model, schema, refusals):
         config.mkdir()
         (config / 'opencode.jsonc').write_text(json.dumps(worker_config(role)), encoding='utf-8')
         where = mirror(cwd, tmp)
-        env = {'XDG_CONFIG_HOME': tmp, 'OPENCODE_DISABLE_AUTOUPDATE': '1'}
+        env = {'XDG_CONFIG_HOME': tmp, **private_env(Path(tmp))}
         command = ['opencode', 'run', '--standalone', '--auto', '--archived', '--format', 'json']
         if model:
             command.extend(['-m', model])

@@ -33,6 +33,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN))
 sys.path.insert(0, str(PLUGIN / 'scripts'))
 from harness_runtime.core import CORE_LIMIT, state_dir, vault_root  # noqa: E402
+from harness_runtime.private_opencode import PROVIDERS, drop_database, private_env  # noqa: E402
 
 GOLDEN = PLUGIN / 'evals' / 'golden'
 MODEL = os.environ.get('RATCHET_MODEL', '').strip()
@@ -249,7 +250,7 @@ def _run_config(run: Path, snap: Path | None, real: Path | None = None, skills_d
     rules += [{'action': 'shell', 'resource': pattern, 'effect': 'deny'} for pattern in _private_patterns(real)]
     return {'$schema': 'https://opencode.ai/config.json',
             'instructions': [str(run / 'kernel.md'), str(run / 'context.md')], 'permissions': rules,
-            'tools': GOLDEN_TOOLS_OFF}
+            'tools': GOLDEN_TOOLS_OFF, 'providers': PROVIDERS}
 
 
 def _context(mode: str, work: Path, old_sources: Path | None, snap: Path | None = None) -> str:
@@ -326,7 +327,7 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     events = run / 'events.jsonl'
     started = time.monotonic()
     # fleet commands the agent runs (fleet ref, lessons) write to the run's own vault, never the real one
-    env = {**os.environ, 'XDG_CONFIG_HOME': str(run / 'cfg'), 'OPENCODE_DISABLE_AUTOUPDATE': '1',
+    env = {**os.environ, 'XDG_CONFIG_HOME': str(run / 'cfg'), **private_env(run),
            'FLEET_VAULT': str(snap or work / 'vault')}
     if trial_skills is not None:
         env['FLEET_SKILLS_DIR'] = str(trial_skills)
@@ -342,6 +343,7 @@ def run_task(task: Path, kernel: Path, mode: str, out: Path, trial: int, model: 
     except subprocess.TimeoutExpired:
         exit_code = 'timeout'
     seconds = round(time.monotonic() - started, 1)
+    drop_database(run)
     stats = _parse(events)
     (run / 'reply.txt').write_text(stats['reply'], encoding='utf-8')
     # isolated (-I): files the agent left in the work folder cannot run inside the check
