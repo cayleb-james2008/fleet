@@ -48,11 +48,11 @@ class Feed:
         moment = time.time()
         if self.store.stop_asked(self.line.began) or self.stuck(moment):
             return True
-        if self.ending:
-            self.lost = '' if self.owed else self.ending
-            return bool(self.lost)
-        if self.out_of_touch(moment):
+        if not self.ending and self.out_of_touch(moment):
             return True
+        if self.ending:
+            self.lost = '' if self.owed else self.ending  # what it finished is brought home first
+            return bool(self.lost)
         if self.sent or self.owed or self.ready is None or self.store.in_line(self.line.model):
             return False
         return moment - self.quiet_since > self.line.settings['linger_s'] or bool(self.line.rent.next_lines(self.machine))
@@ -81,7 +81,7 @@ class Feed:
         if self.machine.catch_up() is not None:
             self.reached = time.time()
             if self.reached - self.machine.heard > (QUIET_S if self.dropped else DEAD_S):
-                self.lost = 'the machine stopped answering'
+                self.ending = 'the machine stopped answering'  # only its program has ended: the files it made can still be read
         elif self.machine.on() is False:
             said = self.machine.last_words()
             self.lost = 'the machine went away' + (f' after saying: {said}' if said else '')
