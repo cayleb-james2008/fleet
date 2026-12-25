@@ -392,6 +392,20 @@ def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
     return ''
 
 
+def _tell_once(source: dict, sha: str, reason: str) -> None:
+    """One inbox line per held skill until somebody clears it, however often its upstream changes meanwhile."""
+    inbox = vault_root() / 'inbox.md'
+    start = f"skill update held: {source['id']} "
+    try:
+        if inbox.is_file() and start in inbox.read_text(encoding='utf-8', errors='replace'):
+            return
+        with inbox.open('a', encoding='utf-8') as file:
+            file.write(f"- {datetime.now(timezone.utc):%Y-%m-%d}, {start}({source['repo']} at {sha[:10]}): {reason}. "
+                       f"Read the change, then `fleet skills --apply {source['id']}`.\n")
+    except OSError:
+        pass  # the held state itself is recorded
+
+
 def refresh(source: dict, approve: bool = False) -> dict:
     """Bring one installed skill folder up to its upstream. Returns and records {status, sha, detail}.
     `approve` applies a held change after someone has read it."""
@@ -448,13 +462,7 @@ def refresh(source: dict, approve: bool = False) -> dict:
         else:
             reason = '' if approve else _screen(changed, old_hosts)
         if reason:
-            if last.get('sha') != sha:
-                try:
-                    with (vault_root() / 'inbox.md').open('a', encoding='utf-8') as inbox:
-                        inbox.write(f"- {datetime.now(timezone.utc):%Y-%m-%d}, skill update held: {source['id']} "
-                                    f"({source['repo']} at {sha[:10]}): {reason}. Read the change, then `fleet skills --apply {source['id']}`.\n")
-                except OSError:
-                    pass
+            _tell_once(source, sha, reason)
             return done('held', sha, reason)
         backup = state_dir() / 'skill-backups' / source['id'] / f'{int(now)}-{sha[:10]}'
         for new, old in changed:

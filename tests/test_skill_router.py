@@ -260,7 +260,7 @@ class Refresh(Sandbox):
                 self.commit(name, text)
                 self.assertEqual(self.refresh()['status'], 'held')
                 self.assertFalse((self.local / name).exists())
-        self.assertIn('debugging', (self.root / 'vault' / 'inbox.md').read_text())
+        self.assertEqual((self.root / 'vault' / 'inbox.md').read_text().count('skill update held: debugging '), 1)
 
     def test_a_held_change_applies_only_when_approved(self):
         self.refresh()
