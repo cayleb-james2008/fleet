@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 LICENCE = re.compile(r'(?i)(licen[cs]e|copying|unlicense)([.-].*)?')
+HOST = re.compile(r'https?://([A-Za-z0-9.-]+)')
 
 
 class Stop(Exception):
@@ -32,6 +33,28 @@ def _licence(folder: Path, clone: Path) -> Path | None:
     return None
 
 
+def _said(folder: Path, clone: Path) -> str:
+    """The licence named in the skill's own header, or in the readme."""
+    header = (folder / 'SKILL.md').read_text(encoding='utf-8', errors='replace').split('\n---', 1)[0]
+    found = re.search(r'(?im)^license:\s*["\']?([^"\'\n]+)', header)
+    if found:
+        return f'{plain(found.group(1).strip())} (says SKILL.md)'
+    for readme in sorted(p for p in clone.glob('[Rr][Ee][Aa][Dd][Mm][Ee]*') if p.is_file() and not p.is_symlink()):
+        found = re.search(r'(?im)^#+\s*licen[cs]e\s*\n+\s*(\S.*)$', readme.read_text(encoding='utf-8', errors='replace'))
+        if found:
+            return f'{plain(found.group(1).strip())} (says {readme.name})'
+    return ''
+
+
+def hosts(folder: Path) -> list[str]:
+    """The sites the texts in a folder link to."""
+    found: set[str] = set()
+    for text in folder.rglob('*.md'):
+        if text.is_file() and not text.is_symlink():
+            found.update(HOST.findall(text.read_text(encoding='utf-8', errors='replace')))
+    return sorted(host.strip('.').lower() for host in found if '.' in host.strip('.'))
+
+
 def why_no_clone(repo: str, error: str) -> str:
     """Git's last words in plain ones: for a repo that is not there it asks for a password."""
     if re.search(r'could not read Username|not found|does not exist|Authentication failed', error):
@@ -48,7 +71,8 @@ def inspect(clone: Path, path: str, pack: str) -> tuple[Path, dict[str, Path], l
     folders = [p.parent for p in sorted(top.rglob('SKILL.md'))
                if not p.is_symlink() and '.git' not in p.relative_to(clone).parts]
     if not folders:
-        raise Stop(f'no SKILL.md under {path or "the repo"}')
+        raise Stop(f'no SKILL.md under {path or "the repo"}, so it is no skill pack. A tool: install it on its own, try it, write the '
+                   'commands that worked in a short SKILL.md, and add that folder: fleet skills --add FOLDER --when NAME=REGEX')
     skills: dict[str, Path] = {}
     licences: list[str] = []
     unlicensed: list[str] = []
@@ -63,11 +87,14 @@ def inspect(clone: Path, path: str, pack: str) -> tuple[Path, dict[str, Path], l
                        f'{folder.relative_to(clone)}); pick one folder with --path')
         skills[name] = folder
         found = _licence(folder, clone)
-        if not found:
+        if found:
+            lines = found.read_text(encoding='utf-8', errors='replace').strip().splitlines()
+            named = f'{found.relative_to(clone)} ({plain(lines[0].strip()) if lines else "empty"})'
+        else:
+            named = _said(folder, clone)
+        if not named:
             unlicensed.append(name)
             continue
-        lines = found.read_text(encoding='utf-8', errors='replace').strip().splitlines()
-        named = f'{found.relative_to(clone)} ({plain(lines[0].strip()) if lines else "empty"})'
         if named not in licences:
             licences.append(named)
     if unlicensed:

@@ -58,6 +58,29 @@ class Routing(Sandbox):
         (self.root / 'work' / 'a.html').write_text('')
         self.assertEqual(len(self.ids('fix the wrong datastore on phones')), 2)
 
+    def test_a_skill_that_loses_its_place_is_still_named(self):
+        (self.root / 'work' / 'default.project.json').write_text('{}')
+        (self.root / 'work' / 'a.html').write_text('')
+        for fmt, payload in (('opencode', {'prompts': ['fix the wrong datastore on phones']}), ('claude', {'prompt': 'fix the wrong datastore on phones'})):
+            said = json.dumps(router.run(fmt, {**payload, 'cwd': str(self.root / 'work')}))
+            for name in ('debugging', 'web', 'game'):
+                self.assertEqual(said.count(f'{name}/SKILL.md'), 1, said)
+            self.assertIn('- fits too, open it if those do not cover the job: ', said)
+        self.assertNotIn('fits too', json.dumps(router.run('opencode', {'prompts': ['fix it'], 'cwd': str(self.root)})))
+
+    def test_the_line_for_the_others_stays_short(self):
+        many = dict(self.catalog, categories=[{'id': f'c{i}', 'name': f'C{i}', 'when': ['thing'], 'read': ['lib:web']} for i in range(12)])
+        fits = router.ranked(many, 'thing', self.root)
+        line = router.note(many, router.match(many, 'thing', self.root, fits), set(), fits)
+        self.assertEqual(line.count('fits too'), 0)  # the same file is not named twice
+        for i in range(12):
+            (self.root / 'lib' / f's{i}').mkdir()
+            (self.root / 'lib' / f's{i}' / 'SKILL.md').write_text('x')
+            many['categories'][i]['read'] = [f'lib:s{i}']
+        last = router.note(many, router.match(many, 'thing', self.root, fits), set(), fits).splitlines()[-1]
+        self.assertEqual(last.count('SKILL.md'), 5)
+        self.assertTrue(last.endswith('; and 5 more'), last)
+
     def test_each_skill_is_announced_once_per_session(self):
         payload = {'prompt': 'fix it', 'cwd': str(self.root / 'work'), 'session_id': 's1'}
         first = router.run('claude', payload)

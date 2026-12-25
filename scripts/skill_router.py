@@ -29,7 +29,7 @@ import sys
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from harness_runtime.core import state_dir  # noqa: E402
 from skill_catalog import check, load_catalog, skill_path  # noqa: E402,F401
-from skill_match import forged_tools_note, match, note  # noqa: E402
+from skill_match import forged_tools_note, match, note, ranked  # noqa: E402
 from skill_sources import _git, _read_json, _record, _write_json, freshen, refresh  # noqa: E402,F401
 
 
@@ -67,11 +67,13 @@ def run(fmt: str, payload: dict) -> dict:
         return {}
     if fmt == 'opencode':
         # The OpenCode hook rebuilds its system text on every request: the same prompts must give the same text.
-        seen, seen_tools, categories = set(), set(), []
+        seen, seen_tools, categories, fits = set(), set(), [], []
         prompts = [str(p) for p in (payload.get('prompts') or [str(payload.get('prompt') or '')])]
         for prompt in prompts:
-            categories += [c for c in match(catalog, prompt, cwd) if c not in categories]
-        text = note(catalog, categories, seen)
+            these = ranked(catalog, prompt, cwd)
+            fits += [c for c in these if c not in fits]
+            categories += [c for c in match(catalog, prompt, cwd, these) if c not in categories]
+        text = note(catalog, categories, seen, fits)
         if text:
             freshen(catalog, categories)
         tools_text = forged_tools_note(' '.join(prompts)[:8000], seen_tools)
@@ -81,8 +83,9 @@ def run(fmt: str, payload: dict) -> dict:
     state_data = _read_json(memory) if memory else {}
     seen = set(state_data.get('seen', []))
     seen_tools = set(state_data.get('seen_tools', []))
-    categories = match(catalog, prompt[:8000], cwd)
-    text = note(catalog, categories, seen)
+    fits = ranked(catalog, prompt[:8000], cwd)
+    categories = match(catalog, prompt[:8000], cwd, fits)
+    text = note(catalog, categories, seen, fits)
     tools_text = forged_tools_note(prompt[:8000], seen_tools)
     if categories:
         freshen(catalog, categories)
@@ -119,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         print('\n'.join(problems) or f"ok: {len(catalog['categories'])} categories")
         return 1 if problems else 0
     if args.route is not None:
-        skills_out = note(catalog, match(catalog, args.route, Path.cwd()), set())
+        fits = ranked(catalog, args.route, Path.cwd())
+        skills_out = note(catalog, match(catalog, args.route, Path.cwd(), fits), set(), fits)
         tools_out = forged_tools_note(args.route, set())
         print('\n\n'.join(part for part in (skills_out, tools_out) if part) or 'no category')
         return 0
