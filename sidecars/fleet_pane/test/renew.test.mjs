@@ -41,8 +41,8 @@ test('the same process runs the new code', { skip: !process.execve }, async (t) 
   const folder = code(t);
   const main = join(folder, 'main.mjs');
   const body = (word) => `import { renewWhenOld } from ${JSON.stringify(new URL('../renew.mjs', import.meta.url).href)};
-console.log('${word}', process.pid, process.argv[2]);
-renewWhenOld({ folder: ${JSON.stringify(folder)}, every: 50, watched: () => false }).ref();`;
+renewWhenOld({ folder: ${JSON.stringify(folder)}, every: 50, watched: () => false }).ref();
+console.log('${word}', process.pid, process.argv[2]);`;
   writeFileSync(main, body('old'));
   const child = spawn(process.execPath, [main, '--standalone']);
   t.after(() => child.kill());

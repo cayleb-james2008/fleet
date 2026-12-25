@@ -88,9 +88,11 @@ class RenewTests(unittest.TestCase):
             main = scripts / "main.py"
 
             def write(word):
-                main.write_text(f"import os, sys\nsys.path.insert(0, {str(scripts)!r})\nimport sync_idle\nfrom pathlib import Path\n"
-                                f"print({word!r}, os.getpid(), sys.argv[1:], flush=True)\n"
-                                f"sync_idle.run_loop(Path({folder!r}), None, 0.5, renew_s=0.2, turns={3 if word == 'new' else 40})\n")
+                main.write_text(f"import os, sys, time\nsys.path.insert(0, {str(scripts)!r})\nimport sync_idle\nfrom pathlib import Path\n"
+                                "said = []\ndef nap(seconds):\n"  # speaks once the loop runs: an update before that is no update
+                                f"    said or print({word!r}, os.getpid(), sys.argv[1:], flush=True)\n"
+                                "    said.append(1)\n    time.sleep(seconds)\n"
+                                f"sync_idle.run_loop(Path({folder!r}), None, 0.5, sleep=nap, renew_s=0.2, turns={3 if word == 'new' else 40})\n")
 
             write("old")
             child = subprocess.Popen([sys.executable, "-I", str(main), "--interval", "3"], stdout=subprocess.PIPE, text=True)
