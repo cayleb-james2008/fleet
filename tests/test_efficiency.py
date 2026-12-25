@@ -24,12 +24,12 @@ class Book:
 
     def __init__(self, path: Path):
         self.path, self.link, self.count = path, sqlite3.connect(path), 0
-        self.link.executescript('''create table session_v2(id, parent_id, title, agent, directory);
+        self.link.executescript('''create table session_v2(id, parent_id, title, agent, directory, time_created);
             create table session_message(id, session_id, type, seq, time_created, data);
             create table session_part(id, session_id, message_id, type, data);''')
 
-    def session(self, name, parent=None, agent='mahoraga'):
-        self.link.execute('insert into session_v2 values(?,?,?,?,?)', (name, parent, f'title of {name}', agent, '/w'))
+    def session(self, name, parent=None, agent='mahoraga', began=NOW):
+        self.link.execute('insert into session_v2 values(?,?,?,?,?,?)', (name, parent, f'title of {name}', agent, '/w', began * 1000))
 
     def step(self, session, at, model='opus', read=40_000, write=1000, output=500, kind='assistant', plan=None, calls=(), provider='claude-agent'):
         self.count += 1
@@ -145,6 +145,16 @@ class MeterTest(unittest.TestCase):
         book = losses.Ledger(history.read(0, NOW * 2, path=self.book.path))
         found = losses.server_froze(book, [{'at': NOW + 300, 'seconds': 90}, {'at': NOW - 9000, 'seconds': 50}])
         self.assertEqual((found.count, round(found.hours, 3), len(found.by)), (1, 0.05, 2))
+
+    def test_a_session_already_under_way_does_not_count_as_a_start(self):
+        self.book.session('older', began=NOW - 90_000)
+        self.steps('older', NOW, 5, read=300_000)
+        self.steps('lead', NOW, 5, read=20_000)
+        self.book.link.commit()
+        with mock.patch.object(losses, '_oom_kills', lambda *_: []), mock.patch.object(losses, '_freezes', lambda: []):
+            found = losses.start_up_text(losses.Ledger(history.read(NOW - 60, NOW * 2, path=self.book.path)))
+        self.assertEqual(found.count, 0)
+        self.assertIn('starts 21K', found.what)
 
     def test_a_point_is_measured_from_the_plans_own_meter(self):
         for n in range(11):

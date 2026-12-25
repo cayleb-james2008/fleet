@@ -132,7 +132,8 @@ def start_up_text(book: Ledger) -> Loss:
     sizes = []
     for name, steps in book.by_session.items():
         free = [s for s in steps if s.id not in book.charged]
-        if not free or steps[0].kind != 'assistant' or not book.h.sessions.get(name):
+        session = book.h.sessions.get(name)
+        if not free or steps[0].kind != 'assistant' or not session or session.began < book.h.since:  # its start is not in view
             continue
         sizes.append(steps[0].context)
         extra = min(steps[0].context, 60_000) - START_BUDGET  # more than that is a long brief, not start-up text
