@@ -1,6 +1,8 @@
 """The sync costs nothing without a pane viewer, and does not refetch unchanged sessions."""
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -75,6 +77,28 @@ class ViewerGateTests(unittest.TestCase):
         os.utime(signal, (old, old))
         self.run_turns(3)
         self.assertEqual(StubApi.calls, [])
+
+
+class RenewTests(unittest.TestCase):
+    def test_the_same_process_runs_the_new_code_after_an_update(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scripts = Path(folder) / "scripts"
+            scripts.mkdir()
+            shutil.copy(idle.__file__, scripts / "sync_idle.py")
+            main = scripts / "main.py"
+
+            def write(word):
+                main.write_text(f"import os, sys\nsys.path.insert(0, {str(scripts)!r})\nimport sync_idle\nfrom pathlib import Path\n"
+                                f"print({word!r}, os.getpid(), sys.argv[1:], flush=True)\n"
+                                f"sync_idle.run_loop(Path({folder!r}), None, 0.5, renew_s=0.2, turns={3 if word == 'new' else 40})\n")
+
+            write("old")
+            child = subprocess.Popen([sys.executable, "-I", str(main), "--interval", "3"], stdout=subprocess.PIPE, text=True)
+            self.addCleanup(child.kill)
+            first = child.stdout.readline()
+            write("new")
+            self.assertEqual((first, child.communicate(timeout=30)[0]),
+                             tuple(f"{word} {child.pid} ['--interval', '3']\n" for word in ("old", "new")))
 
 
 class NoRefetchTests(unittest.TestCase):
