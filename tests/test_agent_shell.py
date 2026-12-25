@@ -4,6 +4,8 @@ import io
 import os
 from pathlib import Path
 import shutil
+import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,20 @@ import install_journal  # noqa: E402
 import install_opencode  # noqa: E402
 
 SYSTEMD = bool(shutil.which('systemd-run')) and Path('/run/systemd/system').is_dir()
+USER_SESSION = SYSTEMD and Path(os.environ.get('XDG_RUNTIME_DIR') or '/nowhere', 'systemd/private').exists()
+
+# What agents write every day. Each has to do in the box what it does in plain bash.
+COMMANDS = (
+    'A=set; echo "$A ${A} ${A:-x} ${#A} ${NOPE:-none}"',
+    'false | true; echo "${PIPESTATUS[0]}${PIPESTATUS[1]}"',
+    'STEPS=(one two); echo "${STEPS[@]}"; for f in a.png b.jpg; do echo "${f%.*}"; done',
+    '[[ $$ =~ ^[0-9]+$ ]] && echo a process number',
+    'echo "$HOME ${HOME}"; HOME=/x; echo "${HOME}"',
+    "echo 'single ${X} $$' \"100% \\$5\"; printf '%s\\n' 'two\nlines'",
+    "cat <<'EOF'\n${KEEP} $KEEP $$\nEOF",
+    'cat; exit 7',
+    'echo wrong >&2; kill -TERM $$; sleep 1',
+)
 
 
 class AgentShellTests(unittest.TestCase):
@@ -28,8 +44,8 @@ class AgentShellTests(unittest.TestCase):
         bin_dir = self.base / 'bin'
         bin_dir.mkdir()
         self.log = self.base / 'systemctl.log'
-        (bin_dir / 'systemctl').write_text(f'#!/bin/sh\necho "$@" >> "{self.log}"\n')
-        (bin_dir / 'systemctl').chmod(0o755)
+        self.bin = bin_dir
+        self.fake('systemctl', f'echo "$@" >> "{self.log}"')
         # HOME is the throwaway folder and the fake systemctl comes first: nothing real is written or reloaded.
         env = mock.patch.dict(os.environ, {'HOME': str(self.home), 'XDG_RUNTIME_DIR': str(self.base),
                                            'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'})
@@ -41,6 +57,10 @@ class AgentShellTests(unittest.TestCase):
         self.config = self.home / '.config/opencode/opencode.jsonc'
         self.config.parent.mkdir(parents=True)
         self.config.write_text('{ // mine\n}\n')
+
+    def fake(self, name, body):
+        (self.bin / name).write_text(f'#!/bin/sh\n{body}\n')
+        (self.bin / name).chmod(0o755)
 
     def install(self, backup='backup', configs=None):
         journal = install_journal.Journal(self.base / backup, False)
@@ -80,6 +100,25 @@ class AgentShellTests(unittest.TestCase):
         _, out = self.install(configs=[other, self.config])
         self.assertNotIn('MANUAL', out)
 
+    @unittest.skipUnless(SYSTEMD, 'needs systemd')
+    def test_the_command_is_handed_over_as_it_was_written(self):
+        command = 'A=1; echo "${A} $$"'
+        self.fake('systemd-run', 'printf "%s\\n" "$@"')
+        (self.base / 'systemd').mkdir()
+        with socket.socket(socket.AF_UNIX) as session:
+            session.bind(str(self.base / 'systemd/private'))  # what the shell takes for a user session
+            sent = subprocess.run([ROOT / 'agent-shell/bash', '-c', command], capture_output=True, text=True, timeout=30,
+                                  env={**os.environ, 'FLEET_BOX': '', 'FLEET_BOX_OFF': '0'}).stdout.splitlines()
+        self.assertIn('--expand-environment=no', sent[:sent.index('--')])
+        self.assertEqual(sent[sent.index('--') + 1:], ['/usr/bin/bash', '-c', command])
+
+    @unittest.skipUnless(SYSTEMD, 'needs systemd')
+    def test_an_older_systemd_gets_no_option_it_does_not_know(self):
+        self.fake('systemd-run', 'echo "     --scope    Run this as a scope"')
+        self.install()
+        self.assertIn('--slice=agents.slice', self.shell.read_text())
+        self.assertNotIn('--expand-environment=no', self.shell.read_text())
+
     def test_nothing_happens_without_systemd_run(self):
         with mock.patch.object(shutil, 'which', return_value=None):
             journal, out = self.install()
@@ -108,6 +147,21 @@ class AgentShellTests(unittest.TestCase):
         self.assertTrue(self.shell.is_file())
         self.assertTrue(self.unit.is_file())
         self.assertIn(f'give every agent command its own memory box, in {self.config}', out.getvalue())
+
+
+@unittest.skipUnless(USER_SESSION, 'needs a systemd user session')
+class BoxedCommandTests(unittest.TestCase):
+    def test_the_box_changes_nothing_about_what_a_command_does(self):
+        env = {**os.environ, 'FLEET_BOX': '', 'FLEET_BOX_OFF': '0'}
+
+        def run(shell, command):
+            done = subprocess.run([shell, '-c', command], input='one\ntwo\n', capture_output=True, text=True, env=env, timeout=30)
+            return done.stdout, done.stderr, done.returncode
+
+        self.assertIn('agents.slice', run(ROOT / 'agent-shell/bash', 'cat /proc/self/cgroup')[0])
+        for command in COMMANDS:
+            with self.subTest(command):
+                self.assertEqual(run(ROOT / 'agent-shell/bash', command), run('/usr/bin/bash', command))
 
 
 if __name__ == '__main__':

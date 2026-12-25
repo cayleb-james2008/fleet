@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 HERE = Path(__file__).resolve().parent.parent / 'agent-shell'
 
@@ -24,7 +25,10 @@ def install(journal, home: Path, configs: list[Path]) -> None:
     if not shutil.which('systemd-run') or not Path('/run/systemd/system').is_dir():
         return
     shell = installed(home)
-    journal.replace(shell, text=(HERE / 'bash').read_text(encoding='utf-8'))
+    text = (HERE / 'bash').read_text(encoding='utf-8')
+    if '--expand-environment' not in subprocess.run(['systemd-run', '--help'], capture_output=True, text=True).stdout:
+        text = text.replace(' --expand-environment=no', '')  # before systemd 254, which filled in nothing for a scope
+    journal.replace(shell, text=text)
     if shell.is_file() and not journal.dry_run:
         shell.chmod(0o755)
     unit = home / '.config' / 'systemd' / 'user' / 'agents.slice'
