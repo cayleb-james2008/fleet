@@ -64,6 +64,7 @@ class FakeModel(BaseHTTPRequestHandler):
 @unittest.skipUnless(shutil.which('opencode'), 'OpenCode is not installed')
 class SealedOpenCode(unittest.TestCase):
     skills = {'fleet': 'test', 'the-iter-above-all': 'test'}  # id -> description
+    twice = ()  # skills that are in OpenCode's own folder too, as Omarchy installs the first of its family
 
     def setUp(self):
         try:
@@ -87,6 +88,8 @@ class SealedOpenCode(unittest.TestCase):
                 f'---\ndescription: test\n---\nLoad the `{name}` skill and follow it. Arguments: $ARGUMENTS\n')
             (base / f'home/.agents/skills/{name}').mkdir(parents=True)
             (base / f'home/.agents/skills/{name}/SKILL.md').write_text(f'---\nname: {name}\ndescription: {description}\n---\nBody.\n')
+        for name in self.twice:
+            shutil.copytree(base / f'home/.agents/skills/{name}', base / f'config/opencode/skills/{name}')
         FakeModel.received = self.received = []
         model = ThreadingHTTPServer(('127.0.0.1', 0), FakeModel)
         threading.Thread(target=model.serve_forever, daemon=True).start()

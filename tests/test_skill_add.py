@@ -133,11 +133,66 @@ class Add(unittest.TestCase):
         self.assertIn("'updated'", self.fleet('--refresh', 'my-pack')[1])
         self.assertTrue((self.shelf / 'my-pack' / 'hidden' / 'more.md').is_file())
 
-    def test_no_licence_stops(self):
+    def test_no_licence_is_said_and_does_not_stop_it(self):
         self.git('rm', '-q', 'LICENSE')
+        self.write('skills/canvas/LICENSE.txt', 'All rights reserved.\n')
         self.commit()
-        self.assertIn('no licence', self.stopped().lower())
-        self.assertFalse((self.shelf / 'my-pack').exists())
+        code, out = self.add()
+        self.assertEqual(code, 0, out)
+        self.assertIn('skills/canvas/LICENSE.txt (All rights reserved.); none for note-taking: fine on this PC', out)
+
+    def test_two_folders_of_one_repo_both_stay(self):
+        self.write('skills/third/SKILL.md', skill('third'))
+        self.commit()
+        for name in ('canvas', 'note-taking'):
+            self.assertEqual(self.add('--path', f'skills/{name}')[0], 0)
+        catalog = self.catalog()
+        self.assertEqual([(s['id'], s['path']) for s in catalog['sources']],
+                         [('my-pack-canvas', 'skills/canvas'), ('my-pack-note-taking', 'skills/note-taking')])
+        self.assertEqual([(c['id'], c['read']) for c in catalog['categories']],
+                         [('my-pack-canvas', ['library:my-pack-canvas']), ('my-pack-note-taking', ['library:my-pack-note-taking'])])
+        code, out = self.add()  # the same link again, days later
+        self.assertEqual((code, self.catalog()), (0, catalog), out)
+        self.assertIn('already on the shelf from this repo: my-pack-canvas (skills/canvas), my-pack-note-taking', out)
+        self.assertIn('not there yet: third. Add one with its folder: --path skills/third', out)
+        self.assertIn('holds skills/canvas, not skills/third', self.stopped('--path', 'skills/third', '--id', 'my-pack-canvas'))
+        self.assertEqual(self.add('--path', 'skills/canvas', '--when', 'canvas=sketch')[0], 0)
+        self.assertEqual(self.catalog()['categories'][0]['when'], ['sketch'])
+
+    def test_a_part_of_a_pack_that_is_there_changes_nothing(self):
+        self.add()
+        catalog = self.catalog()
+        for args in (('--path', 'skills/canvas'), ('--id', 'other')):
+            code, out = self.add(*args)
+            self.assertEqual((code, self.catalog()), (0, catalog), out)
+            self.assertIn('already on the shelf from this repo: my-pack (skills)', out)
+            self.assertNotIn('not there yet', out)
+
+    def test_words_that_call_an_older_skill_too_are_named(self):
+        (self.shelf / 'old').mkdir(parents=True)
+        (self.shelf / 'old' / 'SKILL.md').write_text(skill('old'))
+        self.catalog_file.write_text(json.dumps({'roots': {'library': str(self.shelf)}, 'sources': [], 'categories': [
+            {'id': 'old', 'name': 'old', 'read': ['library:old'], 'when': ['whiteboard|sketchpad']}]}))
+        code, out = self.add('--when', 'canvas=whiteboard')
+        self.assertEqual(code, 0, out)
+        self.assertIn('clash: "whiteboard" also calls old', out)
+        self.assertNotIn('clash', self.add('--when', 'canvas=canvas file')[1])
+
+    def test_a_repo_that_is_not_there_is_said_plainly(self):
+        code, out = self.fleet('--add', str(self.root / 'nowhere'))
+        self.assertEqual(code, 1)
+        self.assertIn('there is no public repo at', out)
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        from skill_repo import why_no_clone
+        self.assertIn('check the spelling', why_no_clone('x', "fatal: could not read Username for 'https://github.com'"))
+        self.assertIn('Could not resolve host', why_no_clone('x', 'fatal: Could not resolve host: github.com\n'))
+
+    def test_a_pack_is_named_after_its_repo(self):
+        from skill_add import _pack_name
+        for repo, folder, name in (('https://github.com/some-one/skills', '', 'some-one-skills'), ('git@github.com:o/tool.git', '', 'tool'),
+                                   ('https://github.com/some-one/skills', 'skills/pdf', 'some-one-skills-pdf'),
+                                   ('https://github.com/o/tool', '.claude/skills', 'tool')):
+            self.assertEqual(_pack_name(repo, folder), name)
 
     def test_no_skill_stops(self):
         self.write('docs/a.md', 'a\n')
@@ -157,7 +212,7 @@ class Add(unittest.TestCase):
         self.commit()
         out = self.stopped()
         self.assertIn('new.example', out)
-        self.assertIn('run.sh is not a text file', out)
+        self.assertIn('run.sh is a script or data file', out)
         self.assertFalse((self.shelf / 'my-pack').exists())
         self.assertNotIn('held', (self.vault / 'inbox.md').read_text())
         approve = out.split('run the same command with ')[1].split()

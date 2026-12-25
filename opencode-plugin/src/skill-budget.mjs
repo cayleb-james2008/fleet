@@ -16,13 +16,16 @@ export function brief(description, budget = BUDGET) {
   return `${both.slice(0, budget - 1).replace(/[\s,;:(]+\S*$/, "")}…`;
 }
 
-const listed = (skills) => skills.filter((skill) => skill.description && skill.autoinvoke !== false);
 const FAMILY = / Also: [\w-]+(?:, [\w-]+)*\.$/;
-const tooLong = (skills) => listed(skills).some((skill) => skill.description.replace(FAMILY, "").length > BUDGET);
+// Skills on their family's line. The host reads one again from a second folder and runs every pass once more: it has to
+// know then who was hidden here, and not by the skill's author.
+const folded = new Set();
+const tooLong = (skills) => skills.some(
+  (skill) => skill.description && skill.autoinvoke !== false && skill.description.replace(FAMILY, "").length > BUDGET);
 
 /** Skills named "<other skill>-..." are listed as one family on that skill's line, still loadable by name. */
 export function budgetSkills(skills) {
-  const all = listed(skills.list());
+  const all = skills.list().filter((skill) => skill.description && (skill.autoinvoke !== false || folded.has(skill.id)));
   const ids = new Set(all.map((skill) => skill.id));
   const families = new Map();
   for (const { id } of all) {
@@ -30,13 +33,11 @@ export function budgetSkills(skills) {
     if (head) families.set(head, [...(families.get(head) ?? []), id]);
   }
   const members = new Set([...families.values()].flat());
+  for (const id of members) folded.add(id);
   for (const { id } of all) {
     skills.update(id, (skill) => {
       if (members.has(id)) skill.autoinvoke = false;
-      else {
-        const family = families.has(id) ? ` Also: ${families.get(id).join(", ")}.` : (FAMILY.exec(skill.description)?.[0] ?? "");
-        skill.description = brief(skill.description.replace(FAMILY, "")) + family;
-      }
+      else skill.description = brief(skill.description.replace(FAMILY, "")) + (families.has(id) ? ` Also: ${families.get(id).join(", ")}.` : "");
     });
   }
 }

@@ -28,6 +28,7 @@ class UnitTest(unittest.TestCase):
 
 class EfficiencyTest(SealedOpenCode):
     skills = {'fleet': 'test', 'big': LONG, 'big-sister': LONG}
+    twice = ('big',)
 
     def model_of_helper(self, agent: str, model: dict | None) -> str:
         session = self.session(model)
@@ -93,6 +94,7 @@ class EfficiencyTest(SealedOpenCode):
         seen = json.dumps(self.received[-1]['messages'])
         self.assertIn('rested', seen)
         self.assertLess(seen.count('Many more words'), 10)
+        self.assertIn('Also: big-sister.', self.turn(self.session(), 'prompt', text='hello'))
 
 
 if __name__ == '__main__':
