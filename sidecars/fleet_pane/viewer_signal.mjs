@@ -3,7 +3,7 @@
  * while a page is asking for data (scripts/sync_idle.py only stats it). Hidden
  * and frozen pages ask for nothing, so they stop counting after VIEWER_TTL_MS.
  */
-import { closeSync, openSync, utimesSync } from 'node:fs';
+import { closeSync, openSync, statSync, utimesSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,6 +15,15 @@ export function viewerFile(env = process.env) {
     env.FLEET_OPENCODE_SWARM_ROOT ||
     join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'unified-agent-harness', 'opencode-swarm');
   return join(root, 'viewer.touch');
+}
+
+/** Whether any page asked for data lately, read from the file. */
+export function looking(file = viewerFile()) {
+  try {
+    return Date.now() - statSync(file).mtimeMs < VIEWER_TTL_MS;
+  } catch {
+    return false;
+  }
 }
 
 export function createViewerSignal(file = viewerFile()) {

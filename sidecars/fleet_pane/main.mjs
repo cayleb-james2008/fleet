@@ -9,7 +9,9 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { renewWhenOld } from './renew.mjs';
 import { SECURITY_HEADERS } from './security_headers.mjs';
+import { looking } from './viewer_signal.mjs';
 
 if (!process.env.UV_THREADPOOL_SIZE) {
   process.env.UV_THREADPOOL_SIZE = '1';
@@ -166,6 +168,7 @@ async function runCli() {
   });
   const addr = server.address();
   console.log(`[fleet_pane] standalone server listening on http://127.0.0.1:${addr.port}`);
+  renewWhenOld({ watched: looking });
 
   const warmTimer = setTimeout(() => {
     if (process.execArgv.includes('--jitless')) {

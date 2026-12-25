@@ -204,6 +204,14 @@ class MeterTest(unittest.TestCase):
             self.assertEqual(efficiency.main([]), 1)
         self.assertIn('no OpenCode history', said.getvalue())
 
+    def test_a_history_it_cannot_read_is_named(self):
+        for name, content in (('empty.db', b''), ('text.db', b'not a database, only words')):
+            path = self.folder / name
+            path.write_bytes(content)
+            with mock.patch.dict('os.environ', {'OPENCODE_DB': str(path)}), mock.patch('sys.stderr', io.StringIO()) as said:
+                self.assertEqual(efficiency.main([]), 1)
+            self.assertIn(f'{path} cannot be read', said.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()

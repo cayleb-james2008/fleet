@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 import unittest
 
 from opencode_sandbox import FLEET, SealedOpenCode
@@ -75,6 +76,23 @@ class EfficiencyTest(SealedOpenCode):
         self.assertIn('Builds things that work well.', seen)
         self.assertLess(seen.count('Many more words'), 10)  # 60 without the budget
         self.assertIn('Also: big-sister.', seen)
+
+    def test_a_reload_sends_no_long_list_to_a_session_at_work(self):
+        session = self.session()
+        self.turn(session, 'prompt', text='hello')
+        asked = len(self.received)
+        self.api(f'/api/session/{session}/prompt', {'text': 'SLEEP'})
+        for _ in range(60):
+            if len(self.received) > asked:
+                break
+            time.sleep(.05)
+        time.sleep(.5)
+        self.api('/api/location/reload', {})
+        self.api(f'/api/experimental/session/{session}/wait', {})
+        self.assertGreater(len(self.received), asked + 1)  # the step after the reload
+        seen = json.dumps(self.received[-1]['messages'])
+        self.assertIn('rested', seen)
+        self.assertLess(seen.count('Many more words'), 10)
 
 
 if __name__ == '__main__':

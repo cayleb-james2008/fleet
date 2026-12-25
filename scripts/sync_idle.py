@@ -1,4 +1,4 @@
-"""Keep the swarm sync cheap: run only while the Fleet pane has a viewer.
+"""Keep the swarm sync cheap and current: run only while the Fleet pane has a viewer, start again after an update.
 
 The pane server touches <swarm root>/viewer.touch while a visible page is asking
 it for data (sidecars/fleet_pane/viewer_signal.mjs). Without a recent touch the
@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -16,6 +18,7 @@ VIEWER_FILE = "viewer.touch"
 # A visible page asks at least every 15 s; the margin absorbs timer jitter.
 VIEWER_TTL_S = 25.0
 IDLE_TICK_S = 1.0
+RENEW_S = 60.0  # how often to look for an update, and how long its files must have been still
 
 
 def viewer_present(root: Path) -> bool:
@@ -49,9 +52,27 @@ def release_memory() -> None:
         pass
 
 
-def run_loop(root: Path, sync_pass, interval: float, *, sleep=time.sleep, turns: int | None = None) -> None:
-    """sync_pass() every `interval` while watched; otherwise stat the signal once a second."""
+def code_state() -> tuple[int, float]:
+    """How many of the loaded Fleet files are there, and when the newest of them changed."""
+    ours = str(Path(__file__).resolve().parents[1]) + os.sep
+    times = []
+    for module in list(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if path and path.startswith(ours) and os.path.exists(path):
+            times.append(os.stat(path).st_mtime)
+    return len(times), max(times, default=0.0)
+
+
+def start_again() -> None:
+    os.execv(sys.executable, sys.orig_argv)
+
+
+def run_loop(root: Path, sync_pass, interval: float, *, sleep=time.sleep, turns: int | None = None, renew=start_again,
+             renew_s: float = RENEW_S) -> None:
+    """sync_pass() every `interval` while watched; otherwise stat the signal once a second, and after a Fleet update
+    run the new code in the same process."""
     interval = max(0.5, interval)
+    began, looked = code_state(), time.monotonic()
     done = 0
     while turns is None or done < turns:
         done += 1
@@ -60,6 +81,10 @@ def run_loop(root: Path, sync_pass, interval: float, *, sleep=time.sleep, turns:
             release_memory()
             sleep(interval)
         else:
+            if time.monotonic() - looked >= renew_s:
+                looked, now = time.monotonic(), code_state()
+                if now != began and time.time() - now[1] >= renew_s:
+                    renew()
             sleep(min(interval, IDLE_TICK_S))
 
 

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -89,6 +90,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(found, indent=1) if args.json else report.text(found))
     except FileNotFoundError as gone:
         print(f'{gone}. `fleet efficiency` reads OpenCode sessions only.', file=sys.stderr)
+        return 1
+    except sqlite3.Error as broken:
+        print(f'The OpenCode history at {history.database()} cannot be read: {broken}. If an OpenCode update changed its shape, '
+              'harness_runtime/efficiency/history.py is the one file to mend.', file=sys.stderr)
         return 1
     return 0
 
