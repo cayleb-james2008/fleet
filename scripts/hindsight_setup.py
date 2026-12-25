@@ -82,6 +82,15 @@ def env_lines(config):
     return lines
 
 
+def own_home():
+    """False in a copied home, like a trial of Fleet in a throwaway folder: the user service there is still the real one."""
+    try:
+        import pwd
+    except ImportError:  # Windows has no user service to reach
+        return True
+    return Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+
+
 def setup(dry_run=False):
     where = paths()
     config = load_config(where)
@@ -90,6 +99,9 @@ def setup(dry_run=False):
         return 0
     if dry_run:
         print(f'would install hindsight-api=={VERSION} into {where["data"]}, write {where["config"]} and {where["unit"]}, start {UNIT}')
+        return 0
+    if not own_home():
+        print(f'{Path.home()} is a copied home: the memory service was left alone')
         return 0
     uv = shutil.which('uv')
     if not uv:
@@ -142,7 +154,7 @@ def ensure_background(retry_seconds=3600):
     """Called when a session starts the plugin: if no memory service answers and none is configured
     by hand, set one up in the background (once per hour at most). Never blocks, never raises."""
     try:
-        if os.environ.get('HINDSIGHT_API_URL') or os.environ.get('HARNESS_NO_MEMORY_SETUP'):
+        if os.environ.get('HINDSIGHT_API_URL') or os.environ.get('HARNESS_NO_MEMORY_SETUP') or not own_home():
             return False
         where = paths()
         if healthy(load_config(where)['url']):
@@ -191,8 +203,9 @@ def main(argv=None):
             where['config'].parent.mkdir(parents=True, exist_ok=True)
             where['config'].write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
             (where['data'] / 'hindsight.env').write_text('\n'.join(env_lines(config)) + '\n', encoding='utf-8')
-            subprocess.run(['systemctl', '--user', 'restart', UNIT], check=True)
-            print(f'LLM set to {args.llm}; restarted {UNIT}')
+            if own_home():
+                subprocess.run(['systemctl', '--user', 'restart', UNIT], check=True)
+            print(f'LLM set to {args.llm}' + (f'; restarted {UNIT}' if own_home() else ''))
         return 0
     if args.check:
         config = load_config(paths())

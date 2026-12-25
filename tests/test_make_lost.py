@@ -105,6 +105,13 @@ class LostTests(MakeCase):
         self.assertGreater(Store(self.root).receipts('jobs')[-1]['finished'], 0, 'what failed is booked too')
         self.assertNothingLeftOn()
 
+    def test_what_was_finished_before_a_crash_is_brought_home_not_made_again(self):
+        self.plan(G4='ok', download_s=1.5)  # longer than a machine may be silent
+        jobs = [self.submit('fox', options={'seconds': 1.5}), self.submit('owl'), self.submit('crash')]
+        self.run_line()
+        self.assertEqual(self.states(*jobs), ['done', 'done', 'failed'])
+        self.assertEqual(([self.ran(p) for p in ('fox', 'owl', 'crash')], self.granted()), ([1, 1, 2], 2))
+
     def test_a_model_that_falls_over_is_loaded_again_on_the_same_machine(self):
         big, fox = self.submit('too big'), self.submit('fox')
         self.run_line()
