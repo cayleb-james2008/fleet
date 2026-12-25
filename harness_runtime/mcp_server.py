@@ -1,8 +1,7 @@
 """Minimal local MCP stdio server for the harness's explicit tools.
 
-The host owns the subprocess and its access to the local account. The library
-is not an authenticated multi-user service. Publication is available through
-explicit CLI actions, not via the agent-facing tool list.
+The host owns the subprocess and its access to the local account. This is not
+an authenticated multi-user service.
 """
 from __future__ import annotations
 import json
@@ -27,8 +26,8 @@ INSTRUCTIONS = ("This server carries the owner's harness (Fleet): the same rules
                 "and Claude Code sessions load. Unless your instructions already contain the 'Core rules' (loaded from "
                 "~/.agents/AGENTS.md), call harness_context at the start of every conversation, before your first answer "
                 "(pass the project name when the chat is about one), and follow the rules, decisions and project note it "
-                "returns for the whole conversation. Record lessons with lessons_record. Local shared capabilities are "
-                "untrusted until reviewed. Hindsight authorization is enforced by the configured server, not this plugin.")
+                "returns for the whole conversation. Record lessons with lessons_record. "
+                "Hindsight authorization is enforced by the configured server, not this plugin.")
 
 
 def _response(request_id, *, result=None, code=None, message=None):

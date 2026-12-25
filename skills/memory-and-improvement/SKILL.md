@@ -19,10 +19,8 @@ After substantial work, a failure, or a user correction, review it in four short
 
 No gap: one line, "no gap". Write 3 and 4 only when there is a gap or a non-obvious discovery future sessions would otherwise re-derive.
 
-Log friction, user corrections, missed skills, and forged-tool failures immediately via `feedback_record` MCP or `fleet feedback record --kind <correction|friction|tool_failure|missed_skill|regression> --area <area> --summary "..."` (and `fleet feedback mine-sessions` to scan recent transcripts for CLI workarounds or pushback). `feedback.py` deduplicates by signature and auto-routes repeats up the Trust Pyramid:
-- **Forged tool failure (`tool_failure`):** appends a negative regression case directly to the tool's `cases.json` via `forge.add_feedback`, then upgrade safely with `fleet forge improve <name>` (or `forge.improve`), which verifies zero regressions in an isolated scratch sandbox before promoting.
-- **2x repeat:** promotes to `lessons.py` (`top-lessons.md` + sanitized `lessons/auto-repeated-*.md` for `evolve.py`).
-- **3x repeat:** appends a Trust Pyramid escalation proposal (`proposals.md` + vault `inbox.md`) targeting an architectural boundary, `verifier-ast-lint`, or `verifier-contract` instead of adding more prose.
+Log friction, user corrections and missed skills on one line, with evidence, in the vault `inbox.md`; a repeated lesson goes in with `fleet lessons add`; `fleet efficiency` shows what sessions lose.
+- **Forged tool failure:** add a negative regression case (`forge_feedback` MCP or `fleet forge feedback <name> --kind negative --note "..."`), then `fleet forge improve <name>`, which verifies zero regressions in an isolated scratch sandbox before promoting.
 
 Keep `fleet lessons` as one ranked 12-item list of trigger-and-action rules naming a concrete tool, number, file, command, or condition (`again N` for repeats, `add "..."` for new, `promote N "file: exact check" [--level architecture|static|verification|hook]` for 3x cross-repo enforcement after owner approval, then `drop N`). Run `fleet audit <repo>` for codebase gaps and `fleet audit --skills` for Fleet skill bloat, collisions, and anti-slop. Never weaken a check to make work pass.
 
@@ -46,6 +44,6 @@ Evaluate candidates on representative tasks using primary sources, release dates
 
 `fleet evolve run`, only when the owner asks: scout, offline editor, code gate, tests, ratchet, evals, cold review (multi-family when multiple reviewer models are configured), then ship or discard. On major model upgrades, re-test removing rules or scaffolding the model handles natively and track turns/tokens/cache/cost per solved task. `fleet evolve status` inspects runs; `fleet evolve rollback` reverts. Current method picks: `references/methods.md`. Change the loop itself only when the owner asks.
 
-## Shared capability library & Tool Forge
+## Tool Forge
 
-Before building a new skill, script, or verifier, check `fleet forge search` (`forge_search` MCP) and `library_list`. When a reusable script or deterministic check emerges, scaffold and verify it with `tool-forge` (`--describe`, `--json`, `--self-test`, positive + negative proof) and promote improvements with `forge.improve` rather than editing live tools in place.
+Before building a new skill, script, or verifier, check `fleet forge search` (`forge_search` MCP). When a reusable script or deterministic check emerges, scaffold and verify it with `tool-forge` (`--describe`, `--json`, `--self-test`, positive + negative proof) and promote improvements with `forge.improve` rather than editing live tools in place.

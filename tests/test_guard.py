@@ -272,59 +272,6 @@ class StaleCopyTests(unittest.TestCase):
                 self.assertEqual(guard.stale_copies(), ['antigravity'])
 
 
-class DailyShortlistTests(unittest.TestCase):
-    def test_run_guard_writes_daily_shortlist_to_state_and_vault(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
-            vault.mkdir()
-            (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
-            (vault / 'inbox.md').write_text('# Inbox\n', encoding='utf-8')
-            with mock.patch.multiple(
-                guard,
-                state_dir=lambda: state,
-                vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'abc1234\n', ''),
-                check_wiring=lambda: [],
-                check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
-                check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
-                probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
-                probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
-            ):
-                result = guard.run_guard()
-            self.assertTrue(result['ok'], result['problems'])
-            state_shortlist = state / 'signals' / 'daily-shortlist.md'
-            vault_shortlist = vault / 'harness' / 'daily-shortlist.md'
-            self.assertTrue(state_shortlist.is_file())
-            self.assertTrue(vault_shortlist.is_file())
-            text = state_shortlist.read_text(encoding='utf-8')
-            self.assertIn('# Daily Morning Shortlist', text)
-            self.assertIn('Top 3 Proposals', text)
-            self.assertEqual(text, vault_shortlist.read_text(encoding='utf-8'))
-
-    def test_daily_shortlist_is_non_fatal_when_signals_or_ideate_fail(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state, vault = Path(tmp) / 'state', Path(tmp) / 'missing-vault'
-            with mock.patch.multiple(
-                guard,
-                state_dir=lambda: state,
-                vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'abc1234\n', ''),
-                check_wiring=lambda: [],
-                check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
-                check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
-                probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
-                probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
-            ), mock.patch.dict(sys.modules, {'harness_runtime.signals': None, 'ideate': None}):
-                result = guard.run_guard()
-            self.assertTrue(result['ok'], result['problems'])
-            state_shortlist = state / 'signals' / 'daily-shortlist.md'
-            self.assertTrue(state_shortlist.is_file())
-            self.assertIn('Non-fatal errors', state_shortlist.read_text(encoding='utf-8'))
-            self.assertFalse((vault / 'harness' / 'daily-shortlist.md').exists())
-
-
 class GuardModelDefaultTests(unittest.TestCase):
     def test_probes_omit_model_flags_unless_explicitly_set(self):
         seen_attempts = []

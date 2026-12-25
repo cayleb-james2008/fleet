@@ -242,7 +242,7 @@ def checks():
         yield 'desktop', None, 'not installed'
     else:
         entry = (json.loads(read(desktop) or '{}').get('mcpServers') or {}).get(install.NAME)
-        yield 'desktop', bool(entry), 'memory and library tools set (restart the app after updates)' if entry else 'tools not set'
+        yield 'desktop', bool(entry), 'memory tools set (restart the app after updates)' if entry else 'tools not set'
 
     hook_missing, hook_wired = [], []
     if present['antigravity']:

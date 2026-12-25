@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import evolve  # noqa: E402
+from harness_runtime.efficiency import report as efficiency_report  # noqa: E402
 
 CAP = evolve.CONFIG['size_cap']
 PIN = 'a' * 40
@@ -142,7 +143,8 @@ class GateTests(unittest.TestCase):
                     refusals.append(tool)
                 return {'findings': []} if schema else 'nothing to change'
             folder = Path(tempfile.mkdtemp(dir=self.tmp.name + '-runs'))
-            with mock.patch.multiple(evolve, agent=fake, collect=lambda state: {}, lessons=lambda: ([], [])):
+            with mock.patch.multiple(evolve, agent=fake, collect=lambda state: {}, lessons=lambda: ([], []),
+                                     _session_losses_summary=lambda: ''):
                 return evolve.propose(self.repo, {'areas': {}}, folder)
         Path(self.tmp.name + '-runs').mkdir()
         self.addCleanup(shutil.rmtree, self.tmp.name + '-runs')
@@ -609,7 +611,7 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
             log = (home / 'log.md').read_text(encoding='utf-8')
             self.assertIn('duplicate rejected variant', log)
 
-    def test_propose_injects_archive_and_trace_diagnosis(self):
+    def test_propose_injects_archive_and_session_losses(self):
         captured = {}
 
         def fake_agent(prompt, cwd, *, role, refusals=None, schema=None):
@@ -630,11 +632,20 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
             folder = state / 'run'
             folder.mkdir()
             with mock.patch.multiple(evolve, state_dir=lambda: state, agent=fake_agent,
-                                     collect=lambda s: {}, lessons=lambda: ([], [])):
+                                     collect=lambda s: {}, lessons=lambda: ([], [])), \
+                    mock.patch.object(efficiency_report, 'measure', lambda hours: {'hours': hours}), \
+                    mock.patch.object(efficiency_report, 'text', lambda found: 'lost %d\n  Most in: a title\n' % found['hours'] + 'x' * 3000):
                 evolve.propose(work, {'areas': {}}, folder)
         self.assertIn('<archive-lineage>', captured['prompt'])
         self.assertIn('old attempt', captured['prompt'])
-        self.assertIn('<trace-diagnosis>', captured['prompt'])
+        losses = captured['prompt'].split('<session-losses>\n')[1].split('\n</session-losses>')[0]
+        self.assertTrue(losses.startswith('lost 48\n'), losses[:40])
+        self.assertNotIn('a title', losses)
+        self.assertEqual(len(losses), 1500)
+
+    def test_session_losses_that_cannot_be_read_say_so(self):
+        with mock.patch.object(efficiency_report, 'measure', side_effect=FileNotFoundError('no history')):
+            self.assertEqual(evolve._session_losses_summary(), 'Session losses unavailable.')
 
     def test_ratchet_gate_scores_skills_when_skills_edited(self):
         seen_calls = []
@@ -728,30 +739,6 @@ class V5EvolutionUpgradeTests(unittest.TestCase):
                     mock.patch.object(evolve, 'changes', lambda w: [('M', 'CORE.md')]):
                 evolve.ratchet_gate(work, folder, 'improve core')
             self.assertEqual(seen_holdouts, [env_holdout, env_holdout])
-
-    def test_shipped_emits_followup_check_best_effort(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp)
-            scheduled = []
-
-            class FakeSignals:
-                @staticmethod
-                def schedule_check(*args, **kwargs):
-                    scheduled.append((args, kwargs))
-                    return {'id': 'chk_1'}
-
-            fake_pkg = type(sys)('harness_runtime')
-            fake_pkg.signals = FakeSignals
-            with mock.patch.object(evolve, 'state_dir', lambda: state), \
-                    mock.patch.dict(sys.modules, {'harness_runtime': fake_pkg, 'harness_runtime.signals': FakeSignals}):
-                evolve._emit_followup_check('3.3.2', 'abcdef123456', 'tighten rule')
-            self.assertEqual(len(scheduled), 1)
-            self.assertEqual(scheduled[0][0][0], 'evolve-abcdef12')
-
-            # Missing/broken signals must remain non-fatal
-            with mock.patch.object(evolve, 'state_dir', lambda: state), \
-                    mock.patch.dict(sys.modules, {'harness_runtime.signals': None}):
-                evolve._emit_followup_check('3.3.2', 'abcdef123456', 'tighten rule')
 
     def test_review_injects_merge_danger_and_conditional_security_axis(self):
         captured = []

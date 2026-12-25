@@ -28,6 +28,15 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 - The MCP server answers other tools while a slow one is still working. Its code is now three files: `mcp_server.py`, `mcp_tools.py` and `mcp_calls.py`.
 - **Nothing in Fleet runs on a schedule any more.** `fleet guard install-timer` and `fleet evolve install-timer` are gone, and `fleet status` no longer reports a missing timer. Both commands still work when you run them. If you had installed the timers, turn them off once: `systemctl --user disable --now fleet-guard.timer harness-evolve.timer`.
 
+### Removed
+
+Parts of Fleet that nobody used in two weeks are gone. All of it can be brought back from the history.
+
+- `fleet signals`, `ideate` and `feedback` and their MCP tools, the daily shortlist `fleet guard` wrote, and the trace diagnosis in `fleet evolve`. Put friction on one line in the vault's `inbox.md`, add a repeated lesson with `fleet lessons add`, and see what sessions lose with `fleet efficiency`. A forged tool's failures still go in with `fleet forge feedback`.
+- `fleet review-bench`. `fleet evolve` still rates how risky a change is to merge.
+- `fleet library`, its MCP tools and the shared registry service (`HARNESS_REGISTRY_*`). Forged tools are still promoted to the local store: use `fleet forge`.
+- Fleet's tab inside the OpenCode app, with its usage pill and app updater. It stopped working when the app changed its plugin format. The plugin's hooks stay; watch a swarm with `fleet ui`, and let the app update itself.
+
 ## [3.4.0] - 2026-12-14
 
 ### Highlights

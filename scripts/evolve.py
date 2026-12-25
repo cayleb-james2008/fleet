@@ -614,12 +614,12 @@ def reviewer_models(editor_model: str | None = None) -> list[str | None]:
 
 
 def classify_merge_danger(diff_text: str) -> dict:
-    """Classify diff Merge Danger (1-way vs 2-way door, blast radius, review depth) reusing review_bench."""
+    """Classify diff Merge Danger (1-way vs 2-way door, blast radius, review depth)."""
     scripts_dir = str(PLUGIN / 'scripts')
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
-    import review_bench  # noqa: E402
-    return review_bench.classify_merge_danger(diff_text)
+    import merge_danger  # noqa: E402
+    return merge_danger.classify_merge_danger(diff_text)
 
 
 def review(repo, findings, editor_model=None):
@@ -890,32 +890,15 @@ def recent_archive_summary(home=None, limit=8):
     return '\n'.join(lines)
 
 
-def _trace_diagnosis_summary():
+def _session_losses_summary():
+    """What real sessions lost in the last 48 hours, from the meter; no model call."""
     try:
-        sys.path.insert(0, str(PLUGIN / 'scripts'))
-        import trace_diagnose  # noqa: E402
-        return trace_diagnose.summarize_for_prompt(trace_diagnose.diagnose(state_root=state_dir()))
+        from harness_runtime.efficiency import report
+        text = report.text(report.measure(48))
+        # session titles stay on this machine: the editor writes into a public repository
+        return '\n'.join(line for line in text.splitlines() if not line.startswith('  Most in:'))[:1500]
     except Exception:
-        return 'Trace diagnosis unavailable.'
-
-
-def _emit_followup_check(version, commit, summary):
-    """Best-effort post-ship follow-up check via harness_runtime.signals if available."""
-    try:
-        from harness_runtime import signals  # type: ignore
-        fn = getattr(signals, 'schedule_check', None)
-        if callable(fn):
-            fn(
-                f'evolve-{commit[:8]}',
-                kind='command',
-                argv=[sys.executable, str(PLUGIN / 'scripts' / 'doctor.py')],
-                due_hours=24.0,
-                expect_exit=0,
-                cwd=str(PLUGIN),
-                state_root=state_dir(),
-            )
-    except Exception:
-        pass
+        return 'Session losses unavailable.'
 
 
 def acknowledge(signals):
@@ -941,11 +924,11 @@ def propose(work, state, folder):
     files, notes = lessons()
     size, cap = editable_bytes(work), CONFIG['size_cap']
     archive_note = recent_archive_summary(state_dir() / 'evolve')
-    diag_note = _trace_diagnosis_summary()
+    losses = _session_losses_summary()
     _LAST_MODEL.pop('editor', None)
     summary = agent(prompt('editor') + f'\n\nAreas this run: {", ".join(areas)}\nSize now {size} bytes, cap {cap}.\n'
                      f'\n<archive-lineage>\n{archive_note}\n</archive-lineage>\n'
-                     f'\n<trace-diagnosis>\n{diag_note}\n</trace-diagnosis>\n'
+                     f'\n<session-losses>\n{losses}\n</session-losses>\n'
                      f'\n<findings>\n{json.dumps(findings, indent=1)}\n</findings>\n'
                      f'\n<lessons>\n{json.dumps(notes, indent=1)}\n</lessons>\n', plugin_root(work),
                     role='editor', refusals=refusals['editor'])
@@ -1050,7 +1033,6 @@ def evolve(candidate=None, why=None):
                 version, commit = ship(work, branch, text[:70] or 'update', folder, base)
                 if commit:
                     state['shipped'] = (state['shipped'] + [commit])[-20:]
-                    _emit_followup_check(version, commit, text[:200])
                     outcome, detail = 'SHIPPED', f'v{version} {commit[:8]}: {summary}' + (' (it had waited for a clean checkout)' if waiting else '')
                 else:
                     state['pending'].append({
