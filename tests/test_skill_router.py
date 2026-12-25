@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import skill_router as router  # noqa: E402
+import skill_sources as sources  # noqa: E402
 
 CATALOG = {
     'max_categories': 2,
@@ -311,7 +312,7 @@ class Refresh(Sandbox):
             seen.append(router._read_json(router._record('debugging')).get('checked', 0))
             return real(*args, **kwargs)
 
-        with mock.patch.object(router, '_git', spy):
+        with mock.patch.object(sources, '_git', spy):
             self.refresh()
         self.assertGreater(seen[0], 0)
 
