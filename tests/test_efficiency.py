@@ -72,6 +72,22 @@ class MeterTest(unittest.TestCase):
         self.steps('chore', NOW, 30, read=20_000, model='haiku')
         self.assertEqual(self.book.losses(), {})
 
+    def test_a_pause_of_over_an_hour_pays_for_the_session_again(self):
+        self.book.step('lead', NOW, read=200_000)
+        self.book.says('lead', NOW + 3999, 'go on')
+        self.book.step('lead', NOW + 4000, read=0, write=202_000)
+        self.book.step('lead', NOW + 4060, read=202_000)
+        loss = self.book.losses()['prompt cache lost']
+        self.assertAlmostEqual(loss.dollars, 201_000 * 4.8 / 1e6)
+        self.assertIn('1 times', loss.what)
+        self.assertIn('1 of them after a pause', loss.what)
+
+    def test_a_memory_cut_is_no_lost_cache(self):
+        self.book.step('lead', NOW, read=200_000)
+        self.book.step('lead', NOW + 60, read=200_000, kind='compaction')
+        self.book.step('lead', NOW + 120, read=0, write=60_000)
+        self.assertNotIn('prompt cache lost', self.book.losses())
+
     def test_a_chore_on_the_big_model_costs_the_difference(self):
         self.book.session('chore', 'lead', 'runner')
         self.steps('chore', NOW, 10, read=0, write=0, output=1_000_000)

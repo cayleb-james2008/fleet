@@ -22,6 +22,7 @@ ENDING, NOT_YET, NUDGE = (re.compile(WORDS[name], re.I) for name in ('ending', '
 JOBS = {'runner': 'haiku', 'explore': 'haiku', 'general': 'sonnet'}  # the plugin's helpers.mjs sets the same
 REVIEWERS = {'verifier', 'grader'}
 START_BUDGET = 32_000  # tokens a session may weigh before its first word of work
+CUT = 20_000  # tokens that must be sent again before a cache counts as lost
 LONG = 20_000  # characters one tool call may print before it counts as too much
 CHARS_PER_TOKEN = 3.6
 GRACE = 30 * 60  # seconds a proper wrap-up may take: merge, push, report
@@ -183,6 +184,23 @@ def long_outputs(book: Ledger) -> Loss:
     return loss
 
 
+def cache_lost(book: Ledger) -> Loss:
+    loss = Loss('prompt cache lost', fix='finish, or hand over to a fresh session, before a pause of over an hour; keep one model and effort; look at one sheet of pictures, not at every frame')
+    pauses = 0
+    for name, steps in book.by_session.items():
+        for before, step in zip(steps, steps[1:]):
+            again = min(before.context - step.cache_read, step.cache_write)
+            if again < CUT or 'compaction' in (before.kind, step.kind) or step.provider != 'claude-agent' or step.id in book.charged:
+                continue
+            _, _, read, write = PRICES.get(family(step.model), PRICES['sonnet'])
+            loss.count += 1
+            pauses += step.start - before.end > 3600
+            loss.dollars += again * (write - read) / 1e6
+            loss.by[book.h.root(name)] += again * (write - read) / 1e6
+    loss.what = f'{loss.count} times a whole session was sent and paid for again, {pauses} of them after a pause of over an hour'
+    return loss
+
+
 def waiting(book: Ledger) -> Loss:
     loss = Loss('waiting with nothing else running', fix='start the next independent part before waiting, and do not wait for a check that only adds certainty')
     calls = defaultdict(list)
@@ -278,8 +296,8 @@ def _freezes() -> list[dict]:
     return rows
 
 
-DETECTORS = (after_wrap_up, helpers_reviewing, big_model_small_job, start_up_text, read_again, long_outputs, waiting, failed_calls, app_kills,
-             server_froze)
+DETECTORS = (after_wrap_up, helpers_reviewing, big_model_small_job, start_up_text, read_again, long_outputs, cache_lost, waiting, failed_calls,
+             app_kills, server_froze)
 
 
 def find(history: History) -> tuple[Ledger, list[Loss]]:
