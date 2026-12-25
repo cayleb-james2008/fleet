@@ -131,14 +131,14 @@ class MaintenanceTest(unittest.TestCase):
     def test_custom_runner_environment_is_minimal_and_opt_in_is_explicit(self):
         runner = self.script('''import json,os,sys
 job=json.load(sys.stdin)
-assert "HARNESS_REGISTRY_TOKEN" not in os.environ
-assert "HARNESS_REGISTRY_CREDENTIALS" not in os.environ
+assert "UNRELATED_SERVICE_TOKEN" not in os.environ
+assert "UNRELATED_SERVICE_CREDENTIALS" not in os.environ
 assert "HINDSIGHT_API_KEY" not in os.environ
 assert "HARNESS_REVIEW_API_KEY" not in os.environ
 assert os.environ.get("CUSTOM_APPROVED") == "allowed"
 print(json.dumps({"schema_version":1,"job_id":job["job_id"],"outcome":"no_change","summary":"Review complete."}))
 ''')
-        env = {"HARNESS_REGISTRY_TOKEN": "PRIVATE-ONE", "HARNESS_REGISTRY_CREDENTIALS": "PRIVATE-TWO", "HINDSIGHT_API_KEY": "PRIVATE-THREE", "HARNESS_REVIEW_API_KEY": "PRIVATE-FOUR", "CUSTOM_APPROVED": "allowed", "HARNESS_REVIEWER_ENV_ALLOW": '["CUSTOM_APPROVED"]'}
+        env = {"UNRELATED_SERVICE_TOKEN": "PRIVATE-ONE", "UNRELATED_SERVICE_CREDENTIALS": "PRIVATE-TWO", "HINDSIGHT_API_KEY": "PRIVATE-THREE", "HARNESS_REVIEW_API_KEY": "PRIVATE-FOUR", "CUSTOM_APPROVED": "allowed", "HARNESS_REVIEWER_ENV_ALLOW": '["CUSTOM_APPROVED"]'}
         result = self.isolated_dispatch(runner, env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["results"][0]["status"], "completed")
@@ -146,14 +146,14 @@ print(json.dumps({"schema_version":1,"job_id":job["job_id"],"outcome":"no_change
 
     def test_builtin_environment_excludes_unrelated_secret_names(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "research-reviewer.py"
-        env = {"PATH": os.defpath, "HARNESS_REVIEW_MODEL": "synthetic-model", "HARNESS_REVIEW_API_KEY": "synthetic-key", "HARNESS_REGISTRY_TOKEN": "PRIVATE-ONE", "HARNESS_REGISTRY_CREDENTIALS": "PRIVATE-TWO", "HINDSIGHT_API_KEY": "PRIVATE-THREE"}
+        env = {"PATH": os.defpath, "HARNESS_REVIEW_MODEL": "synthetic-model", "HARNESS_REVIEW_API_KEY": "synthetic-key", "UNRELATED_SERVICE_TOKEN": "PRIVATE-ONE", "UNRELATED_SERVICE_CREDENTIALS": "PRIVATE-TWO", "HINDSIGHT_API_KEY": "PRIVATE-THREE"}
         if os.name == "nt": env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "C:\\Windows")
         code = "import json,sys; from harness_runtime.maintenance import _child_environment; print(json.dumps(sorted(_child_environment([sys.executable, " + repr(str(script)) + "]).keys())))"
         result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         names = json.loads(result.stdout)
         self.assertIn("HARNESS_REVIEW_API_KEY", names)
-        for name in ("HARNESS_REGISTRY_TOKEN", "HARNESS_REGISTRY_CREDENTIALS", "HINDSIGHT_API_KEY"):
+        for name in ("UNRELATED_SERVICE_TOKEN", "UNRELATED_SERVICE_CREDENTIALS", "HINDSIGHT_API_KEY"):
             self.assertNotIn(name, names)
         self.assertNotIn(b"PRIVATE-", result.stdout + result.stderr)
 
@@ -167,7 +167,7 @@ print(json.dumps({"schema_version":1,"job_id":job["job_id"],"outcome":"no_change
         thread.start()
         try:
             script = Path(__file__).resolve().parents[1] / "scripts" / "research-reviewer.py"
-            env = {"HARNESS_REVIEW_API_URL": f"http://127.0.0.1:{server.server_port}/v1/chat/completions", "HARNESS_REVIEW_MODEL": "hy4-flash", "HARNESS_REVIEW_API_KEY": "TEST_PROVIDER_KEY", "HARNESS_REVIEW_MAX_TOKENS": "321", "HARNESS_REGISTRY_TOKEN": "PRIVATE-ONE", "HINDSIGHT_API_KEY": "PRIVATE-THREE"}
+            env = {"HARNESS_REVIEW_API_URL": f"http://127.0.0.1:{server.server_port}/v1/chat/completions", "HARNESS_REVIEW_MODEL": "hy4-flash", "HARNESS_REVIEW_API_KEY": "TEST_PROVIDER_KEY", "HARNESS_REVIEW_MAX_TOKENS": "321", "UNRELATED_SERVICE_TOKEN": "PRIVATE-ONE", "HINDSIGHT_API_KEY": "PRIVATE-THREE"}
             result = self.isolated_dispatch([sys.executable, str(script)], env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["results"][0]["status"], "completed")

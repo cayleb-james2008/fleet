@@ -29,13 +29,12 @@ class McpForgeTests(unittest.TestCase):
             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}},
         )
 
-    def test_tools_list_exposes_code_mode_forge_and_feedback(self):
+    def test_tools_list_exposes_code_mode_forge(self):
         res = mcp_server.handle(str(self.state), {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
         names = {t['name'] for t in res['result']['tools']}
         expected = {
             'forge_search', 'forge_list', 'forge_scaffold', 'forge_verify',
             'forge_run', 'forge_feedback', 'forge_stats',
-            'feedback_record', 'feedback_summary',
         }
         self.assertTrue(expected <= names)
 
@@ -46,14 +45,12 @@ class McpForgeTests(unittest.TestCase):
             ('forge_search', {'query': 'x', 'limit': 99}),
             ('forge_run', {'name': 'demo', 'args': 'not-a-list'}),
             ('forge_run', {'name': 'demo', 'args': [123]}),
-            ('feedback_summary', {'days': 0}),
-            ('feedback_summary', {'days': False}),
         ):
             with self.subTest(name=name, args=args):
                 out = self._rpc(name, args)['result']
                 self.assertTrue(out['isError'], out)
 
-    def test_mcp_forge_full_lifecycle_and_feedback_routing(self):
+    def test_mcp_forge_full_lifecycle(self):
         sc = self._rpc('forge_scaffold', {
             'name': 'demo-check',
             'template': 'tool-cli',
@@ -98,27 +95,7 @@ class McpForgeTests(unittest.TestCase):
         })
         self.assertFalse(fb['result']['isError'], fb)
 
-        # Record feedback via MCP across 1x -> 2x (lesson) -> 3x (proposal)
-        env_patch = {
-            'HARNESS_LESSONS': str(self.state / 'top-lessons.md'),
-            'HARNESS_PROPOSALS': str(self.state / 'proposals.md'),
-            'FLEET_VAULT': str(self.root / 'missing-vault'),
-        }
-        with mock.patch.dict(os.environ, env_patch):
-            r1 = self._rpc('feedback_record', {'kind': 'friction', 'area': 'cli', 'summary': 'missing --json flag'})
-            self.assertFalse(r1['result']['isError'], r1)
-            self.assertEqual(json.loads(r1['result']['content'][0]['text'])['count'], 1)
-            r2 = self._rpc('feedback_record', {'kind': 'friction', 'area': 'cli', 'summary': 'missing --json flag'})
-            self.assertEqual(json.loads(r2['result']['content'][0]['text'])['routed_to'], 'lesson')
-            r3 = self._rpc('feedback_record', {'kind': 'friction', 'area': 'cli', 'summary': 'missing --json flag'})
-            self.assertEqual(json.loads(r3['result']['content'][0]['text'])['routed_to'], 'proposal')
-
-        summary = self._rpc('feedback_summary', {'days': 30})
-        self.assertFalse(summary['result']['isError'], summary)
-        sdata = json.loads(summary['result']['content'][0]['text'])
-        self.assertEqual(sdata['total'], 1)
-
-    def test_harness_cli_routes_forge_feedback_and_audit_skills(self):
+    def test_harness_cli_routes_forge_and_audit_skills(self):
         calls = []
 
         def fake_run(cmd, **kwargs):
@@ -127,16 +104,13 @@ class McpForgeTests(unittest.TestCase):
 
         with mock.patch.object(harness.subprocess, 'run', fake_run):
             self.assertEqual(harness.main(['--state', str(self.state), 'forge', 'list']), 0)
-            self.assertEqual(harness.main(['--state', str(self.state), 'feedback', 'summary']), 0)
             self.assertEqual(harness.main(['audit', '--skills', '--json', '.']), 0)
 
         self.assertTrue(calls[0][1].endswith('scripts/forge.py'))
         self.assertIn('--state', calls[0])
         self.assertEqual(calls[0][-1], 'list')
-        self.assertTrue(calls[1][1].endswith('scripts/feedback.py'))
-        self.assertEqual(calls[1][-1], 'summary')
-        self.assertTrue(calls[2][1].endswith('scripts/env_audit.py'))
-        self.assertEqual(calls[2][2:], ['--skills', '--json', '--', '.'])
+        self.assertTrue(calls[1][1].endswith('scripts/env_audit.py'))
+        self.assertEqual(calls[1][2:], ['--skills', '--json', '--', '.'])
 
 
 if __name__ == '__main__':

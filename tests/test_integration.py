@@ -16,41 +16,36 @@ def execute(*args, input=None):
 
 
 class IntegrationTests(unittest.TestCase):
-    def test_mcp_handshake_library_and_failures(self):
+    def test_mcp_handshake_and_failures(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / 'source'; source.mkdir()
-            (source / 'SKILL.md').write_text('A capability, not executable code')
             requests = [
                 {'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'test','version':'1'}}},
                 {'jsonrpc':'2.0','method':'notifications/initialized'},
                 {'jsonrpc':'2.0','id':2,'method':'tools/list'},
-                {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'library_propose','arguments':{'kind':'skill','name':'test-skill','version':'1.0','source':str(source),'provenance':'local test','author':'reviewer'}}},
-                {'jsonrpc':'2.0','id':4,'method':'tools/call','params':{'name':'library_list','arguments':{}}},
-                {'jsonrpc':'2.0','id':5,'method':'tools/call','params':{'name':'library_get','arguments':{'kind':'skill'}}},
+                {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'forge_list','arguments':{}}},
+                {'jsonrpc':'2.0','id':4,'method':'tools/call','params':{'name':'forge_search','arguments':{}}},
+                {'jsonrpc':'2.0','id':5,'method':'tools/call','params':{'name':'library_list','arguments':{}}},
                 {'jsonrpc':'2.0','id':6,'method':'no-such-method'},
             ]
             env = os.environ.copy(); env['HARNESS_RESEARCH_DISABLED'] = '1'
-            proc = subprocess.run([sys.executable, str(ENTRY), '--state', str(root / 'data'), 'mcp'], input=''.join(json.dumps(r)+'\n' for r in requests), text=True, capture_output=True, timeout=20, env=env)
+            proc = subprocess.run([sys.executable, str(ENTRY), '--state', tmp, 'mcp'], input=''.join(json.dumps(r)+'\n' for r in requests), text=True, capture_output=True, timeout=20, env=env)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             replies = {r['id']:r for r in map(json.loads, proc.stdout.splitlines())}
             self.assertEqual(replies[1]['result']['protocolVersion'], '2025-06-18')
-            self.assertIn('library_propose', [t['name'] for t in replies[2]['result']['tools']])
-            propose = next(t for t in replies[2]['result']['tools'] if t['name'] == 'library_propose')
-            # The local library rejects a draft without an author, so the advertised schema must require it.
-            self.assertIn('author', propose['inputSchema']['required'])
-            draft = json.loads(replies[3]['result']['content'][0]['text'])
-            self.assertEqual(draft['state'], 'draft')
-            self.assertEqual(json.loads(replies[4]['result']['content'][0]['text']), [])
-            self.assertTrue(replies[5]['result']['isError'])
+            names = [t['name'] for t in replies[2]['result']['tools']]
+            self.assertIn('forge_list', names)
+            self.assertEqual([n for n in names if n.startswith(('library_', 'feedback_', 'signals_'))], [])
+            self.assertEqual(json.loads(replies[3]['result']['content'][0]['text']), [])
+            self.assertTrue(replies[4]['result']['isError'])
+            self.assertEqual(replies[5]['result']['content'][0]['text'], 'unknown tool')
             self.assertEqual(replies[6]['error']['code'], -32601)
-            review = execute('--state', root / 'data', 'library', 'review', draft['draft_id'], '--reviewer', 'person', '--notes', 'Reviewed')
-            self.assertEqual(review.returncode, 0, review.stderr)
-            publish = execute('--state', root / 'data', 'library', 'publish', draft['draft_id'])
-            self.assertEqual(publish.returncode, 0, publish.stderr)
-            export = execute('--state', root / 'data', 'library', 'export', 'skill', 'test-skill', root / 'exported')
-            self.assertEqual(export.returncode, 0, export.stderr)
-            self.assertEqual((root / 'exported' / 'SKILL.md').read_text(), 'A capability, not executable code')
+
+    def test_removed_commands_are_unknown(self):
+        for command in ('feedback', 'signals', 'ideate', 'review-bench', 'library'):
+            with self.subTest(command=command):
+                result = execute(command)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('invalid choice', result.stderr)
 
     def test_install_runtime_and_opencode_without_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -117,33 +112,6 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'HINDSIGHT_SHARED_BANK_ID'):
                 hindsight_client('shared')
 
-    def test_remote_registry_is_used_by_harness_without_identity_spoofing(self):
-        import threading
-        from unittest.mock import patch
-        from harness_runtime.core import registry
-        from harness_runtime.registry_http import RegistryHTTPServer
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / 'skill'; source.mkdir(); (source / 'SKILL.md').write_text('Shared work')
-            contributor = 'c' * 40; reviewer = 'r' * 40
-            server = RegistryHTTPServer(root / 'remote.sqlite3', {contributor:{'identity':'employee','role':'contributor'}, reviewer:{'identity':'reviewer','role':'reviewer'}})
-            thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
-            self.addCleanup(thread.join, 3); self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
-            url = 'http://127.0.0.1:' + str(server.server_address[1])
-            with patch.dict(os.environ, {'HARNESS_REGISTRY_URL':url, 'HARNESS_REGISTRY_TOKEN':contributor}, clear=True):
-                store = registry(root / 'local')
-                draft = store.create_draft('skill','shared-work','1.0',source,'test evidence','fake-name')
-                self.assertEqual(draft['author'], 'employee')
-                self.assertEqual(len(store.list_drafts()), 1)
-            with patch.dict(os.environ, {'HARNESS_REGISTRY_URL':url, 'HARNESS_REGISTRY_TOKEN':reviewer}, clear=True):
-                store = registry(root / 'local')
-                reviewed = store.review(draft['draft_id'], 'fake-reviewer', 'looked at frozen draft')
-                self.assertEqual(reviewed['reviewer'], 'reviewer')
-                store.publish(draft['draft_id'])
-                store.export('skill', 'shared-work', root / 'received')
-            self.assertEqual((root / 'received' / 'SKILL.md').read_text(), 'Shared work')
-            self.assertFalse((root / 'local' / 'library.sqlite3').exists())
-
     def test_worker_dispatches_to_explicit_host_neutral_runner(self):
         from unittest.mock import patch
         from harness_runtime.core import review_callback
@@ -164,25 +132,6 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(records[0]['status'], 'completed')
             self.assertFalse(records[0]['review']['applied'])
             self.assertEqual(len(research._load(directory / 'research-state.json')['pending_changes']), 1)
-
-    def test_library_service_cli_starts_with_environment_credentials(self):
-        import ast
-        import queue
-        import threading
-        from harness_runtime.registry_http import RegistryHTTPClient
-        with tempfile.TemporaryDirectory() as tmp:
-            token = 't' * 40
-            env = os.environ.copy(); env['HARNESS_REGISTRY_CREDENTIALS'] = json.dumps({token:{'identity':'reader','role':'reader'}})
-            proc = subprocess.Popen([sys.executable, str(ENTRY), '--state', tmp, 'library', 'serve', '--port', '0'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
-            try:
-                results=queue.Queue()
-                threading.Thread(target=lambda: results.put(proc.stderr.readline()), daemon=True).start()
-                line=results.get(timeout=8)
-                self.assertTrue(line.startswith('Registry serving on '), line)
-                address=ast.literal_eval(line.removeprefix('Registry serving on ').strip())
-                self.assertEqual(RegistryHTTPClient(f'http://127.0.0.1:{address[1]}',token).list_revisions(), [])
-            finally:
-                proc.terminate(); proc.wait(timeout=8); proc.stderr.close()
 
     def test_builtin_review_runner_from_worker_to_local_provider(self):
         import threading

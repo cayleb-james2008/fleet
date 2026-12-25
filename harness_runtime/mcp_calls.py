@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
-from .core import memory_call, registry
+from .core import memory_call
 from .make import tool as make_tool
 from .mcp_tools import check
 
@@ -12,13 +12,6 @@ def call_tool(root, name, args):
     check(name, args)
     if name == 'make':
         return make_tool.run(Path(root), args)
-    if name.startswith('library_'):
-        store = registry(root)
-        if name == 'library_list': return store.list_revisions(args.get('kind'), args.get('name'))
-        if name == 'library_get': return store.get(args['kind'], args['name'], args.get('version'))
-        if name == 'library_drafts': return store.list_drafts()
-        if name == 'library_propose': return store.create_draft(args['kind'], args['name'], args['version'], args['source'], args['provenance'], args.get('author'))
-        if name == 'library_export': return store.export(args['kind'], args['name'], args['destination'], args.get('version'))
     if name == 'research_check':
         from .research import run_cycle
         report = run_cycle(Path(root) / 'research', force=args.get('force', False))
@@ -132,43 +125,6 @@ def call_tool(root, name, args):
             return forge.add_feedback(args['name'], {'kind': args.get('kind', 'negative'), 'note': args['note'], 'args': args.get('args', []), 'expect_exit': args.get('expect_exit', 0)}, state_root=base)
         if name == 'forge_stats':
             return forge.tool_stats(args.get('name'), state_root=base)
-    if name in ('feedback_record', 'feedback_summary'):
-        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-        import feedback as feedback_mod  # noqa: E402
-        base = Path(root)
-        if name == 'feedback_record':
-            return feedback_mod.record_feedback(args['kind'], args['area'], args['summary'], evidence=args.get('evidence', ''), tool_name=args.get('tool_name', ''), state_root=base)
-        return feedback_mod.feedback_summary(days=args.get('days', 30), feedback_path=base / 'feedback' / 'feedback.jsonl')
-    if name in ('signals_inbox', 'signals_ingest', 'signals_check_due'):
-        from . import signals as signals_rt
-        base = Path(root)
-        if name == 'signals_inbox':
-            return signals_rt.rank_inbox(top_k=args.get('top_k', 5), area=args.get('area'), state_root=base)
-        if name == 'signals_ingest':
-            return signals_rt.ingest_signal(
-                kind=args['kind'],
-                area=args['area'],
-                title=args['title'],
-                brief=args.get('brief', ''),
-                severity=args.get('severity', 2),
-                feasibility=args.get('feasibility', 0.7),
-                source=args.get('source', 'mcp'),
-                state_root=base,
-            )
-        return signals_rt.run_due_checks(state_root=base)
-    if name == 'signals_ideate':
-        scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-        import ideate as ideate_mod  # noqa: E402
-        base = Path(root)
-        if args['action'] == 'challenge':
-            if not args.get('idea'):
-                raise ValueError('idea is required when action is challenge')
-            return ideate_mod.challenge_idea(args['idea'], domain=args.get('domain', 'fleet'), live=False, state_root=base)
-        return ideate_mod.propose_specs(project=args.get('project', 'fleet'), top=args.get('top', 3), to_inbox=args.get('to_inbox', False), live=False, state_root=base)
     if name in ('opencode_agent_list', 'opencode_agent_run'):
         import subprocess as _subproc
         scripts_dir = Path(__file__).resolve().parent.parent / 'scripts'

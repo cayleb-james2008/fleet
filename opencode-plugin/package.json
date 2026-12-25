@@ -4,21 +4,14 @@
   "version": "3.4.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "../frontend/node_modules/.bin/tsc --noEmit -p tsconfig.json",
-    "build": "vite build"
+    "typecheck": "../frontend/node_modules/.bin/tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@opencode/plugin": "latest",
     "effect": "4.1.0"
-  },
-  "devDependencies": {
-    "solid-js": "^1.9.7",
-    "vite": "^6.3.5",
-    "vite-plugin-solid": "^2.11.8"
   },
   "overrides": {
     "tar": "8.1.5",

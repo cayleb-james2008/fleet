@@ -13,13 +13,13 @@ def link(journal, where, skills, retire):
         journal.replace(home / 'agents' / agent.name, link=agent)
     oc_pkg = PLUGIN / 'opencode-plugin'
     if (oc_pkg / 'package.json').is_file():
-        # Package form: server part (src/index.ts re-export) + GUI panel bundle.
+        # Package form: the server part (src/index.ts).
         # Retire the legacy single-file plugin so the server part loads once.
         journal.retire(home / 'plugins' / 'fleet.ts')
         journal.replace(home / 'plugins' / 'fleet-opencode', link=oc_pkg)
         oc_configs = [home / n for n in ('opencode.json', 'opencode.jsonc') if (home / n).exists()]
         if oc_configs and not any('fleet-opencode' in p.read_text(encoding='utf-8') for p in oc_configs):
-            print(f'MANUAL: add the Fleet GUI package to plugins in {oc_configs[0]} (not edited, so comments and keys stay intact):')
+            print(f'MANUAL: add the Fleet package to plugins in {oc_configs[0]} (not edited, so comments and keys stay intact):')
             print(json.dumps({'plugins': [str(home / 'plugins' / 'fleet-opencode')]}, indent=2))
     else:
         oc_hook = PLUGIN / 'hooks' / 'opencode-fleet.ts'

@@ -43,7 +43,7 @@ Deliver the end state the owner wants, proven by deterministic checks that could
 
 1. **Bar.** State the observable end state and numbered conditions: everything asked plus baseline professional guarantees (trust-boundary validation, unit tests for new logic, empty/error states, mobile+desktop layouts, cited sources). Each condition names its check—prefer reusing a promoted verifier (`fleet forge search`) or scaffolding one (`verifier-contract`, `verifier-visual-bar`, `verifier-ast-lint`). Record sensible defaults as assumptions and mark any step requiring owner go-ahead. Pre-existing failing checks are older defects: fix only if required for the ask, otherwise report them.
 2. **Capability.** Load the domain skill and at most two supporting skills (`references/routing.md`). Domain skills own content and domain checks; this skill owns the bar, proof, review, and completion criteria.
-3. **Work in the environment.** Build in the repository on a local branch (or keep backup copies outside git). Before writing throwaway verification scripts, check `fleet forge search` for a promoted local tool/verifier; if a check will recur across tasks, forge it once (`tool-forge`) so every future session inherits it. When a fix fails twice on a shared premise, test that premise directly before trying again; call a step blocked only after three genuinely different routes fail, and log persistent friction or tool bugs via `feedback_record` / `fleet feedback record`.
+3. **Work in the environment.** Build in the repository on a local branch (or keep backup copies outside git). Before writing throwaway verification scripts, check `fleet forge search` for a promoted local tool/verifier; if a check will recur across tasks, forge it once (`tool-forge`) so every future session inherits it. When a fix fails twice on a shared premise, test that premise directly before trying again; call a step blocked only after three genuinely different routes fail, and log persistent friction or tool bugs on one line in the vault `inbox.md`.
 4. **Verify by using it** as the owner will (`references/kinds.md`). For high-risk or irreversible changes (`action_tier: reversible|irreversible`, auth, schema, payments, deploys), **flag, never clear**: deterministic Layer 1 verifiers must pass first, and risk signals stay visible in the report rather than being silently waived. Mark each condition met with observed output or `not verified` with the blocker.
 5. **Dual-Axis Review & Merge Danger.** Classify Merge Danger (`1-way`/`2-way` x blast radius) and run fresh-context `code-review` (parallel Standards + Spec subagents) with only the bar, paths, and run commands (`references/helpers.md`). Skip only for single-file changes with zero user-visible surface where a failing check now passes. Reproduce findings first, fix valid issues, and re-verify (max 3 rounds).
 6. **Done.** Claim completion only when:
@@ -53,7 +53,7 @@ Deliver the end state the owner wants, proven by deterministic checks that could
    - zero placeholders, stubs, or invented facts remain (owner-only facts sit in "Needs from you");
    - live systems were verified on the real running target (health URL, status, logs);
    - anything open is a real blocker, owner-only fact, or go-ahead.
-7. **Report & Anti-Bloat Retro**, using the format below, then run Reflect (`memory-and-improvement`) + `retro` / `fleet signals retro` (mechanical check > standard > delete no-op prose), and log friction via `feedback_record` (`fleet feedback record`).
+7. **Report & Anti-Bloat Retro**, using the format below, then run Reflect (`memory-and-improvement`) + `retro` (mechanical check > standard > delete no-op prose), and log friction on one line in the vault `inbox.md`.
 
 ## Ask first, and what is free
 
@@ -93,7 +93,7 @@ Plain words at the owner's level; omit the blow-by-blow story and summarize revi
 ## Works with
 
 - `ponytail` bounds implementation size; `tool-forge` turns repeated checks/scripts into tested local CLIs and verifiers; this skill owns completion proof.
-- `memory-and-improvement` runs Recall before the bar, Reflect after completion, and `feedback_record` / Trust Pyramid escalation when mistakes repeat.
+- `memory-and-improvement` runs Recall before the bar, Reflect after completion, and `fleet lessons add` when mistakes repeat.
 - Without subagent helpers, perform review in a fresh re-read of only the bar and artifact (labeled `self-checked`).
 
 ## Before building: define "works"

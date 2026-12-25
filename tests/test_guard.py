@@ -12,6 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import guard  # noqa: E402
+import guard_probes  # noqa: E402
 
 GOOD = ('1) ~/.agents/AGENTS.md\n2) Orient, Define done, Build, Prove, Compound\n3) ~/Work/vault\n'
         '4) ~/Work/vault/projects/fleet.md')
@@ -24,31 +25,31 @@ def opencode_out(text, tools=0):
 
 class AnswerTests(unittest.TestCase):
     def test_a_session_with_the_harness_passes(self):
-        self.assertEqual(guard.answer_problems(GOOD), [])
+        self.assertEqual(guard_probes.answer_problems(GOOD), [])
 
     def test_a_session_without_it_is_caught(self):
-        problems = guard.answer_problems('1) NOT GIVEN\n2) Plan, Code\n3) NOT GIVEN\n4) NOT GIVEN')
+        problems = guard_probes.answer_problems('1) NOT GIVEN\n2) Plan, Code\n3) NOT GIVEN\n4) NOT GIVEN')
         self.assertEqual(len(problems), 4, problems)
         self.assertIn('Orient', problems[1])
 
     def test_each_app_output_is_read_with_its_tool_calls(self):
-        self.assertEqual(guard.read_opencode(opencode_out('hi', tools=2)), ('hi', 2))
+        self.assertEqual(guard_probes.read_opencode(opencode_out('hi', tools=2)), ('hi', 2))
         agy = '\n'.join(json.dumps(e) for e in [
             {'event': 'step_update', 'step_update': {'step_index': 3, 'state': 'ACTIVE', 'step_type': 'tool'}},
             {'event': 'step_update', 'step_update': {'step_index': 3, 'state': 'DONE', 'step_type': 'tool'}},
             {'event': 'result', 'result': {'response': 'answer'}}])
-        self.assertEqual(guard.read_agy(agy), ('answer', 1))
+        self.assertEqual(guard_probes.read_agy(agy), ('answer', 1))
         claude = '\n'.join(json.dumps(e) for e in [
             {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read'}, {'type': 'text', 'text': 'x'}]}},
             {'type': 'result', 'result': 'final'}])
-        self.assertEqual(guard.read_claude(claude), ('final', 1))
+        self.assertEqual(guard_probes.read_claude(claude), ('final', 1))
 
 
 class LiveProbeTests(unittest.TestCase):
     def probe(self, outputs):
         results = iter(outputs)
-        with mock.patch.object(guard, 'sh', lambda *a, **k: next(results)):
-            return guard.live_probe('opencode', [['x']] * len(outputs), guard.read_opencode)
+        with mock.patch.object(guard_probes, 'sh', lambda *a, **k: next(results)):
+            return guard_probes.live_probe('opencode', [['x']] * len(outputs), guard_probes.read_opencode)
 
     def test_an_answer_read_from_files_does_not_count_and_a_clean_retry_does(self):
         self.assertTrue(self.probe([(0, opencode_out(GOOD, tools=1), ''), (0, opencode_out(GOOD), '')])['ok'])
@@ -80,9 +81,9 @@ class ClaudeTests(unittest.TestCase):
 
     def check(self, plugin=None):
         (self.home / '.claude' / 'settings.json').write_text(json.dumps(self.settings), encoding='utf-8')
-        with mock.patch.dict(os.environ, {'HOME': str(self.home)}), mock.patch.object(guard, 'sh', lambda *a, **k: self.hook), \
-                mock.patch.object(guard, 'PLUGIN', plugin or guard.PLUGIN):
-            return guard.check_claude_code()
+        with mock.patch.dict(os.environ, {'HOME': str(self.home)}), mock.patch.object(guard_probes, 'sh', lambda *a, **k: self.hook), \
+                mock.patch.object(guard_probes, 'PLUGIN', plugin or guard_probes.PLUGIN):
+            return guard_probes.check_claude_code()
 
     def test_the_harness_wiring_passes(self):
         self.assertTrue(self.check()['ok'])
@@ -122,8 +123,8 @@ class DesktopTests(unittest.TestCase):
                     {'rules': '# Core rules\n## Every session', 'project_note': '# Fleet'})}]}},
             ]
             with mock.patch.dict(os.environ, {'HOME': tmp}), \
-                    mock.patch.object(guard, 'sh', lambda *a, **k: (0, '\n'.join(json.dumps(r) for r in replies), '')):
-                result = guard.check_claude_desktop()
+                    mock.patch.object(guard_probes, 'sh', lambda *a, **k: (0, '\n'.join(json.dumps(r) for r in replies), '')):
+                result = guard_probes.check_claude_desktop()
         self.assertFalse(result['ok'])
         self.assertIn('does not run this Fleet checkout', result['detail'])
 
@@ -134,12 +135,12 @@ class DesktopEdgeTests(unittest.TestCase):
             config = Path(tmp) / '.config' / 'Claude'
             config.mkdir(parents=True)
             (config / 'claude_desktop_config.json').write_text(json.dumps({'mcpServers': {'fleet': entry}}), encoding='utf-8')
-            with mock.patch.dict(os.environ, {'HOME': tmp}), mock.patch.object(guard, 'sh', lambda *a, **k: (0, '', '')):
-                return guard.check_claude_desktop()
+            with mock.patch.dict(os.environ, {'HOME': tmp}), mock.patch.object(guard_probes, 'sh', lambda *a, **k: (0, '', '')):
+                return guard_probes.check_claude_desktop()
 
     def test_a_malformed_or_missing_program_entry_fails_without_crashing(self):
         self.assertIn('not in claude_desktop_config.json', self.check('not a dict')['detail'])
-        self.assertIn('not there', self.check({'command': '/no/such/python', 'args': [str(guard.PLUGIN / 'harness.py'), 'mcp']})['detail'])
+        self.assertIn('not there', self.check({'command': '/no/such/python', 'args': [str(guard_probes.PLUGIN / 'harness.py'), 'mcp']})['detail'])
 
 
 class RunTests(unittest.TestCase):
@@ -272,59 +273,6 @@ class StaleCopyTests(unittest.TestCase):
                 self.assertEqual(guard.stale_copies(), ['antigravity'])
 
 
-class DailyShortlistTests(unittest.TestCase):
-    def test_run_guard_writes_daily_shortlist_to_state_and_vault(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state, vault = Path(tmp) / 'state', Path(tmp) / 'vault'
-            vault.mkdir()
-            (vault / 'Home.md').write_text('# Home\n', encoding='utf-8')
-            (vault / 'inbox.md').write_text('# Inbox\n', encoding='utf-8')
-            with mock.patch.multiple(
-                guard,
-                state_dir=lambda: state,
-                vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'abc1234\n', ''),
-                check_wiring=lambda: [],
-                check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
-                check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
-                probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
-                probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
-            ):
-                result = guard.run_guard()
-            self.assertTrue(result['ok'], result['problems'])
-            state_shortlist = state / 'signals' / 'daily-shortlist.md'
-            vault_shortlist = vault / 'harness' / 'daily-shortlist.md'
-            self.assertTrue(state_shortlist.is_file())
-            self.assertTrue(vault_shortlist.is_file())
-            text = state_shortlist.read_text(encoding='utf-8')
-            self.assertIn('# Daily Morning Shortlist', text)
-            self.assertIn('Top 3 Proposals', text)
-            self.assertEqual(text, vault_shortlist.read_text(encoding='utf-8'))
-
-    def test_daily_shortlist_is_non_fatal_when_signals_or_ideate_fail(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            state, vault = Path(tmp) / 'state', Path(tmp) / 'missing-vault'
-            with mock.patch.multiple(
-                guard,
-                state_dir=lambda: state,
-                vault_root=lambda: vault,
-                sh=lambda *a, **k: (0, 'abc1234\n', ''),
-                check_wiring=lambda: [],
-                check_claude_code=lambda: {'app': 'claude', 'ok': True, 'detail': 'ok'},
-                check_claude_desktop=lambda: {'app': 'claude-desktop', 'ok': True, 'detail': 'ok'},
-                probe_opencode=lambda: {'app': 'opencode', 'ok': True, 'detail': 'ok'},
-                probe_antigravity=lambda: {'app': 'antigravity', 'ok': True, 'detail': 'ok'},
-                run_intake=lambda: ({'intake': {'channels': 1, 'new': 0, 'errors': []}}, ''),
-            ), mock.patch.dict(sys.modules, {'harness_runtime.signals': None, 'ideate': None}):
-                result = guard.run_guard()
-            self.assertTrue(result['ok'], result['problems'])
-            state_shortlist = state / 'signals' / 'daily-shortlist.md'
-            self.assertTrue(state_shortlist.is_file())
-            self.assertIn('Non-fatal errors', state_shortlist.read_text(encoding='utf-8'))
-            self.assertFalse((vault / 'harness' / 'daily-shortlist.md').exists())
-
-
 class GuardModelDefaultTests(unittest.TestCase):
     def test_probes_omit_model_flags_unless_explicitly_set(self):
         seen_attempts = []
@@ -333,27 +281,27 @@ class GuardModelDefaultTests(unittest.TestCase):
             seen_attempts.append((app, attempts))
             return {'app': app, 'ok': True, 'detail': 'ok'}
 
-        with mock.patch.object(guard, 'PROBE_MODELS', ()), \
-             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/opencode'), \
-             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
-            guard.probe_opencode()
+        with mock.patch.object(guard_probes, 'PROBE_MODELS', ()), \
+             mock.patch.object(guard_probes.shutil, 'which', return_value='/usr/bin/opencode'), \
+             mock.patch.object(guard_probes, 'live_probe', side_effect=fake_live):
+            guard_probes.probe_opencode()
 
         self.assertEqual(seen_attempts[0][0], 'opencode')
         self.assertTrue(all('-m' not in cmd for cmd in seen_attempts[0][1]))
 
         seen_attempts.clear()
-        with mock.patch.object(guard, 'PROBE_MODELS', ('vendor/session-x',)), \
-             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/opencode'), \
-             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
-            guard.probe_opencode()
+        with mock.patch.object(guard_probes, 'PROBE_MODELS', ('vendor/session-x',)), \
+             mock.patch.object(guard_probes.shutil, 'which', return_value='/usr/bin/opencode'), \
+             mock.patch.object(guard_probes, 'live_probe', side_effect=fake_live):
+            guard_probes.probe_opencode()
         self.assertTrue(all('-m' in cmd and cmd[cmd.index('-m') + 1] == 'vendor/session-x' for cmd in seen_attempts[0][1]))
 
         seen_attempts.clear()
         with mock.patch.dict(os.environ, {}, clear=False), \
-             mock.patch.object(guard.shutil, 'which', return_value='/usr/bin/claude'), \
-             mock.patch.object(guard, 'live_probe', side_effect=fake_live):
+             mock.patch.object(guard_probes.shutil, 'which', return_value='/usr/bin/claude'), \
+             mock.patch.object(guard_probes, 'live_probe', side_effect=fake_live):
             os.environ.pop('FLEET_GUARD_CLAUDE_MODEL', None)
-            guard.probe_claude()
+            guard_probes.probe_claude()
         self.assertEqual(seen_attempts[0][0], 'claude-live')
         self.assertNotIn('--model', seen_attempts[0][1][0])
 

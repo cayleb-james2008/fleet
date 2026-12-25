@@ -3,13 +3,12 @@
 import argparse
 import json
 import os
-import sqlite3
 import subprocess
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python3 -I` leaves this folder off the path
-from harness_runtime.core import dispatch_research, memory_call, registry, review_callback, state_dir
+from harness_runtime.core import dispatch_research, memory_call, review_callback, state_dir
 from harness_runtime.hindsight import HindsightError
 from harness_runtime.research import ResearchBusy
 
@@ -35,14 +34,6 @@ def parser():
     forge_p.add_argument('forge_args', nargs=argparse.REMAINDER, help='search | list | scaffold | verify | promote | run | feedback | improve | rollback | stats | describe')
     make_p = commands.add_parser('make', add_help=False, help='Make pictures, video, music, sound, voice, 3D models or LLM answers on Google Colab GPUs')
     make_p.add_argument('make_args', nargs=argparse.REMAINDER, help='picture | video | music | sound | voice | 3d | text | wait | numbers | stop | local | signin')
-    fb_p = commands.add_parser('feedback', help='Record, route, and summarize corrections, friction, and tool failures')
-    fb_p.add_argument('feedback_args', nargs=argparse.REMAINDER, help='record | summary | list | resolve | mine-sessions')
-    sig_p = commands.add_parser('signals', help='Harvest, deduplicate, rank, resolve, and check follow-up signals')
-    sig_p.add_argument('signals_args', nargs=argparse.REMAINDER, help='scan | inbox | ingest | ack | dismiss | resolve | check-due | scout-run | retro')
-    id_p = commands.add_parser('ideate', help='Challenge ideas with blind-spot critique, 3 mutations, and StrongDM-style NLSpecs')
-    id_p.add_argument('ideate_args', nargs=argparse.REMAINDER, help='challenge | propose')
-    rb_p = commands.add_parser('review-bench', add_help=False, help='Run the frozen SHA-256 review incident-replay benchmark')
-    rb_p.add_argument('review_bench_args', nargs=argparse.REMAINDER, help='Arguments forwarded to scripts/review_bench.py')
     oc_p = commands.add_parser('opencode-agent', add_help=False, help='List or run OpenCode Fleet agents (architect, verifier, mahoraga, grader, general, explore)')
     oc_p.add_argument('opencode_agent_args', nargs=argparse.REMAINDER, help='list | run ... forwarded to scripts/opencode_agent.py')
     eff = commands.add_parser('efficiency', add_help=False, help='Where time and usage went in your sessions, what was lost, and what fixes it')
@@ -76,27 +67,6 @@ def parser():
     research.add_argument('--source-id', help='Reviewed source identifier')
     research.add_argument('--sha256', help='Reviewed finding hash')
     research.add_argument('--force', action='store_true', help='Check even when not yet due')
-    lib = commands.add_parser('library', help='Manage the versioned local capability library')
-    sub = lib.add_subparsers(dest='action', required=True)
-    sub.add_parser('drafts')
-    server = sub.add_parser('serve', help='Run the authenticated shared library service')
-    server.add_argument('--bind', default='127.0.0.1'); server.add_argument('--port', type=int, default=8734)
-    server.add_argument('--tls-cert'); server.add_argument('--tls-key')
-    lst = sub.add_parser('list'); lst.add_argument('--kind'); lst.add_argument('--name')
-    draft = sub.add_parser('draft')
-    for field in ('kind', 'name', 'version', 'source', 'provenance'):
-        draft.add_argument('--' + field, required=True)
-    draft.add_argument('--author', help='Required for local registry; remote identity comes from the credential')
-    review = sub.add_parser('review'); review.add_argument('draft_id'); review.add_argument('--reviewer', help='Required for local registry; remote identity comes from the credential'); review.add_argument('--notes', required=True)
-    publish = sub.add_parser('publish'); publish.add_argument('draft_id')
-    examine = sub.add_parser('inspect-draft'); examine.add_argument('draft_id')
-    draft_export = sub.add_parser('export-draft'); draft_export.add_argument('draft_id'); draft_export.add_argument('destination')
-    hist = sub.add_parser('history'); hist.add_argument('kind'); hist.add_argument('name')
-    for name in ('get', 'rollback', 'export'):
-        op = sub.add_parser(name); op.add_argument('kind'); op.add_argument('name')
-        if name == 'rollback': op.add_argument('version')
-        else: op.add_argument('--version')
-        if name == 'export': op.add_argument('destination')
     mem = commands.add_parser('memory', help='Call the configured Hindsight server; read text from standard input')
     mem.add_argument('action', choices=['recall', 'retain', 'reflect'])
     mem.add_argument('--scope', choices=['default', 'personal', 'shared'], default='default')
@@ -107,7 +77,7 @@ def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     p = parser()
     args, unknown = p.parse_known_args(raw_argv)
-    if unknown and args.command not in ('signals', 'ideate', 'review-bench', 'opencode-agent', 'make', 'efficiency'):
+    if unknown and args.command not in ('opencode-agent', 'make', 'efficiency'):
         args = p.parse_args(raw_argv)
     here = Path(__file__).resolve().parent
     root = (args.state or state_dir()).expanduser().resolve()
@@ -120,7 +90,7 @@ def main(argv=None):
             serve(root)
             return 0
         if args.command == 'status' and args.json:
-            print(json.dumps({'state': str(root), 'library': 'configured remote service' if os.environ.get('HARNESS_REGISTRY_URL') else str(root / 'library.sqlite3'), 'memory': 'Hindsight (configured)' if os.environ.get('HINDSIGHT_API_URL') and os.environ.get('HINDSIGHT_BANK_ID') else 'Hindsight (local default or not configured)', 'research_interval_hours': 72}, indent=2))
+            print(json.dumps({'state': str(root), 'library': str(root / 'library.sqlite3'), 'memory': 'Hindsight (configured)' if os.environ.get('HINDSIGHT_API_URL') and os.environ.get('HINDSIGHT_BANK_ID') else 'Hindsight (local default or not configured)', 'research_interval_hours': 72}, indent=2))
             return 0
         if args.command == 'audit':
             cmd = [sys.executable, str(here / 'scripts' / 'env_audit.py')]
@@ -138,17 +108,6 @@ def main(argv=None):
         if args.command == 'make':
             from harness_runtime.make.cli import main as make_main
             return make_main(root, raw_argv[raw_argv.index('make') + 1:])
-        if args.command == 'feedback':
-            return subprocess.run([sys.executable, str(here / 'scripts' / 'feedback.py'), '--state', str(root), *(args.feedback_args or ['summary'])]).returncode
-        if args.command == 'signals':
-            tail = raw_argv[raw_argv.index('signals') + 1:]
-            return subprocess.run([sys.executable, str(here / 'scripts' / 'signals.py'), '--state', str(root), *(tail or ['inbox'])]).returncode
-        if args.command == 'ideate':
-            tail = raw_argv[raw_argv.index('ideate') + 1:]
-            return subprocess.run([sys.executable, str(here / 'scripts' / 'ideate.py'), '--state', str(root), *(tail or ['propose'])]).returncode
-        if args.command == 'review-bench':
-            tail = raw_argv[raw_argv.index('review-bench') + 1:]
-            return subprocess.run([sys.executable, str(here / 'scripts' / 'review_bench.py'), *tail]).returncode
         if args.command == 'opencode-agent':
             tail = raw_argv[raw_argv.index('opencode-agent') + 1:]
             return subprocess.run([sys.executable, str(here / 'scripts' / 'opencode_agent.py'), *(tail or ['list'])]).returncode
@@ -203,41 +162,15 @@ def main(argv=None):
             else:
                 out = run_cycle(root / 'research', force=args.force)
                 if review_callback(root): out['review_dispatch'] = dispatch_research(root, max_jobs=1)
-        elif args.command == 'memory':
+        else:  # memory
             text = sys.stdin.read(128 * 1024 + 1)
             if len(text.encode('utf-8')) > 128 * 1024:
                 raise ValueError('input exceeds 128 KiB')
             out = memory_call(args.action, text, args.scope)
-        else:
-            if args.action == 'serve':
-                from harness_runtime.registry_http import RegistryHTTPServer
-                credentials = json.loads(os.environ.get('HARNESS_REGISTRY_CREDENTIALS', '{}'))
-                root.mkdir(parents=True, exist_ok=True, mode=0o700)
-                server = RegistryHTTPServer(root / 'library.sqlite3', credentials, host=args.bind, port=args.port, tls_cert=args.tls_cert, tls_key=args.tls_key)
-                print(f'Registry serving on {server.server_address}', file=sys.stderr, flush=True)
-                try: server.serve_forever()
-                finally: server.server_close()
-                return 0
-            store = registry(root)
-            if args.action == 'drafts': out = store.list_drafts()
-            elif args.action == 'list': out = store.list_revisions(args.kind, args.name)
-            elif args.action == 'draft': out = store.create_draft(args.kind, args.name, args.version, args.source, args.provenance, args.author)
-            elif args.action == 'review': out = store.review(args.draft_id, args.reviewer, args.notes)
-            elif args.action == 'publish': out = store.publish(args.draft_id)
-            elif args.action == 'inspect-draft': out = store.get_draft(args.draft_id)
-            elif args.action == 'export-draft': out = store.export_draft(args.draft_id, args.destination)
-            elif args.action == 'get': out = store.get(args.kind, args.name, args.version)
-            elif args.action == 'history': out = store.history(args.kind, args.name)
-            elif args.action == 'rollback': out = store.rollback(args.kind, args.name, args.version)
-            elif args.action == 'export': out = store.export(args.kind, args.name, args.destination, args.version)
-            else: raise ValueError('unknown action')
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
     except (ValueError, OSError, HindsightError, ResearchBusy) as exc:
         print(f'Error: {exc}', file=sys.stderr)
-        return 1
-    except sqlite3.Error:
-        print('Error: the local registry database could not be accessed', file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

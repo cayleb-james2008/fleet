@@ -121,7 +121,7 @@ def command_line(journal, home=None):
 
 
 def desktop(journal, home):
-    """Claude Desktop Chat and Cowork get the memory and library tools only; keep every other server as it is."""
+    """Claude Desktop Chat and Cowork get the memory and other MCP tools only; keep every other server as it is."""
     path = desktop_config(home)
     if not path.parent.is_dir():
         return

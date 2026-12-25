@@ -4,7 +4,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parent.parent
 MARKET_ROOT = PLUGIN
 NAME = 'fleet'
-# Preserve the shared per-user state folder name so memory, lessons, and library carry over.
+# Preserve the shared per-user state folder name so memory, lessons, and forged tools carry over.
 LEGACY = 'unified-agent-harness'
 MARKET = 'fleet-local'
 PLUGIN_ID = f'{NAME}@{MARKET}'

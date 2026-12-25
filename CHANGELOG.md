@@ -16,7 +16,7 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 - **Start-up text has a budget (OpenCode).** Skill descriptions are cut to 220 characters in the list every session reads, skills of one family share a line, and `scripts/mcp_brief.py` shortens the instructions of an MCP server.
 - **Every agent command gets its own memory box (Linux with systemd).** `agent-shell/` runs each command in `agents.slice`, so a runaway job dies alone and no longer takes the OpenCode app with it.
 - **Every note Fleet gives an OpenCode session is there from its first request, and comes from its own project.** The plugin copy of one folder answered for sessions of every folder, so a new session could start with another project's sheet, or with two. Fleet's hooks also no longer freeze the server while Python runs, and the skill note reaches Claude Agent sessions too.
-- **`fleet ratchet`, `evolve`, `guard`, `ideate` and `review-bench` no longer open the live OpenCode database from a second server.** A few such runs at once locked it and stopped every session at work. Runs with their own setup get their own database (the Claude plan and the free models work there without a copied sign-in); the others go through the server that is already running.
+- **`fleet ratchet`, `evolve` and `guard` no longer open the live OpenCode database from a second server.** A few such runs at once locked it and stopped every session at work. Runs with their own setup get their own database (the Claude plan and the free models work there without a copied sign-in); the others go through the server that is already running.
 - **The OpenCode plugin notes when the server stands still** (`freezes.jsonl` in Fleet's store: when, how long, during which call). One slow piece of plugin code holds every session, and until now that looked like a slow model.
 - The stop gate ignores a `.loop` nobody wrote to for a day, and a check over its time limit ends with everything it started.
 - A held skill update leaves one line in the vault inbox until somebody clears it, not a new one for every upstream change.
@@ -27,6 +27,15 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 - **`fleet make` and the MCP tool `make`.** Pictures, video, music, sound effects, voices, 3D models and batches of LLM questions, made with open models on a Google Colab GPU in your own account. Jobs of one kind share a machine; when they are done it goes to the next kind that waits, or is shut down after a minute. When no card is free for the best model, the job goes to the next best one that can run, unless you named the model. Every result comes with its model, GPU, time and compute units. A dropped connection, a killed runner or a model that falls over leaves no machine on the bill and makes no job twice, and machines you opened yourself are never touched. Adding a model is one entry in `harness_runtime/make/models.json`. How to: [docs/make.md](docs/make.md).
 - The MCP server answers other tools while a slow one is still working. Its code is now three files: `mcp_server.py`, `mcp_tools.py` and `mcp_calls.py`.
 - **Nothing in Fleet runs on a schedule any more.** `fleet guard install-timer` and `fleet evolve install-timer` are gone, and `fleet status` no longer reports a missing timer. Both commands still work when you run them. If you had installed the timers, turn them off once: `systemctl --user disable --now fleet-guard.timer harness-evolve.timer`.
+
+### Removed
+
+Parts of Fleet that nobody used in two weeks are gone. All of it can be brought back from the history.
+
+- `fleet signals`, `ideate` and `feedback` and their MCP tools, the daily shortlist `fleet guard` wrote, and the trace diagnosis in `fleet evolve`. Put friction on one line in the vault's `inbox.md`, add a repeated lesson with `fleet lessons add`, and see what sessions lose with `fleet efficiency`. A forged tool's failures still go in with `fleet forge feedback`.
+- `fleet review-bench`. `fleet evolve` still rates how risky a change is to merge.
+- `fleet library`, its MCP tools and the shared registry service (`HARNESS_REGISTRY_*`). Forged tools are still promoted to the local store: use `fleet forge`.
+- Fleet's tab inside the OpenCode app, with its usage pill and app updater. It stopped working when the app changed its plugin format. The plugin's hooks stay; watch a swarm with `fleet ui`, and let the app update itself.
 
 ## [3.4.0] - 2026-12-14
 

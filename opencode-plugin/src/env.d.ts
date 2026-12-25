@@ -1,13 +1,3 @@
-declare module "electron" {
-  export class WebContentsView {
-    readonly webContents: {
-      on(event: string, listener: (...args: any[]) => void): void;
-      loadURL(url: string): Promise<void>;
-      close(): void;
-    };
-  }
-}
-
 declare module "node:child_process" {
   export function spawn(command: string, args?: readonly string[], options?: any): any;
 }

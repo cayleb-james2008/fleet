@@ -1,6 +1,6 @@
 # Fleet Verification Feature Map
 
-Maintained user-POV source for verifying Fleet's cross-app harness sync, Trust Pyramid audit CLI, live Swarm Command Center UI, and OpenCode desktop updater.
+Maintained user-POV source for verifying Fleet's cross-app harness sync, Trust Pyramid audit CLI, and live Swarm Command Center UI.
 
 ## Baseline preconditions
 
@@ -11,7 +11,7 @@ Maintained user-POV source for verifying Fleet's cross-app harness sync, Trust P
 
 ## Driving conventions
 
-- Start each feature recipe from a clean checkout or isolated temp state (`HARNESS_LESSONS`, `HARNESS_PROPOSALS`, `OPENCODE_UPDATE_FEED_URL`).
+- Start each feature recipe from a clean checkout or isolated temp state (`HARNESS_LESSONS`, `HARNESS_PROPOSALS`).
 - Prefer ARIA roles, accessible names, and JSON CLI outputs over fragile selectors or log scraping.
 - Cleanup removes disposable processes and temp directories, never proof artifacts.
 
@@ -25,4 +25,3 @@ Maintained user-POV source for verifying Fleet's cross-app harness sync, Trust P
 
 - [Harness Sync & Trust Pyramid Audit](./harness-sync-audit.md) — `fleet status`, `fleet audit`, `fleet lessons promote --level`, `doctor.py`, and `authority_check.py`.
 - [Swarm Command Center UI](./swarm-progress-ui.md) — standalone loopback `fleet ui` Progress, Team, and Harness views plus Playwright replay/UI gates.
-- [OpenCode In-App Updater](./opencode-updater.md) — `opencode-rune-update` check/install/SHA-256 verification and native OpenCode GUI bundle build.

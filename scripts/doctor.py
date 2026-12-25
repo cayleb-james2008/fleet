@@ -97,7 +97,6 @@ def main(argv=None) -> int:
         'harness_runtime/registry.py',
         'harness_runtime/hindsight.py',
         'harness_runtime/mcp_server.py',
-        'harness_runtime/registry_http.py',
         'harness_runtime/maintenance.py',
         'scripts/install.py',
         'scripts/status.py',

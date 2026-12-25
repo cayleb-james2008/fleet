@@ -5,7 +5,7 @@ import os
 import re
 import sys
 
-# Single source for budgets/patterns shared by doctor, ratchet, env_audit, evolve, signals, feedback.
+# Single source for budgets/patterns shared by doctor, ratchet, env_audit and evolve.
 # Budget rule: over the limit fails, exactly at the limit passes (core_bytes <= 3500).
 CORE_LIMIT = 3500
 EDITABLE_RE = re.compile(
@@ -52,30 +52,7 @@ def vault_root():
         pass
     return state_dir() / 'vault'
 
-class RemoteRegistry:
-    """Adapt authenticated service operations to the local registry interface.
-
-    Author and reviewer identities are assigned by the service, not by the
-    caller's strings. The credential belongs in the process environment.
-    """
-    def __init__(self, url, token, ca=None):
-        from .registry_http import RegistryHTTPClient
-        self.client = RegistryHTTPClient(url, token, tls_ca=ca)
-    def __getattr__(self, name):
-        return getattr(self.client, name)
-    def create_draft(self, kind, name, version, source, provenance, author=None):
-        return self.client.propose(kind, name, version, source, provenance)
-    def review(self, draft_id, reviewer, notes):
-        return self.client.review(draft_id, notes)
-
-
 def registry(root):
-    url = os.environ.get('HARNESS_REGISTRY_URL')
-    if url:
-        token = os.environ.get('HARNESS_REGISTRY_TOKEN')
-        if not token:
-            raise ValueError('Set HARNESS_REGISTRY_TOKEN for the configured registry service')
-        return RemoteRegistry(url, token, os.environ.get('HARNESS_REGISTRY_CA') or None)
     from .registry import Registry
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
