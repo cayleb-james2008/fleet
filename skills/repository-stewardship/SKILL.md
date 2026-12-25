@@ -15,7 +15,7 @@ Inventory remotes, branches, dirty worktrees, ownership, dependencies and duplic
 - Never track agent scratch files, build output, binaries or large blobs. Attach release artifacts to the release, with checksums.
 - README is true today: any change that makes it wrong updates it in the same pull request.
 - Delete, don't park: dead code, stale docs, handoff notes, audit dumps and retired experiments are deleted; git history keeps them.
-- Default branch `main`. Small focused commits with imperative titles. Work on a branch, open a pull request, merge it yourself once checks pass (the owner never merges), then delete the branch. Delete only fully merged branches.
+- Default branch `main`. Small focused commits with imperative titles. Work on a branch, open a pull request, merge it yourself once checks pass (the owner never merges), then delete the branch. Read each check's own result: `gh pr checks --watch` exits 0 on a cancelled check, and at once right after a push. Delete only fully merged branches.
 - One version across manifest, changelog and tag.
 
 ## CI and supply chain

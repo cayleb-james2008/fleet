@@ -3,8 +3,9 @@
 
 Activates ONLY when walking up from `cwd` finds either:
   1. `<root>/.harness/contract.json` with `"active": true`, or
-  2. `<root>/.loop/STATE.md` whose first non-empty line is `status: running`
-     AND an executable `<root>/.loop/verify`.
+  2. `<root>/.loop/STATE.md` whose first non-empty line is `status: running`, written to in the last
+     day, AND an executable `<root>/.loop/verify`. A session that ended without closing its loop would
+     otherwise make every later session in that folder wait for the whole check at every stop.
 
 Never traps ordinary conversations:
   - Fails open when no active contract/loop exists or on malformed input.
@@ -18,11 +19,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 
 MAX_BLOCKS_PER_TURN = 2
 VERIFY_TIMEOUT_SECS = 20
+LOOP_FRESH_SECS = 24 * 3600
 
 SECRET_PATH_RE = re.compile(
     r"(?<![\w.-])(?:\.env(?!(?:\.(?:example|template|sample))\b)(?:\.[A-Za-z0-9_-]+)?|\.bifrost|\.mahoraga-backup|\.credentials\.json|\.talos-wallet|\.hermes/profiles/mahoraga)(?![\w-])"
@@ -109,11 +113,12 @@ def _find_active_contract(start_dir: Path) -> tuple[str, Path, Path] | None:
         loop_verify = cur / ".loop" / "verify"
         if loop_state.is_file() and loop_verify.is_file() and os.access(loop_verify, os.X_OK):
             try:
+                fresh = time.time() - loop_state.stat().st_mtime < LOOP_FRESH_SECS
                 first = next(
                     (ln.strip() for ln in loop_state.read_text(encoding="utf-8").splitlines() if ln.strip()),
                     "",
                 )
-                if first == "status: running":
+                if fresh and first == "status: running":
                     return ("loop", cur, loop_verify)
             except OSError:
                 pass
@@ -129,6 +134,18 @@ def _truncate_tail(text: str, limit: int = 1200) -> str:
     if len(text) <= limit:
         return text
     return "...(truncated)...\n" + text[-limit:]
+
+
+def _run_check(command: list[str], root: Path) -> subprocess.CompletedProcess:
+    """Run a check with a time limit; past it, everything the check started ends too, not only its shell."""
+    with subprocess.Popen(command, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(timeout=VERIFY_TIMEOUT_SECS)
+        except BaseException:
+            os.killpg(proc.pid, signal.SIGKILL) if hasattr(os, "killpg") else proc.kill()
+            raise
+    return subprocess.CompletedProcess(command, proc.returncode, out, err)
 
 
 def _eval_contract(root: Path, contract_path: Path) -> str | None:
@@ -155,14 +172,7 @@ def _eval_contract(root: Path, contract_path: Path) -> str | None:
             reasons.append(f"Refused unsafe contract verify_cmd ({unsafe})")
         else:
             try:
-                proc = subprocess.run(
-                    ["bash", "-lc", verify_cmd],
-                    cwd=str(root),
-                    capture_output=True,
-                    text=True,
-                    timeout=VERIFY_TIMEOUT_SECS,
-                    check=False,
-                )
+                proc = _run_check(["bash", "-lc", verify_cmd], root)
                 if proc.returncode != 0:
                     tail = _truncate_tail((proc.stderr or "") + "\n" + (proc.stdout or ""))
                     reasons.append(f"Contract verify_cmd failed (exit {proc.returncode}): {tail}")
@@ -176,14 +186,7 @@ def _eval_contract(root: Path, contract_path: Path) -> str | None:
 
 def _eval_loop(root: Path, verify_script: Path) -> str | None:
     try:
-        proc = subprocess.run(
-            [str(verify_script)],
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=VERIFY_TIMEOUT_SECS,
-            check=False,
-        )
+        proc = _run_check([str(verify_script)], root)
         if proc.returncode != 0:
             tail = _truncate_tail((proc.stderr or "") + "\n" + (proc.stdout or ""))
             return f".loop/verify failed (exit {proc.returncode}): {tail}"

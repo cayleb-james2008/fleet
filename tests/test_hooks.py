@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,6 +218,31 @@ class StopGateTests(unittest.TestCase):
         }), encoding='utf-8')
         self.assertEqual(self.run_gate('antigravity', {'cwd': str(self.proj), 'conversationId': 'c-ok'}), {})
         self.assertEqual(self.run_gate('opencode', {'cwd': str(self.proj), 'conversationId': 'c-ok'}), {'blocked': False})
+
+    def loop(self, body, age=0):
+        folder = self.proj / '.loop'
+        folder.mkdir()
+        (folder / 'verify').write_text(f'#!/bin/bash\n{body}\n')
+        (folder / 'verify').chmod(0o755)
+        (folder / 'STATE.md').write_text('status: running\n')
+        os.utime(folder / 'STATE.md', (time.time() - age,) * 2)
+
+    def test_a_loop_nobody_wrote_to_for_a_day_is_over(self):
+        self.loop('exit 3', age=25 * 3600)
+        payload = {'cwd': str(self.proj), 'sessionID': 's'}
+        self.assertEqual(self.run_gate('opencode', payload), {'blocked': False})
+        os.utime(self.proj / '.loop' / 'STATE.md')
+        self.assertIn('exit 3', self.run_gate('opencode', payload)['reason'])
+
+    def test_a_check_over_its_time_ends_with_all_it_started(self):
+        late = self.root / 'late'
+        self.loop(f'(sleep 1.5; touch "{late}") & wait')
+        code = (f'import sys; sys.path.insert(0, {str(STOP_GATE.parent)!r}); import stop_gate; stop_gate.VERIFY_TIMEOUT_SECS = .3; '
+                f'print(stop_gate.evaluate({{"cwd": {str(self.proj)!r}}}, "opencode")["reason"])')
+        done = subprocess.run([sys.executable, '-c', code], env=self.env, capture_output=True, text=True, timeout=15)
+        self.assertIn('timed out', done.stdout, done.stderr)
+        time.sleep(1.6)
+        self.assertFalse(late.exists())
 
     def test_unsafe_verify_cmd_is_refused(self):
         harness = self.proj / '.harness'
