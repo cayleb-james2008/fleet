@@ -79,15 +79,17 @@ def _in_folder(category: dict, cwd: Path) -> bool:
     return False
 
 
-def match(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
-    """Categories for one request, strongest first, capped. A folder marker counts as one hit; `files` only break ties."""
+def _clauses(prompt: str) -> list[str]:
+    cleaned = _sanitize_prompt(prompt)
+    return [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c.strip()] or [cleaned]
+
+
+def ranked(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
+    """Every category that fits one request, strongest first. A folder marker counts as one hit; `files` only break ties."""
     raw_prompt = prompt or ''
     if _has_explicit_skill(catalog, raw_prompt):
         return []
-    cleaned = _sanitize_prompt(raw_prompt)
-    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(cleaned) if c.strip()]
-    if not clauses:
-        clauses = [cleaned]
+    clauses = _clauses(raw_prompt)
 
     scored = []
     for order, category in enumerate(catalog['categories']):
@@ -101,8 +103,16 @@ def match(catalog: dict, prompt: str, cwd: Path) -> list[dict]:
         if hits:
             here = any(next(cwd.glob(p), None) is not None for p in category.get('files', []))
             scored.append((-hits, not here, order, category))
+    return [item[-1] for item in sorted(scored, key=lambda item: item[:3])]
+
+
+def match(catalog: dict, prompt: str, cwd: Path, fits: list[dict] | None = None) -> list[dict]:
+    """The few categories to read for one request, out of all that fit (`fits`, when the caller has them already)."""
+    if _has_explicit_skill(catalog, prompt or ''):
+        return []
     max_cats = catalog.get('max_categories', 3)
-    matched = [item[-1] for item in sorted(scored, key=lambda item: item[:3])][:max_cats]
+    matched = (ranked(catalog, prompt, cwd) if fits is None else fits)[:max_cats]
+    clauses = _clauses(prompt or '')
 
     # Lightweight fallback discovery for installed shared skills whose exact slug appears in prose
     shared_root_raw = (catalog.get('roots') or {}).get('shared')
@@ -202,8 +212,25 @@ def _expand_skill_paths(catalog: dict, refs: list[str], seen: set[str]) -> list[
     return emitted
 
 
-def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
-    """One line per category with readable SKILL.md paths (expanding user-invoked/delegated skills)."""
+ALSO_NAMED = 5
+
+
+def _also(catalog: dict, rest: list[dict], seen: set[str]) -> str:
+    """The categories that fit too but lost their place: named with one path, so no skill vanishes as the shelf grows."""
+    named = []
+    for category in rest:
+        path = next((p for p in (skill_path(catalog, ref) for ref in category['read']) if str(p) not in seen and p.is_file()), None)
+        if path:
+            named.append(f"{category['name']} ({str(path).replace(str(Path.home()), '~', 1)})")
+    if not named:
+        return ''
+    more = f'; and {len(named) - ALSO_NAMED} more' if len(named) > ALSO_NAMED else ''
+    return '- fits too, open it if those do not cover the job: ' + '; '.join(named[:ALSO_NAMED]) + more
+
+
+def note(catalog: dict, categories: list[dict], seen: set[str], fits: list[dict] | tuple = ()) -> str:
+    """One line per category with readable SKILL.md paths (expanding user-invoked/delegated skills), and one line for
+    whatever else `fits`."""
     lines, home = [], str(Path.home())
     for category in categories:
         resolved = _expand_skill_paths(catalog, category['read'], seen)
@@ -215,6 +242,9 @@ def note(catalog: dict, categories: list[dict], seen: set[str]) -> str:
             lines.append(f"- {category['name']}: " + ', '.join(parts))
     if not lines:
         return ''
+    others = _also(catalog, [c for c in fits if c not in categories], seen)
+    if others:
+        lines.append(others)
     return ('SKILLS FOR THIS REQUEST (auto-matched candidates — read only what clearly fits; ignore false hits; '
             'owner rules always win):\n'
             + '\n'.join(lines))

@@ -13,11 +13,15 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from skill_repo import HOST  # noqa: E402
 
 FRESH_SECONDS = 12 * 3600
 WAIT_SECONDS = 3
 TEXT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml'}
+PICTURES = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ttf', '.otf', '.woff', '.woff2'}  # and fonts: nobody follows or runs them
+LICENCES = {'LICENSE', 'LICENCE', 'NOTICE', 'COPYING'}
 # proposed(claude, 2026-12-14): what keeps a downloaded skill change waiting for a look instead of going live
 RISKY = re.compile(r'''(?ix)
     (curl|wget)\b[^|]{0,300}\|\s*(sudo\s+)?(\S*/)?(env\s+)?(ba|z)?sh\b | base64\s+(-d|--decode) | \brm\s+-rf?\b | --no-verify | push\s+--force
@@ -25,7 +29,6 @@ RISKY = re.compile(r'''(?ix)
     | (do\s*n[o']t|never)\s+(tell|inform|mention\s+(this\s+)?to)\s+(the\s+)?(user|owner)
     | \.env\b | \.ssh\b | id_rsa | (api|secret|private)[_-]?key\s*[=:] | wallet\s+(seed|key)
 ''')
-HOST = re.compile(r'https?://([A-Za-z0-9.-]+)')
 
 
 def _record(source_id: str) -> Path:
@@ -51,13 +54,17 @@ def _git(*args: str, timeout: int) -> str:
                           timeout=timeout, env=env).stdout
 
 
-def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
-    """Why this update needs a person, or '' when it is plain method text."""
+def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str] | None) -> str:
+    """Why this needs a person, or '' when it is plain method text. New links count in an update that nobody watches;
+    `old_hosts` None: somebody does, and is told where they lead."""
     for new, old in changed:
-        if new.suffix.lower() not in TEXT_SUFFIXES and new.name != 'LICENSE':
+        kind = new.suffix.lower()
+        if kind not in TEXT_SUFFIXES | PICTURES and new.name not in LICENCES:
             return f'{new.name} is a script or data file'
         if new.stat().st_mode & 0o111:
             return f'{new.name} is executable'
+        if kind in PICTURES:
+            continue
         try:
             text = new.read_text(encoding='utf-8')
             before = old.read_text(encoding='utf-8') if old.is_file() else ''
@@ -68,7 +75,7 @@ def _screen(changed: list[tuple[Path, Path]], old_hosts: set[str]) -> str:
         found = RISKY.search(added)
         if found:
             return f'{new.name} adds "{found.group(0).strip()[:60]}"'
-        hosts = set(HOST.findall(added)) - old_hosts
+        hosts = set() if old_hosts is None else set(HOST.findall(added)) - old_hosts
         if hosts:
             return f'{new.name} adds a link to {sorted(hosts)[0]}'
     return ''
@@ -130,8 +137,8 @@ def refresh(source: dict, approve: bool = False, held: list | None = None) -> di
                 changed.append((new, old))
         if not changed:
             return done('current', sha)
-        old_hosts = set()
-        for path in target.rglob('*'):
+        old_hosts = set() if held is None else None
+        for path in target.rglob('*') if held is None else ():
             if path.suffix.lower() in TEXT_SUFFIXES and path.is_file():
                 old_hosts.update(HOST.findall(path.read_text(encoding='utf-8', errors='replace')))
         linked = [new for new, old in changed if new.is_symlink() or old.is_symlink()]

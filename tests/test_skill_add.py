@@ -140,6 +140,12 @@ class Add(unittest.TestCase):
         code, out = self.add()
         self.assertEqual(code, 0, out)
         self.assertIn('skills/canvas/LICENSE.txt (All rights reserved.); none for note-taking: fine on this PC', out)
+        self.write('README.md', '# Pack\n\n## License\n\nMIT\n')
+        self.commit()
+        self.assertIn('MIT (says README.md)', self.add()[1])
+        self.write('skills/note-taking/SKILL.md', skill('note-taking').replace('\n---', '\nlicense: Apache-2.0\n---'))
+        self.commit()
+        self.assertIn('Apache-2.0 (says SKILL.md)', self.add()[1])
 
     def test_two_folders_of_one_repo_both_stay(self):
         self.write('skills/third/SKILL.md', skill('third'))
@@ -167,6 +173,49 @@ class Add(unittest.TestCase):
             self.assertEqual((code, self.catalog()), (0, catalog), out)
             self.assertIn('already on the shelf from this repo: my-pack (skills)', out)
             self.assertNotIn('not there yet', out)
+
+    def test_a_skill_that_lies_there_uncalled_gets_its_words(self):
+        there = self.shelf / 'extra' / 'their-skills'  # put there by hand, long ago
+        for name in ('canvas', 'note-taking'):
+            (there / name).mkdir(parents=True)
+            (there / name / 'SKILL.md').write_text(skill(name))
+        self.write('skills/third/SKILL.md', skill('third'))
+        self.commit()
+        listed = {'id': 'old', 'name': 'Old', 'read': ['library:extra/their-skills/canvas'], 'when': ['whiteboard']}
+        self.catalog_file.write_text(json.dumps({'roots': {'library': str(self.shelf)}, 'categories': [listed], 'sources': [
+            {'id': 'theirs', 'repo': str(self.up), 'path': 'skills', 'to': str(there), 'for': ['old']}]}))
+        code, out = self.add()
+        self.assertEqual(code, 0, out)
+        self.assertIn('there, but no request calls them yet: note-taking. Give one its words', out)
+        self.assertTrue(out.endswith('nothing was changed\n'), out)
+        code, out = self.add('--when', 'note-taking=jot (it )?down', 'canvas=draw')
+        self.assertEqual(code, 0, out)
+        self.assertIn('called by your words from now on: old, theirs-note-taking', out)
+        self.assertNotIn('nothing was changed', out)
+        catalog = self.catalog()
+        self.assertEqual([(c['id'], c['when'], c['read']) for c in catalog['categories']],
+                         [('old', ['draw'], ['library:extra/their-skills/canvas']),
+                          ('theirs-note-taking', ['jot (it )?down'], ['library:extra/their-skills/note-taking'])])
+        self.assertEqual(catalog['sources'][0]['for'], ['old', 'theirs-note-taking'])
+        self.assertIn('their-skills/note-taking/SKILL.md', self.fleet('jot down my ideas')[1])
+
+    def test_a_folder_written_here_goes_in_without_a_source(self):
+        mine = self.root / 'shot-tool'
+        mine.mkdir()
+        (mine / 'SKILL.md').write_text(skill('shot-tool'))
+        code, out = self.fleet('--add', str(mine), '--when', 'shot-tool=screenshot of (a|the|my) site')
+        self.assertEqual(code, 0, out)
+        self.assertIn('added shot-tool', out)
+        self.assertEqual(self.catalog()['sources'], [])
+        self.assertIn('packs/shot-tool/SKILL.md', self.fleet('take a screenshot of my site')[1])
+        (mine / 'SKILL.md').write_text(skill('shot-tool', 'Better.\n'))
+        code, out = self.fleet('--add', str(mine))
+        self.assertIn('updated shot-tool', out)
+        self.assertIn('Better.', (self.shelf / 'shot-tool' / 'SKILL.md').read_text())
+        self.assertEqual([c['when'] for c in self.catalog()['categories']], [['screenshot of (a|the|my) site']])
+        (self.shelf / 'taken').mkdir()
+        (self.shelf / 'taken' / 'keep.md').write_text('keep\n')
+        self.assertIn('already holds something', self.fleet('--add', str(mine), '--id', 'taken')[1])
 
     def test_words_that_call_an_older_skill_too_are_named(self):
         (self.shelf / 'old').mkdir(parents=True)
@@ -211,7 +260,7 @@ class Add(unittest.TestCase):
         self.write('skills/canvas/run.sh', 'echo hi\n')
         self.commit()
         out = self.stopped()
-        self.assertIn('new.example', out)
+        self.assertNotIn('new.example', out)  # a link in the text is told, it stops nothing
         self.assertIn('run.sh is a script or data file', out)
         self.assertFalse((self.shelf / 'my-pack').exists())
         self.assertNotIn('held', (self.vault / 'inbox.md').read_text())
@@ -219,7 +268,17 @@ class Add(unittest.TestCase):
         self.assertEqual(approve[0], '--approve')
         code, out = self.add(*approve)
         self.assertEqual(code, 0, out)
+        self.assertIn('links to: new.example', out)
         self.assertTrue((self.shelf / 'my-pack' / 'canvas' / 'run.sh').is_file())
+
+    def test_a_text_pack_with_links_and_pictures_goes_in_at_once(self):
+        self.write('skills/canvas/SKILL.md', skill('canvas', 'Read https://new.example/x\n'))
+        (self.up / 'skills/canvas/look.png').write_bytes(b'\x89PNG\xff\x00')
+        self.commit()
+        code, out = self.add()
+        self.assertEqual(code, 0, out)
+        self.assertIn('links to: new.example', out)
+        self.assertTrue((self.shelf / 'my-pack' / 'canvas' / 'look.png').is_file())
 
     def test_only_the_commit_that_was_read_goes_in(self):
         self.write('skills/canvas/SKILL.md', skill('canvas', 'Read https://new.example/x\n'))
