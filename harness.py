@@ -70,6 +70,16 @@ def parser():
     mem = commands.add_parser('memory', help='Call the configured Hindsight server; read text from standard input')
     mem.add_argument('action', choices=['recall', 'retain', 'reflect'])
     mem.add_argument('--scope', choices=['default', 'personal', 'shared'], default='default')
+    srch = commands.add_parser('search', help='Fast local SQLite FTS5 search over vault notes, lessons, and symlinked skills')
+    srch.add_argument('query', nargs='+', help='Search query (supports voice aliases)')
+    srch.add_argument('--kind', choices=['vault', 'skill', 'lesson'])
+    srch.add_argument('--limit', type=int, default=8)
+    srch.add_argument('--reindex', action='store_true')
+    srch.add_argument('--json', action='store_true')
+    vet_p = commands.add_parser('vet', help='Vet a local directory for SPDX license, prompt-injection hazards, and secret-safe preview')
+    vet_p.add_argument('path', help='Local directory path to vet')
+    vet_p.add_argument('--root', dest='workspace_root', help='Optional workspace confinement root')
+    vet_p.add_argument('--json', action='store_true')
     return p
 
 
@@ -162,6 +172,26 @@ def main(argv=None):
             else:
                 out = run_cycle(root / 'research', force=args.force)
                 if review_callback(root): out['review_dispatch'] = dispatch_research(root, max_jobs=1)
+        elif args.command == 'search':
+            from harness_runtime.vault_search import search as fts_search
+            out = fts_search(' '.join(args.query), state_root=root, kind=args.kind, limit=args.limit, reindex=args.reindex)
+            if not args.json:
+                s = out['stats']
+                print(f"vault_search ({s['docs']} docs: {s['vault']} vault, {s['skills']} skills, {s['lessons']} lessons; {s['ms']} ms)")
+                for hit in out['hits']:
+                    print(f"- [{hit['kind']}] {hit['slug']} ({hit['path']}): {hit['excerpt']}")
+                return 0
+        elif args.command == 'vet':
+            from harness_runtime.oss_vet import vet_directory
+            out = vet_directory(args.path, workspace_root=args.workspace_root)
+            if args.json:
+                print(json.dumps(out, indent=2, ensure_ascii=False))
+            else:
+                status = 'SAFE' if out['safe'] else 'UNSAFE'
+                print(f"{status} | license={out['license'] or 'unknown'} | permissive={out['permissive']} | scanned={out['files_scanned']}")
+                for w in out['warnings']:
+                    print(f"  warning: {w}")
+            return 0 if out['safe'] else 1
         else:  # memory
             text = sys.stdin.read(128 * 1024 + 1)
             if len(text.encode('utf-8')) > 128 * 1024:

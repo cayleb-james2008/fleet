@@ -51,7 +51,7 @@ TARGETS = [
 # Fleet's own code that injects text into sessions or decides keep-or-revert: new gate lines here need an origin too.
 FLEET = Path(__file__).resolve().parent.parent
 # owner(2026-12-12): "also cover 3 more of its own files. I'm fine with that." (stop_gate, evolve, install)
-CODE_GATES = [FLEET / "CORE.md", FLEET / "scripts" / "decisions_hook.py", FLEET / "scripts" / "ratchet.py",
+CODE_GATES = [FLEET / "CORE.md", *sorted((FLEET / "scripts").glob("decisions_*.py")), FLEET / "scripts" / "ratchet.py",
               FLEET / "scripts" / "stop_gate.py", FLEET / "scripts" / "evolve.py",
               *sorted((FLEET / "scripts").glob("evolve_*.py")),  # evolve.py was split into these on 2026-12-24
               *sorted((FLEET / "scripts").glob("install*.py"))]  # install.py was split into these on 2026-12-24

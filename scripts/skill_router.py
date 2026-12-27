@@ -27,7 +27,8 @@ import sys
 
 # `python3 -I` leaves this folder and the package root off the path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
-from harness_runtime.core import state_dir  # noqa: E402
+from harness_runtime.core import state_dir, vault_root  # noqa: E402
+from harness_runtime.voice import is_trivial_prompt, load_voice_aliases, normalize_voice_text, resolve_project_note  # noqa: E402
 from skill_catalog import check, load_catalog, skill_path  # noqa: E402,F401
 from skill_match import forged_tools_note, match, note, ranked  # noqa: E402
 from skill_sources import _git, _read_json, _record, _write_json, freshen, refresh  # noqa: E402,F401
@@ -55,10 +56,33 @@ def _antigravity_prompt(payload: dict) -> str:
     return ''
 
 
+def _project_hint(prompt: str, cwd: Path, seen_projects: set[str]) -> str:
+    """When starting from home or Desktop (no local git repo), hint the vault note named in the prompt."""
+    if is_trivial_prompt(prompt):
+        return ''
+    home = Path.home().resolve()
+    try:
+        here = cwd.resolve()
+    except OSError:
+        return ''
+    if here not in (home, home / 'Desktop'):
+        return ''
+    vault = vault_root()
+    if not (vault / 'projects').is_dir():
+        return ''
+    found = resolve_project_note(vault, prompt)
+    if not found or found['slug'] in seen_projects:
+        return ''
+    seen_projects.add(found['slug'])
+    return f"PROJECT NOTE HINT: Read {found['path']} before working on {found['slug']}."
+
+
 def run(fmt: str, payload: dict) -> dict:
     catalog = load_catalog()
     cwd = payload.get('cwd') or (payload.get('workspacePaths') or [None])[0] or os.getcwd()
     cwd = Path(cwd)
+    vault = vault_root()
+    aliases = load_voice_aliases(vault if vault.is_dir() else None)
     session = re.sub(r'[^A-Za-z0-9_-]', '', str(payload.get('session_id') or payload.get('conversationId') or ''))[:80]
     memory = state_dir() / 'skill-router' / f'{session}.json' if session else None
     if payload.get('hook_event_name') == 'SessionStart':  # compacted or cleared: the files are gone from context
@@ -67,33 +91,46 @@ def run(fmt: str, payload: dict) -> dict:
         return {}
     if fmt == 'opencode':
         # The OpenCode hook rebuilds its system text on every request: the same prompts must give the same text.
-        seen, seen_tools, categories, fits = set(), set(), [], []
+        seen, seen_tools, seen_projects, categories, fits = set(), set(), set(), [], []
         prompts = [str(p) for p in (payload.get('prompts') or [str(payload.get('prompt') or '')])]
-        for prompt in prompts:
-            these = ranked(catalog, prompt, cwd)
+        non_trivial = [normalize_voice_text(p, aliases) for p in prompts if not is_trivial_prompt(p)]
+        hints: list[str] = []
+        for raw_p in prompts:
+            norm_p = normalize_voice_text(raw_p, aliases)
+            if is_trivial_prompt(raw_p):
+                continue
+            these = ranked(catalog, norm_p, cwd)
             fits += [c for c in these if c not in fits]
-            categories += [c for c in match(catalog, prompt, cwd, these) if c not in categories]
+            categories += [c for c in match(catalog, norm_p, cwd, these) if c not in categories]
+            hint = _project_hint(raw_p, cwd, seen_projects)
+            if hint:
+                hints.append(hint)
         text = note(catalog, categories, seen, fits)
         if text:
             freshen(catalog, categories)
-        tools_text = forged_tools_note(' '.join(prompts)[:8000], seen_tools)
-        combined = '\n\n'.join(part for part in (text, tools_text) if part)
+        tools_text = forged_tools_note(' '.join(non_trivial)[:8000], seen_tools) if non_trivial else ''
+        combined = '\n\n'.join(part for part in (text, tools_text, '\n'.join(hints)) if part)
         return {'context': combined} if combined else {}
-    prompt = _antigravity_prompt(payload) if fmt == 'antigravity' else str(payload.get('prompt') or '')
+    raw_prompt = _antigravity_prompt(payload) if fmt == 'antigravity' else str(payload.get('prompt') or '')
+    if is_trivial_prompt(raw_prompt):
+        return {}
+    prompt = normalize_voice_text(raw_prompt, aliases)
     state_data = _read_json(memory) if memory else {}
     seen = set(state_data.get('seen', []))
     seen_tools = set(state_data.get('seen_tools', []))
+    seen_projects = set(state_data.get('seen_projects', []))
     fits = ranked(catalog, prompt[:8000], cwd)
     categories = match(catalog, prompt[:8000], cwd, fits)
     text = note(catalog, categories, seen, fits)
     tools_text = forged_tools_note(prompt[:8000], seen_tools)
+    hint = _project_hint(raw_prompt, cwd, seen_projects)
     if categories:
         freshen(catalog, categories)
-    combined = '\n\n'.join(part for part in (text, tools_text) if part)
+    combined = '\n\n'.join(part for part in (text, tools_text, hint) if part)
     if not combined:
         return {}
     if memory:
-        _write_json(memory, {'seen': sorted(seen), 'seen_tools': sorted(seen_tools)})
+        _write_json(memory, {'seen': sorted(seen), 'seen_tools': sorted(seen_tools), 'seen_projects': sorted(seen_projects)})
     if fmt == 'antigravity':
         return {'injectSteps': [{'systemMessage': {'systemMessage': combined}}]}
     return {'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': combined}}
@@ -122,9 +159,11 @@ def main(argv: list[str] | None = None) -> int:
         print('\n'.join(problems) or f"ok: {len(catalog['categories'])} categories")
         return 1 if problems else 0
     if args.route is not None:
-        fits = ranked(catalog, args.route, Path.cwd())
-        skills_out = note(catalog, match(catalog, args.route, Path.cwd(), fits), set(), fits)
-        tools_out = forged_tools_note(args.route, set())
+        vault = vault_root()
+        route_prompt = normalize_voice_text(args.route, load_voice_aliases(vault if vault.is_dir() else None))
+        fits = ranked(catalog, route_prompt, Path.cwd())
+        skills_out = note(catalog, match(catalog, route_prompt, Path.cwd(), fits), set(), fits)
+        tools_out = forged_tools_note(route_prompt, set())
         print('\n\n'.join(part for part in (skills_out, tools_out) if part) or 'no category')
         return 0
     asked = (args.refresh or []) + (args.apply or [])
