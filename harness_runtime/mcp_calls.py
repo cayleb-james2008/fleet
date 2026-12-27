@@ -61,17 +61,22 @@ def call_tool(root, name, args):
         vault = (Path(root) / 'vault') if explicit_store else vault_root()
         vault = vault if (vault / 'Home.md').is_file() else None
         project_note = ''
+        resolved_project = str(args.get('project') or '').strip()
         if vault is not None:
             try:
-                decisions_text = hook_mod._now_section(hook_mod._frontmatter((vault / 'decisions.md').read_text(encoding='utf-8'))[1])[:6000]
+                decisions_text = hook_mod._now_section(hook_mod._frontmatter((vault / 'decisions.md').read_text(encoding='utf-8', errors='replace'))[1])[:6000]
             except OSError:
                 pass
-            wanted = str(args.get('project') or '').strip().lower()
-            for note in sorted((vault / 'projects').glob('*.md')) if wanted else []:
-                meta, body = hook_mod._frontmatter(note.read_text(encoding='utf-8'))
-                if wanted in (note.stem.lower(), str(meta.get('name') or '').lower()):
-                    project_note = hook_mod._above_log(body)[:6000]
-                    break
+            if resolved_project:
+                from .voice import resolve_project_note
+                matched = resolve_project_note(vault, resolved_project)
+                if matched is not None:
+                    resolved_project = matched['slug']
+                    try:
+                        _, body = hook_mod._frontmatter(matched['path'].read_text(encoding='utf-8', errors='replace'))
+                        project_note = hook_mod._above_log(body)[:6000]
+                    except OSError:
+                        pass
         top_text = lessons_path.read_text(encoding='utf-8')[:4000] if lessons_path.is_file() else ''
         rows = lessons_mod.list_rows(lessons_path)
         evolve_log = base / 'evolve' / 'log.md'
@@ -82,15 +87,17 @@ def call_tool(root, name, args):
                     recent_evolve = line.strip()[:260]
                     break
         recalled = []
-        project = args.get('project')
+        project = resolved_project or args.get('project')
         if project and os.environ.get('HARNESS_NO_HINDSIGHT') != '1':
             try:
                 res = memory_call('recall', project, 'default')
-                for item in (res.get('results') or [])[:3]:
+                raw_recalled = []
+                for item in (res.get('results') or [])[:6]:
                     if isinstance(item, dict):
                         txt = item.get('text') or item.get('content') or item.get('fact') or ''
                         if isinstance(txt, str) and txt.strip():
-                            recalled.append(' '.join(txt.split())[:180])
+                            raw_recalled.append(' '.join(txt.split())[:180])
+                recalled = hook_mod.dedup_bullets(raw_recalled, project_note + '\n' + decisions_text)[:3]
             except Exception:
                 pass
         rules_path = Path(os.environ.get('HARNESS_RULES') or Path.home() / '.agents' / 'AGENTS.md')
@@ -150,4 +157,15 @@ def call_tool(root, name, args):
             )
         except (RuntimeError, _subproc.TimeoutExpired) as exc:
             raise OSError(str(exc)) from exc
+    if name == 'vault_search':
+        from .core import state_dir, vault_root
+        from .vault_search import search as fts_search
+        explicit_store = Path(root).resolve() != state_dir().resolve() and not os.environ.get('FLEET_VAULT')
+        v_dir = (Path(root) / 'vault') if explicit_store else vault_root()
+        extra_roots = [] if explicit_store else None
+        return fts_search(args['query'], vault=v_dir, state_root=Path(root), kind=args.get('kind'),
+                          limit=args.get('limit', 8), extra_skill_roots=extra_roots)
+    if name == 'oss_vet':
+        from .oss_vet import vet_directory
+        return vet_directory(args['path'], workspace_root=args.get('workspace_root'), max_preview_chars=args.get('max_preview_chars', 6000))
     raise ValueError('unknown tool')

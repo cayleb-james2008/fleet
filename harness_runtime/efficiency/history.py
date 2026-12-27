@@ -110,7 +110,10 @@ def merge(base: History, extra: History) -> History:
 
 def read(since: float, until: float, calls: bool = True, path: Path | None = None,
          include_stolos: bool | None = None, stolos_root: Path | None = None) -> History:
-    want_stolos = (path is None) if include_stolos is None else include_stolos
+    want_stolos = (
+        (stolos_root is not None) or (path is None and not os.environ.get('OPENCODE_DB'))
+        if include_stolos is None else include_stolos
+    )
     stolos = None
     if want_stolos:
         from harness_runtime.efficiency import stolos_history

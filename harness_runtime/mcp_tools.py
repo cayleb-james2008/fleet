@@ -29,6 +29,8 @@ TOOLS = [
     tool('forge_stats', 'Return invocation counts, pass/fail rates, and avg latency for forged tools.', {'name': STR}),
     tool('opencode_agent_list', 'List installed OpenCode Fleet agents (architect, verifier, mahoraga, grader, general, explore) available alongside native subagents.', {}),
     tool('opencode_agent_run', 'Run an OpenCode Fleet agent via opencode run; omit model to inherit the active session model.', {'agent': STR, 'prompt': PROMPT_STR, 'cwd': STR, 'model': STR, 'worktree': STR, 'session_id': STR, 'title': STR, 'parent_conversation_id': STR, 'auto': {'type': 'boolean'}, 'archived': {'type': 'boolean'}, 'standalone': {'type': 'boolean'}, 'timeout': {'type': 'integer', 'minimum': 10, 'maximum': 3600}}, ('agent', 'prompt')),
+    tool('vault_search', 'Fast local SQLite FTS5 search over vault notes (excluding archive/), lessons, and symlink-resolved skills with voice-alias normalization.', {'query': STR, 'kind': {'type': 'string', 'enum': ['vault', 'skill', 'lesson']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50}}, ('query',)),
+    tool('oss_vet', 'Vet a local repo/directory for permissive SPDX license, prompt-injection hazards, and a secret-safe bounded code preview.', {'path': STR, 'workspace_root': STR, 'max_preview_chars': {'type': 'integer', 'minimum': 500, 'maximum': 24000}}, ('path',)),
 ]
 BY_NAME = {item['name']: item for item in TOOLS}
 
