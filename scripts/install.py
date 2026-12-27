@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import install_apps  # noqa: E402
 import install_freebuff  # noqa: E402
 import install_opencode  # noqa: E402
+import install_stolos  # noqa: E402
 from install_journal import Journal, exists, restore  # noqa: E402
 from install_names import APPS, LEGACY, MARKET, NAME, PLUGIN, PLUGIN_ID  # noqa: E402,F401
 
@@ -27,9 +28,11 @@ def desktop_config(home):
 
 
 def rules_target(home, where, app):
-    """The instruction file each app reads; Freebuff reads the hidden file in the home folder."""
+    """The instruction file each app reads; Freebuff reads ~/.AGENTS.md and Stolos reads ~/.agents/AGENTS.md directly."""
     if app == 'freebuff':
         return install_freebuff.rules_path(home)
+    if app == 'stolos':
+        return where['shared']
     return where[app] / ('CLAUDE.md' if app == 'claude' else 'AGENTS.md')
 
 
@@ -57,6 +60,7 @@ def locations(home):
         'antigravity': home / '.gemini' / 'config',
         'opencode': config / 'opencode',
         'freebuff': config / 'freebuff-desktop',
+        'stolos': install_stolos.data_dir(home),
     }
 
 
@@ -86,12 +90,14 @@ def install(journal, where, apps, retire):
     install_apps.link_shared_skills(journal, where, apps)
     for app in apps:
         binary = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy', 'opencode': 'opencode',
-                  'freebuff': 'freebuff-desktop'}[app]
+                  'freebuff': 'freebuff-desktop', 'stolos': 'fleet-ide'}[app]
         if not shutil.which(binary):
             print(f'skip {app}: {binary} is not on PATH')
             continue
         print(f'== {app}')
-        journal.replace(rules_target(where['home'], where, app), link=shared)
+        target = rules_target(where['home'], where, app)
+        if target != shared:
+            journal.replace(target, link=shared)
         if app == 'claude':
             install_apps.link_claude(journal, where)
         elif app == 'codex':
@@ -102,7 +108,9 @@ def install(journal, where, apps, retire):
             install_opencode.link(journal, where, skills, retire)
         elif app == 'freebuff':
             install_freebuff.merge_mcp(journal, install_freebuff.mcp_path(where['home']), PLUGIN)
-        if retire and app != 'freebuff':
+        elif app == 'stolos':
+            install_stolos.link(journal, where, PLUGIN)
+        if retire and app not in ('freebuff', 'stolos'):
             install_apps.retire_replaced(journal, where, app, skills)
 
 

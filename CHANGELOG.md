@@ -5,6 +5,7 @@ Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
 
 ## [Unreleased]
 
+- **Stolos (Fleet IDE) harness support.** `fleet setup` wires Stolos into the shared rules, skills and `fleet` MCP server (and trusts `fleet` in `state.json` reversibly), `fleet status` and `fleet guard` check its wiring and daemon health, and `fleet efficiency` reads Stolos `sessions/*.jsonl` alongside OpenCode while ignoring malformed timestamps and non-finite token values.
 - **`fleet make` no longer pays twice for finished work.** When a job took its machine's program down, results that were made but not yet fetched were given up after 75 seconds and made again on a new machine. They are brought home first now.
 - **Setup in a copied home leaves the real memory service alone.** A trial of `fleet setup` in a throwaway folder downloaded 7 GB there and restarted the memory service every other session was using.
 - **Claude Desktop chats get the whole rule file.** `harness_context` cut it at 9,000 characters without a word, which dropped the last rules: what an agent may never do without a yes.

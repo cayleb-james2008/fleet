@@ -99,11 +99,29 @@ STEPS = """select id, session_id, type, time_created, json_extract(data,'$.time.
   from session_message where time_created >= ? and time_created < ? and type in ('assistant', 'compaction') order by time_created"""
 
 
-def read(since: float, until: float, calls: bool = True, path: Path | None = None) -> History:
-    path = path or database()
-    if not path.is_file():
-        raise FileNotFoundError(f'no OpenCode history at {path}')
-    link = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=5)
+def merge(base: History, extra: History) -> History:
+    """Combine two History windows (e.g. OpenCode + Stolos) in chronological order."""
+    sessions = {**base.sessions, **extra.sessions}
+    steps = sorted(base.steps + extra.steps, key=lambda s: s.start)
+    messages = sorted(base.messages + extra.messages, key=lambda m: m.at)
+    calls = sorted(base.calls + extra.calls, key=lambda c: c.start)
+    return History(sessions, steps, messages, calls, since=min(base.since, extra.since) if base.since and extra.since else (base.since or extra.since))
+
+
+def read(since: float, until: float, calls: bool = True, path: Path | None = None,
+         include_stolos: bool | None = None, stolos_root: Path | None = None) -> History:
+    want_stolos = (path is None) if include_stolos is None else include_stolos
+    stolos = None
+    if want_stolos:
+        from harness_runtime.efficiency import stolos_history
+        stolos = stolos_history.read(since, until, calls=calls, root=stolos_root)
+
+    db_path = path or database()
+    if not db_path.is_file():
+        if stolos and (stolos.steps or stolos.messages):
+            return stolos
+        raise FileNotFoundError(f'no OpenCode history at {db_path}')
+    link = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=5)
     try:
         window = (int(since * 1000), int(until * 1000))
         sessions = {row[0]: Session(row[0], row[1], row[2] or '', row[3] or '', row[4] or '', row[5] / 1000)
@@ -122,7 +140,7 @@ def read(since: float, until: float, calls: bool = True, path: Path | None = Non
             history.calls = [_call(*row) for row in link.execute(
                 """select session_id, message_id, data from session_part where type = 'tool' and message_id in
                    (select id from session_message where time_created >= ? and time_created < ? and type = 'assistant')""", window)]
-        return history
+        return merge(history, stolos) if stolos and (stolos.sessions or stolos.steps or stolos.messages) else history
     finally:
         link.close()
 

@@ -31,7 +31,7 @@ import sys
 
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(PLUGIN / 'scripts'), str(PLUGIN)]  # `python3 -I` leaves the script's folder off the path
-from guard_probes import check_claude_code, check_claude_desktop, home, probe_antigravity, probe_claude, probe_opencode, sh  # noqa: E402
+from guard_probes import check_claude_code, check_claude_desktop, check_stolos, home, probe_antigravity, probe_claude, probe_opencode, sh  # noqa: E402
 from harness_runtime.core import state_dir, vault_root  # noqa: E402
 
 
@@ -128,7 +128,7 @@ def run_guard(live=True, claude=False):
         after = wiring_now()
         repaired = {'before': wiring, 'setup_exit': code, 'after': after}
         wiring = after
-    apps = [_safe('claude', check_claude_code), _safe('claude-desktop', check_claude_desktop)]
+    apps = [_safe('claude', check_claude_code), _safe('claude-desktop', check_claude_desktop), _safe('stolos', check_stolos)]
     if live:
         apps += [_safe('opencode', probe_opencode), _safe('antigravity', probe_antigravity)]
     if claude:
