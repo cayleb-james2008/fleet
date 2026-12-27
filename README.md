@@ -46,6 +46,7 @@ git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && 
 | OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet-opencode}` | `/fleet <goal>` + Fleet plugin |
 | Codex CLI | `fleet@fleet-local` marketplace + `AGENTS.md` | `$fleet <goal>` |
 | Freebuff Desktop | 11 shared skills in `~/.agents/skills`, `fleet` MCP in `~/.agents/mcp.json`, `~/.AGENTS.md` | shared `fleet` skill + `fleet skills "<ask>"` |
+| Stolos (Fleet IDE) | `~/.agents/AGENTS.md`, shared skills in `~/.agents/skills`, `fleet` MCP in `~/.agents/mcp.json` (trusted in `state.json`) | shared rules, skills, MCP tools + `fleet efficiency` telemetry |
 
 <details>
 <summary>Claude Code plugin marketplace install</summary>

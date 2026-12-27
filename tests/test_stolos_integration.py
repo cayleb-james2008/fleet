@@ -191,6 +191,55 @@ class StolosIntegrationTests(unittest.TestCase):
         self.assertIsInstance(found, list)
         self.assertEqual(len(ledger.by_session['ses_demo']), 1)
 
+    def test_stolos_parser_rejects_malformed_field_types(self):
+        t0 = 1_800_000_000
+        (self.stolos_data / 'state.json').write_text(
+            json.dumps({
+                'version': 1,
+                'projects': [{'id': 'p1', 'path': '/w/bad'}],
+                'sessions': [{'id': 'ses_bad', 'projectId': 'p1', 'title': 'Malformed', 'createdAt': 'bad'}],
+            }),
+            encoding='utf-8',
+        )
+        sess_dir = self.stolos_data / 'sessions'
+        sess_dir.mkdir(parents=True)
+        lines = [
+            json.dumps({'at': 'bad', 'type': 'user.message', 'data': {'turnId': 't1', 'text': 'ignored'}}),
+            json.dumps({'at': [123], 'type': 'turn.started', 'data': {'turnId': 't1'}}),
+            json.dumps({'at': True, 'type': 'user.message', 'data': {'text': 'bool ts'}}),
+            json.dumps({'at': {'ms': 1}, 'type': 'turn.started', 'data': {'turnId': 't_dict'}}),
+            '{"at": NaN, "type": "user.message", "data": {"text": "nan ts"}}',
+            '{"at": Infinity, "type": "turn.started", "data": {"turnId": "t_inf"}}',
+            '{"at": ' + str((t0 + 5) * 1000) + ', "type": "turn.ended", "data": {"turnId": "t1", "usage": {"inputTokens": Infinity, "outputTokens": NaN, "cachedReadTokens": true, "cachedWriteTokens": [123]}}}',
+            json.dumps({'at': (t0 + 10) * 1000, 'type': 'user.message', 'data': {'turnId': 't2', 'text': 'still works'}}),
+            json.dumps({'at': (t0 + 11) * 1000, 'type': 'turn.started', 'data': {'turnId': 't2'}}),
+            json.dumps({'at': (t0 + 15) * 1000, 'type': 'turn.ended', 'data': {'turnId': 't2', 'usage': {'inputTokens': 300, 'outputTokens': 50}}}),
+        ]
+        (sess_dir / 'ses_bad.jsonl').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+        parsed = stolos_history.read(t0 - 60, t0 + 120, calls=True, root=self.stolos_data)
+        self.assertEqual(parsed.sessions['ses_bad'].began, 0.0)
+        self.assertEqual([m.text for m in parsed.messages], ['still works'])
+        by_id = {s.id: s for s in parsed.steps}
+        self.assertEqual((by_id['ses_bad:t1'].fresh, by_id['ses_bad:t1'].output, by_id['ses_bad:t1'].cache_read, by_id['ses_bad:t1'].cache_write), (0, 0, 0, 0))
+        self.assertEqual(by_id['ses_bad:t1'].start, t0 + 5)
+        self.assertEqual((by_id['ses_bad:t2'].fresh, by_id['ses_bad:t2'].output), (300, 50))
+        with mock.patch.object(losses, '_oom_kills', lambda *_: []), mock.patch.object(losses, '_freezes', lambda: []):
+            ledger, found = losses.find(parsed)
+        self.assertIsInstance(found, list)
+        self.assertEqual(len(ledger.by_session['ses_bad']), 2)
+
+        for bad in (True, False, None, 'bad', '', '12345', [123], {'a': 1}, -1, float('inf'), float('-inf'), float('nan'), 10 ** 400):
+            self.assertIsNone(stolos_history._parse_ts(bad), repr(bad))
+        self.assertEqual(stolos_history._parse_ts(t0 * 1000), float(t0))
+        self.assertIsNotNone(stolos_history._parse_ts('2026-12-27T14:00:00Z'))
+        for bad in (True, False, None, 'bad', [1], {}, -5, float('inf'), float('-inf'), float('nan')):
+            self.assertEqual(stolos_history._num({'k': bad}, 'k'), 0, repr(bad))
+
+        # Non-list projects/sessions in state.json should not raise TypeError.
+        (self.stolos_data / 'state.json').write_text(json.dumps({'projects': 123, 'sessions': True}), encoding='utf-8')
+        self.assertIn('ses_bad', stolos_history.read(t0 - 60, t0 + 120, root=self.stolos_data).sessions)
+
 
 if __name__ == '__main__':
     unittest.main()

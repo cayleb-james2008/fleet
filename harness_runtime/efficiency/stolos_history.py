@@ -6,7 +6,9 @@ Never reads credentials, key stores or secret files.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -22,10 +24,50 @@ def data_dir() -> Path:
     return base / 'fleet-ide'
 
 
-def _num(obj: dict[str, Any], *keys: str) -> int:
+def _parse_ts(val: Any) -> float | None:
+    """Convert epoch-ms int/float or ISO-8601 string to epoch seconds; reject invalid values."""
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        if val < 0:
+            return None
+        try:
+            sec = val / 1000.0
+        except OverflowError:
+            return None
+        return sec if math.isfinite(sec) else None
+    if isinstance(val, float):
+        if not math.isfinite(val) or val < 0:
+            return None
+        sec = val / 1000.0
+        return sec if math.isfinite(sec) else None
+    if isinstance(val, str):
+        raw = val.strip()
+        if '-' not in raw:
+            return None
+        if raw.endswith(('Z', 'z')):
+            raw = raw[:-1] + '+00:00'
+        try:
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            sec = dt.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+        return sec if math.isfinite(sec) and sec >= 0 else None
+    return None
+
+
+def _num(obj: Any, *keys: str) -> int:
+    if not isinstance(obj, dict):
+        return 0
     for key in keys:
         val = obj.get(key)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 0:
+        if isinstance(val, bool):
+            continue
+        if isinstance(val, int) and val >= 0:
+            return val
+        if isinstance(val, float) and math.isfinite(val) and val >= 0:
             return int(val)
     return 0
 
@@ -50,19 +92,21 @@ def _load_state(root: Path) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
         return {}, {}
     try:
         doc = json.loads(state_file.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}, {}
     if not isinstance(doc, dict):
         return {}, {}
+    raw_projects = doc.get('projects')
     projects = {
         str(p['id']): str(p.get('path') or '')
-        for p in (doc.get('projects') or [])
+        for p in (raw_projects if isinstance(raw_projects, list) else [])
         if isinstance(p, dict) and p.get('id')
     }
+    raw_sessions = doc.get('sessions')
     sessions = {
         str(s['id']): s
-        for s in (doc.get('sessions') or [])
-        if isinstance(s, dict) and s.get('id') and not s.get('hidden')
+        for s in (raw_sessions if isinstance(raw_sessions, list) else [])
+        if isinstance(s, dict) and s.get('id')
     }
     return projects, sessions
 
@@ -97,13 +141,13 @@ def read(since: float, until: float, calls: bool = True, root: Path | None = Non
             continue
         folder = projects.get(str(rec.get('projectId') or ''), '')
         title = str(rec.get('title') or sid)
-        began = (rec.get('createdAt') or 0) / 1000
+        began = _parse_ts(rec.get('createdAt')) or 0.0
         provider = str(rec.get('connection') or rec.get('provider') or 'stolos')
         model = str(rec.get('model') or '')
         sessions[sid] = Session(sid, None, title, 'stolos', folder, began)
 
         turn_start: dict[str, float] = {}
-        turn_tools: dict[str, dict[str, tuple[float, dict[str, Any]]]] = {}
+        turn_tools: dict[str, dict[str, tuple[float | None, dict[str, Any]]]] = {}
         current_turn = 't0'
         try:
             lines = log_file.read_text(encoding='utf-8', errors='replace').splitlines()
@@ -115,11 +159,11 @@ def read(since: float, until: float, calls: bool = True, root: Path | None = Non
                 continue
             try:
                 ev = json.loads(raw_line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(ev, dict):
                 continue
-            at = (ev.get('at') or 0) / 1000
+            at = _parse_ts(ev.get('at'))
             ev_type = ev.get('type')
             data = ev.get('data') if isinstance(ev.get('data'), dict) else {}
 
@@ -133,33 +177,36 @@ def read(since: float, until: float, calls: bool = True, root: Path | None = Non
 
             if ev_type == 'user.message':
                 current_turn = str(data.get('turnId') or current_turn)
-                if since <= at < until:
+                if at is not None and since <= at < until:
                     messages.append(Message(sid, at, str(data.get('text') or ''), True))
             elif ev_type == 'turn.started':
                 tid = str(data.get('turnId') or f't{ev.get("seq", 0)}')
                 current_turn = tid
-                turn_start[tid] = at
+                if at is not None:
+                    turn_start[tid] = at
             elif ev_type in ('tool.call', 'tool.update') and calls:
                 tool = data.get('tool') if isinstance(data.get('tool'), dict) else None
                 if tool and tool.get('toolCallId'):
                     cid = str(tool['toolCallId'])
                     bucket = turn_tools.setdefault(current_turn, {})
-                    prev_at = bucket[cid][0] if cid in bucket else at
-                    bucket[cid] = (prev_at, tool)
+                    prev_at = bucket[cid][0] if cid in bucket else None
+                    bucket[cid] = (prev_at if prev_at is not None else at, tool)
             elif ev_type == 'turn.ended':
                 tid = str(data.get('turnId') or current_turn)
                 start = turn_start.get(tid, at)
-                if since <= at < until or since <= start < until:
+                end = at if at is not None else start
+                if start is not None and end is not None and (since <= end < until or since <= start < until):
                     fresh, out_tok, c_read, c_write = _usage_tokens(data.get('usage'))
                     step_id = f'{sid}:{tid}'
-                    steps.append(Step(step_id, sid, start, max(at, start), 'assistant', provider, model, fresh, out_tok, c_read, c_write, None))
+                    steps.append(Step(step_id, sid, start, max(end, start), 'assistant', provider, model, fresh, out_tok, c_read, c_write, None))
                     if calls:
                         for _, (t_start, tool) in turn_tools.pop(tid, {}).items():
-                            call_rows.append(_tool_call(sid, step_id, t_start, max(at, t_start), tool))
+                            call_start = start if t_start is None else t_start
+                            call_rows.append(_tool_call(sid, step_id, call_start, max(end, call_start), tool))
             elif ev_type == 'helper' and isinstance(data.get('name'), str):
                 hid = f"{sid}:helper:{data['name']}"
                 if hid not in sessions:
-                    sessions[hid] = Session(hid, sid, str(data.get('task') or data['name'])[:48], str(data.get('role') or 'helper'), folder, at)
+                    sessions[hid] = Session(hid, sid, str(data.get('task') or data['name'])[:48], str(data.get('role') or 'helper'), folder, at or 0.0)
 
     steps.sort(key=lambda s: s.start)
     messages.sort(key=lambda m: m.at)
