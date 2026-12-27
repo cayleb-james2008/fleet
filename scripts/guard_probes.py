@@ -255,3 +255,33 @@ def check_claude_desktop():
     seen = f' (Desktop last started it on {started})' if started else ''
     return {'app': 'claude-desktop', 'ok': not problems,
             'detail': '; '.join(problems) or 'the fleet tool tells every chat to start at harness_context, which returns the rules and the vault' + seen}
+
+
+def check_stolos():
+    """Stolos (Fleet IDE): reads shared ~/.agents/AGENTS.md, ~/.agents/skills and fleet MCP entry."""
+    h = home()
+    data = Path(os.environ.get('FLEET_IDE_DATA') or (Path(os.environ.get('XDG_DATA_HOME') or h / '.local' / 'share') / 'fleet-ide'))
+    if not shutil.which('fleet-ide') and not data.is_dir():
+        return {'app': 'stolos', 'ok': None, 'detail': 'Stolos not installed'}
+    problems = []
+    kernel = h / '.agents' / 'AGENTS.md'
+    if not kernel.is_file() or 'Every session' not in kernel.read_text(encoding='utf-8', errors='replace'):
+        problems.append('~/.agents/AGENTS.md is missing the core rules')
+    mcp_file = h / '.agents' / 'mcp.json'
+    oc_cfg = ''.join(
+        (h / '.config' / 'opencode' / name).read_text(encoding='utf-8', errors='replace')
+        for name in ('opencode.json', 'opencode.jsonc')
+        if (h / '.config' / 'opencode' / name).is_file()
+    )
+    mcp_ok = str(PLUGIN / 'harness.py') in oc_cfg
+    if not mcp_ok and mcp_file.is_file():
+        try:
+            entry = (json.loads(mcp_file.read_text(encoding='utf-8')).get('mcpServers') or {}).get('fleet') or {}
+            args = [str(a) for a in entry.get('args', [])] if isinstance(entry, dict) else []
+            mcp_ok = any(Path(a).name == 'harness.py' for a in args)
+        except (ValueError, AttributeError):
+            mcp_ok = False
+    if not mcp_ok:
+        problems.append('the fleet MCP server is not configured in ~/.agents/mcp.json or opencode.json')
+    return {'app': 'stolos', 'ok': not problems,
+            'detail': '; '.join(problems) or 'shared rules + skills + fleet MCP wired for Stolos'}

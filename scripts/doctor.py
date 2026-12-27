@@ -99,7 +99,9 @@ def main(argv=None) -> int:
         'harness_runtime/mcp_server.py',
         'harness_runtime/maintenance.py',
         'scripts/install.py',
+        'scripts/install_stolos.py',
         'scripts/status.py',
+        'scripts/status_checks.py',
         'scripts/env_audit.py',
         'scripts/swarm_upstream.py',
         'scripts/research-reviewer.py',
@@ -129,7 +131,7 @@ def main(argv=None) -> int:
     for host in ('claude', 'codex', 'agy', 'opencode'):
         print(host + ':', 'available' if shutil.which(host) else 'not found')
     # Optional tools some skill checks call. Missing ones are reported, never a failure.
-    for tool in ('node', 'npx', 'gh', 'gh-hygiene', 'gitleaks', 'actionlint', 'graphify', 'harness-radar'):
+    for tool in ('node', 'npx', 'gh', 'gh-hygiene', 'gitleaks', 'actionlint', 'graphify', 'harness-radar', 'fleet-ide'):
         print('optional ' + tool + ':', 'available' if shutil.which(tool) else 'not found (report that gate as not run)')
     packs = Path(os.environ.get('HARNESS_PACKS') or Path.home() / '.skill-library')
     print('optional packs:', 'available' if packs.is_dir() else 'not found (report pack gates as not run)')

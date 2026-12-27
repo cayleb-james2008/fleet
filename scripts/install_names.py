@@ -10,7 +10,7 @@ MARKET = 'fleet-local'
 PLUGIN_ID = f'{NAME}@{MARKET}'
 LEGACY_IDS = ('pharos@unified-harness-local', 'unified-agent-harness@unified-harness-local')
 LEGACY_AGY_PLUGINS = ('pharos', 'unified-agent-harness')
-APPS = ('claude', 'codex', 'antigravity', 'opencode', 'freebuff')
+APPS = ('claude', 'codex', 'antigravity', 'opencode', 'freebuff', 'stolos')
 REPLACED_SKILLS = ('100x', 'codeguard', 'cold-scale-security-audit', 'github-hygiene', 'harness-squared',
                    'house-frontend', 'hyper-rsi-engine', 'omni-loop', 'pharos', 'sota-radar',
                    'swarm-ship-protocol', 'ultra-design', 'ultra-loop')
