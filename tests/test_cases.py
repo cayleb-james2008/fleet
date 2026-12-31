@@ -53,6 +53,7 @@ class Case(Home):
         d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1 id="headline">two</h1>')
         (job / 'check.py').write_text("import re\nt = open('page.html').read()\nassert re.search(r'id=\"headline\">two', t)\n")
         code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('headline', said); self.assertIn('another good fix', said)
+        (d / 'page.html').write_text('<h1></h1><script>title(1 + 1)</script>'); (job / 'check.py').write_text("t = open('page.html').read()\nassert 'title(1 + 1)' in t\n"); self.assertIn('title(1 + 1)', quiet(case.main, ['check', job.name])[1])  # its own code
         (job / 'check.py').write_text("# the headline\nt = open('page.html').read()\nassert 'two' in t, 'the headline is not two'\n"); self.assertEqual(case.own_names(job, json.loads((job / 'job.json').read_text())), [])
 
     @unittest.skipUnless(shutil.which('bwrap'), 'needs bubblewrap')

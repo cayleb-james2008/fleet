@@ -16,8 +16,8 @@ Exit 0 only when that is no longer true of the result AND the request is done. T
 it, read the reply), not names of functions or files the request does not give: any sound solution must pass. It runs again months from
 now: work dates out from today."""
 import sys; sys.path.insert(0, '/tmp/check'); from see import *
-# need(condition, 'what is wrong')   sh('command').stdout   REPLY: the last message to the user   HOME / 'Work/...': the result
-# with page(serve(folder) + 'index.html', 1700, 1390) as p: ...; shot(p, 'a.png')
+{where}# need(condition, 'what is wrong')   sh('command').stdout   REPLY: the last message to the user
+# with page(serve(WORK) + 'index.html', 1700, 1390) as p: text = p.inner_text('body'); shot(p, 'a.png')    # a page: open it, read what it shows
 # ask('a yes/no question only eyes or a reader can answer', 'yes', images=['a.png'] or text=REPLY)
 fail('this check is not written yet')
 '''
@@ -49,7 +49,7 @@ def new(said, back, kind):
         repos.append({'path': short(repo), 'start': start, 'bad': bad})
     if c.get('got'): (d / 'bad').mkdir(); (d / 'bad/reply.txt').write_text(c['got'])
     spec = {'ask': a['text'], 'complaint': c['text'], 'kind': kind, 'cwd': short(a['cwd']), 'asof': day(a['t']), 'minutes': 12, 'repos': repos}
-    (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n'); (d / 'check.py').write_text(CHECK.format(said=json.dumps(c['text'][:400], ensure_ascii=False)))
+    (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n'); (d / 'check.py').write_text(CHECK.format(said=json.dumps(c['text'][:400], ensure_ascii=False), where=f"WORK = HOME / {repos[0]['path'].removeprefix('~/')!r}  # the result\n" if repos else "# HOME / 'Work/...': the result\n"))
     print(f"Saved in {short(d)}\nThe request it replays: {a['text'][:300]!r}")
     for r in repos: print(f"{r['path']}: at the request {r['start'][:9]}, what they got {r['bad'][:9]}")
     if c.get('got'): print(f'The reply they got: {short(d)}/bad/reply.txt. Is the reply itself what was wrong, put the one you will send now in {short(d)}/good/reply.txt')
@@ -79,9 +79,11 @@ def own_names(d, spec):
     """Names in the check that only this one fix has (an id, a class, a function): another sound fix would not have them."""
     added = '\n'.join(git(Path(r['path']).expanduser(), 'diff', '-U0', r['start'] or r['bad'], r['good']).stdout for r in spec['repos'] if r.get('good')); before = ' '.join([spec['ask'], spec['complaint']])
     new = {w for m in re.findall(r'''(?m)^\+.*?$''', added) for x in re.findall(r'''(?:\b(?:id|class|className|name)|data-[\w-]+)=["'{`]+([\w -]+)|\b(?:def|function|const|let|var)\s+(\w+)|getElementById\(["'](\w+)''', m) for part in x for w in part.split() if len(w) > 3}
-    had = lambda w: re.search(rf'(?i)\b{re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qwF', w, r['start'] or r['bad']).returncode == 0 for r in spec['repos'])
-    code = re.sub(r'(?m)^\s*#.*$|^"""[\s\S]*?"""', '', (d / 'check.py').read_text()); quoted = ' '.join(a or b for a, b in re.findall(r'''"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)\'''', code))
-    return sorted(w for w in new if re.search(rf'(?:id|class|name|data-[\w-]+)=\W*{re.escape(w)}\b|[#.]{re.escape(w)}\b|\b{re.escape(w)}\(', quoted) and not had(w))
+    had = lambda w: re.search(rf'(?i){re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qF', w, r['start'] or r['bad']).returncode == 0 for r in spec['repos'])
+    code = re.sub(r'(?m)^\s*#.*$|^"""[\s\S]*?"""', '', (d / 'check.py').read_text()); quoted = [a or b for a, b in re.findall(r'''"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)\'''', code)]
+    names = {w for w in new if re.search(rf'(?:id|class|name|data-[\w-]+)=\W*{re.escape(w)}\b|[#.]{re.escape(w)}\b|\b{re.escape(w)}\(', ' '.join(quoted))}
+    lines = {q for q in quoted if len(q) > 5 and re.search(r'[\s(){}=;$<>]', q.strip()) and q in added}  # its code or its wording, word for word
+    return sorted(w for w in names | lines if not had(w))
 
 
 def check(name):
@@ -92,7 +94,7 @@ def check(name):
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
     if spec['repos'] and all(r['good'] == r['bad'] for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
     if own := own_names(d, spec):
-        print(f"Not a test yet: check.py looks for {', '.join(own[:6])}, names only this fix has; another good fix would fail. Test what they would see: the words and numbers on the page, a click, a picture (ask), the output."); return 1
+        print(f"Not a test yet: check.py looks for {', '.join(map(repr, own[:6]))}, which only this fix has; another good fix would fail. Use the result as they would and look at what comes out: open the page and read the number, click it, run the program, or let a picture be judged (ask)."); return 1
     from .proof import run
     res = run.vet(d, state_dir() / 'proof' / 'vet'); right = all(': right' in x for x in res); spec['checked'] = right
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
