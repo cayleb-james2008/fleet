@@ -45,13 +45,21 @@ def room(run, homes, cwd, argv, config=None, agy=True, net=True, ro=(), binds=()
     return ['pasta', '--config-net', '--no-map-gw', '-t', 'none', '-u', 'none', '-T', 'none', '-U', 'none', '--dns-forward', '169.254.1.1', '--quiet', '--', *b, *argv]  # the internet, no loopback of the host
 
 
+def end(run):
+    """Stop whatever still works in this run's room: a command of a Claude run outlives Claude. Only our own room names this folder."""
+    for p in Path('/proc').glob('[0-9]*'):
+        try:
+            if f'{run}/'.encode() in (p / 'cmdline').read_bytes() and int(p.name) != os.getpid(): os.kill(int(p.name), signal.SIGKILL)
+        except OSError: pass
+
+
 def go(cmd, out, err, timeout, given=None):
     """(exit code or 'timeout', seconds)"""
     t = time.monotonic()
     with open(out, 'w') as o, open(err, 'w') as e:
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE if given else subprocess.DEVNULL, stdout=o, stderr=e, start_new_session=True)
         try: p.communicate(given.encode() if given else None, timeout); code = p.returncode
-        except subprocess.TimeoutExpired: code = 'timeout'; os.killpg(p.pid, signal.SIGKILL); p.wait(30)
+        except subprocess.TimeoutExpired: code = 'timeout'; os.killpg(p.pid, signal.SIGKILL); p.wait(30); end(Path(out).resolve().parent); time.sleep(1)
     return code, round(time.monotonic() - t, 1)
 
 
