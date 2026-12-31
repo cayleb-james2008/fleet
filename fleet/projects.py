@@ -26,7 +26,8 @@ def names(path):
     parts = path.stem.split('-')
     if len(parts) > 3: out.add(''.join(w[:1] for w in parts))
     weight = (.35 if get('kind') == 'tool' else 1) * (.7 if get('status') in ASLEEP else 1)
-    return {k for k in map(flat, out) if len(k) > 2 and k not in GENERIC}, weight
+    said = (re.sub(r'^(?:the|my|our|a|an) (?=\S+ )', '', k) for k in map(flat, out))  # "the egg game" is also "my egg game"
+    return {k for k in said if len(k) > 2 and k not in GENERIC}, weight
 
 
 def find_projects(vault, text, cwd=None, most=2):

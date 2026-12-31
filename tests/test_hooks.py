@@ -17,6 +17,12 @@ class Prompt(Home):
         self.assertEqual(names('use the bench to finish the egg game')[0], 'shop-game')
         self.assertEqual(names('the bench is slow'), ['workbench']); self.assertEqual(names('fix it', '/home/u/code/shop-game'), ['shop-game']); self.assertEqual(names('fix it', '/home/u/elsewhere'), [])
 
+    def test_a_word_added_to_a_nickname_still_finds_the_project(self):
+        (self.vault / 'projects/lantern-quest.md').write_text('---\naka: the lantern game\n---\n# Lantern quest\n')
+        find = self.use('projects').find_projects; names = lambda t: [p.stem for p in find(self.vault, t)]
+        self.assertEqual(names('overhaul the whole lantern game'), ['lantern-quest']); self.assertEqual(names('my lantern game is slow'), ['lantern-quest'])
+        self.assertEqual(names('a hatchery of my own'), [])  # one word after "the" stays said with it
+
     def test_a_command_or_a_list_of_everything_names_no_project(self):
         find = self.use('projects').find_projects; names = lambda t: [p.stem for p in find(self.vault, t)]
         self.assertEqual(names('Load the `workbench` skill and follow it. Arguments: the egg game is slow'), ['shop-game'])  # what an app makes of /workbench
@@ -38,6 +44,13 @@ class Prompt(Home):
         chat.write_text('\n'.join(map(json.dumps, [ask('make it'), {'type': 'PLANNER_RESPONSE', 'content': '', 'tool_calls': [{'name': 'write_file', 'args': {'Path': '/a'}}]}, {'type': 'PLANNER_RESPONSE', 'content': 'Made it.'}, {'type': 'CHECKPOINT', 'step_index': 7}, ask('no')])))
         now, before, cut = turns(chat); self.assertEqual((now.ask, now.did, now.reply, cut), ('no', [], '', '7')); self.assertEqual((before.ask, before.did, before.reply), ('make it', [('write_file', {'Path': '/a'})], 'Made it.'))
         self.assertEqual(turns(self.home / 'nowhere')[0].ask, '')
+
+    def test_coming_back_on_a_done_is_told_how_it_becomes_a_test(self):
+        ask = lambda text, got: self.hook('prompt', 'opencode', {'sessionID': 's', 'prompt': text, 'got': got, 'cwd': str(self.home)}).get('say', '')
+        self.assertIn('fleet case', ask('no bro, its still blank', 'Fixed. The page now shows your balance.'))
+        self.assertEqual(ask('nice, and a map of the farm', 'Fixed. The page now shows your balance.'), '')
+        self.assertEqual(ask('no, the blue one', 'Which of the two do you mean?'), '')
+        self.assertEqual(self.hook('prompt', 'opencode', {'sessionID': 's', 'prompt': 'still blank', 'got': 'Fixed.', 'helper': True, 'cwd': str(self.home)}).get('say', ''), '')
 
     def test_broken_input_never_breaks_a_chat(self):
         for bad in ('', 'not json', '[]', '{"prompt": 5}'):

@@ -28,7 +28,7 @@ def prompt(p, text, last=Turn()):
     chat = who(p); f = seen_file(chat); old = read_json(f, {}); n, keys, places = context.note(text, where(p), old.get('seen', []))
     if not p.get('helper'): words.keep(chat, text, where(p), [*places, *words.touched(last.did)], last.reply)
     write(f, json.dumps({**old, 'seen': old.get('seen', []) + keys}))
-    return n
+    return '\n\n'.join(filter(None, [n, '' if p.get('helper') else context.came_back(text, last.reply)]))
 
 
 def said(rows):
