@@ -21,6 +21,12 @@ class Runs(Home):
         run = self.use('proof.run'); jobs = [self.home / 'cases/a', self.home / 'cases/b']; run.attempt = lambda job, arm, n, *rest: 1 / 0 if job.name == 'a' else {'job': 'b', 'arm': arm, 'n': n, 'pass': True, 'why': ''}
         got = run.play(jobs, ['plain'], 3, 'm', self.home, self.home, workers=2, quiet=True); self.assertEqual(sum('error' in r for r in got), 3); self.assertEqual(sum(bool(r.get('pass')) for r in got), 3)
 
+    def test_a_run_that_was_killed_is_played_again_and_never_a_miss(self):
+        run = self.use('proof.run'); job = self.home / 'cases/a'; job.mkdir(parents=True); (job / 'job.json').write_text('{"ask": "hi"}'); run.setup = lambda *a: None; seen = []
+        run.agy = lambda *a: (137 if not seen else 0, 1.0, {'reply': 'half', 'tools': 1, 'steps': 1, 'in': 0, 'out': 0, 'cached': 0, 'names': {}}); run.check = lambda *a: seen.append(1) or (True, 'ok')
+        play = lambda: run.attempt(job, 'plain', 0, 'm', self.home / 'out', self.home / 'arms'); self.assertIn('killed', play()['error']); self.assertFalse(seen); self.assertFalse(list((self.home / 'out').glob('*/*/*/result.json')))
+        seen.append(1); self.assertTrue(play()['pass'])
+
     def test_the_table_counts_sealed_cases_only_in_total(self):
         import contextlib, io
         run = self.use('proof.run'); base = {'arm': 'plain', 'n': 0, 'seconds': 9, 'in': 10, 'out': 1, 'cached': 0, 'why': ''}

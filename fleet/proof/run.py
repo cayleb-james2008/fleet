@@ -86,6 +86,7 @@ def attempt(job, arm, n, model, out, folder):
         if stats['reply'] or stats['tools'] or code == 'timeout': break
         time.sleep(20 * (again + 1))
     else: return {**who, 'error': 'the model did not answer: ' + read(run / 'stderr.txt')[-300:]}
+    if code in (137, -9): return {**who, 'error': 'killed from outside, most likely out of memory: play fewer at once; the same command plays it again'}
     (run / 'reply.txt').write_text(stats.pop('reply')); ok, why = check(job, run, homes, spec, seconds)
     r = {**who, 'kind': spec.get('kind', ''), 'pass': bool(ok), 'why': why, 'exit': code, 'seconds': seconds, **stats, **({'error': 'judge: ' + why} if ok is None else {})}
     (run / 'result.json').write_text(json.dumps(r)); room.clear(run / 'wk')
