@@ -52,7 +52,8 @@ class Case(Home):
         ask('and make it red'); wait(2); self.assertEqual(self.git(d, 'show', self.use('words').load(self.state / 'words/c.jsonl')[-1]['at'][str(d)] + ':page.html'), '<h1>two</h1>')
 
     def test_an_unfixed_case_is_no_test(self):
-        self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('fix it first', said)
+        d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); time.sleep(1.1); code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('fix it first', said)
+        self.git(d, 'commit', '-qam', 'the same files, only committed'); self.assertIn('fix it first', quiet(case.main, ['check', job.name])[1])
 
     def test_a_check_for_names_only_this_fix_has_is_no_test(self):
         d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1 id="headline">two</h1>')

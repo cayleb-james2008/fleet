@@ -107,7 +107,7 @@ def check(name, wait=75):
     for r in spec['repos'] if wait else ():  # later on, the project has moved
         r['good'] = words.snapshot(Path(r['path']).expanduser()); pin(Path(r['path']).expanduser(), name, 'good', r['good'])
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
-    if spec['repos'] and all(r['good'] == r['bad'] for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
+    if spec['repos'] and all(words.files(r['path'], r['good']) == words.files(r['path'], r['bad']) for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
     if own := own_names(d, spec):
         print(f"Not a test yet: check.py looks for {', '.join(map(repr, own[:6]))}, which only this fix has; another good fix would fail. Use the result as they would and look at what comes out: open the page and read the number, click it, run the program, or let a picture be judged (ask)."); return 1
     from .proof import run

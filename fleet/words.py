@@ -34,6 +34,11 @@ def snapshot(repo):
         except (OSError, subprocess.SubprocessError): return ''
 
 
+def files(repo, commit):
+    """What a snapshot holds, whenever it was taken: two of the same files are the same."""
+    return subprocess.run(['git', '-C', str(Path(repo).expanduser()), 'rev-parse', commit + '^{tree}'], capture_output=True, text=True, timeout=60).stdout.strip() or commit
+
+
 def repo_of(path):
     path = Path(path).expanduser()
     return next((q for q in (path, *path.parents) if (q / '.git').exists() and q != HOME), None)
