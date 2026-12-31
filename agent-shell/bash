@@ -15,6 +15,9 @@ box_ok() {
   command -v systemd-run >/dev/null 2>&1
 }
 
+# An app started from a menu may not have the folder that `fleet` is in; its agents call it by name.
+[[ ":$PATH:" == *":$HOME/.local/bin:"* ]] || export PATH="${PATH:+$PATH:}$HOME/.local/bin"
+
 # Only "bash -c <command>" is boxed; an interactive terminal stays a plain shell.
 if [[ "${1:-}" == -*c* && $# -ge 2 ]] && box_ok; then
   export FLEET_BOX=1

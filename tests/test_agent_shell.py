@@ -42,6 +42,13 @@ class Handover(Home):
         text = Path(shell).read_text(); self.assertIn('--slice=agents.slice', text); self.assertNotIn('--expand-environment=no', text); self.assertTrue(os.access(shell, os.X_OK))
 
 
+class Search(Home):
+    def test_the_fleet_command_is_found_from_an_app_that_lacks_its_folder(self):
+        def path(given): return subprocess.run([SHELL, '-c', 'echo "$PATH"'], capture_output=True, text=True, timeout=30, env={'HOME': str(self.home), 'PATH': given, 'FLEET_BOX_OFF': '1'}).stdout.strip()
+        ours = f'{self.home}/.local/bin'
+        self.assertEqual(path('/usr/bin:/bin'), f'/usr/bin:/bin:{ours}'); self.assertEqual(path(f'{ours}:/usr/bin'), f'{ours}:/usr/bin')
+
+
 @unittest.skipUnless(USER_SESSION, 'needs a systemd user session')
 class Boxed(unittest.TestCase):
     def test_the_box_changes_nothing_about_what_a_command_does(self):
