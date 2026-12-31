@@ -43,7 +43,9 @@ def new(said, back, kind):
     while (root() / name).exists(): name, n = f'{base}-{n}', n + 1
     d = root() / name; d.mkdir(parents=True, mode=0o700); repos = []
     for repo in dict.fromkeys([*a['at'], *c['at']]):  # one the agent found by itself is known from their second message on
-        start = a['at'].get(repo) or words.head_at(repo, a['t']); bad = c['at'].get(repo) or words.snapshot(repo); pin(repo, name, 'start', start); pin(repo, name, 'bad', bad)
+        start = a['at'].get(repo) or words.head_at(repo, a['t']); bad = c['at'].get(repo) or words.snapshot(repo)
+        if not bad: continue  # a folder with .git but no history holds nothing to go back to
+        pin(repo, name, 'start', start); pin(repo, name, 'bad', bad)
         repos.append({'path': short(repo), 'start': start, 'bad': bad})
     if c.get('got'): (d / 'bad').mkdir(); (d / 'bad/reply.txt').write_text(c['got'])
     spec = {'ask': a['text'], 'complaint': c['text'], 'kind': kind, 'cwd': short(a['cwd']), 'asof': day(a['t']), 'minutes': 12, 'repos': repos}
@@ -73,6 +75,15 @@ def lay(job, tag):
     return out / 'home'
 
 
+def own_names(d, spec):
+    """Names in the check that only this one fix has (an id, a class, a function): another sound fix would not have them."""
+    added = '\n'.join(git(Path(r['path']).expanduser(), 'diff', '-U0', r['start'] or r['bad'], r['good']).stdout for r in spec['repos'] if r.get('good')); before = ' '.join([spec['ask'], spec['complaint']])
+    new = {w for m in re.findall(r'''(?m)^\+.*?$''', added) for x in re.findall(r'''(?:\b(?:id|class|className|name)|data-[\w-]+)=["'{`]+([\w -]+)|\b(?:def|function|const|let|var)\s+(\w+)|getElementById\(["'](\w+)''', m) for part in x for w in part.split() if len(w) > 3}
+    had = lambda w: re.search(rf'(?i)\b{re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qwF', w, r['start'] or r['bad']).returncode == 0 for r in spec['repos'])
+    code = re.sub(r'(?m)^\s*#.*$|^"""[\s\S]*?"""', '', (d / 'check.py').read_text()); quoted = ' '.join(a or b for a, b in re.findall(r'''"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)\'''', code))
+    return sorted(w for w in new if re.search(rf'(?:id|class|name|data-[\w-]+)=\W*{re.escape(w)}\b|[#.]{re.escape(w)}\b|\b{re.escape(w)}\(', quoted) and not had(w))
+
+
 def check(name):
     d = root() / name; spec = read_json(d / 'job.json')
     if not spec: raise SystemExit(f'No case {name}. `fleet case list` shows them.')
@@ -80,6 +91,8 @@ def check(name):
         r['good'] = words.snapshot(Path(r['path']).expanduser()); pin(Path(r['path']).expanduser(), name, 'good', r['good'])
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
     if spec['repos'] and all(r['good'] == r['bad'] for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
+    if own := own_names(d, spec):
+        print(f"Not a test yet: check.py looks for {', '.join(own[:6])}, names only this fix has; another good fix would fail. Test what they would see: the words and numbers on the page, a click, a picture (ask), the output."); return 1
     from .proof import run
     res = run.vet(d, state_dir() / 'proof' / 'vet'); right = all(': right' in x for x in res); spec['checked'] = right
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')

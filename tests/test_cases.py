@@ -49,6 +49,12 @@ class Case(Home):
     def test_an_unfixed_case_is_no_test(self):
         self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('fix it first', said)
 
+    def test_a_check_for_names_only_this_fix_has_is_no_test(self):
+        d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1 id="headline">two</h1>')
+        (job / 'check.py').write_text("import re\nt = open('page.html').read()\nassert re.search(r'id=\"headline\">two', t)\n")
+        code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('headline', said); self.assertIn('another good fix', said)
+        (job / 'check.py').write_text("# the headline\nt = open('page.html').read()\nassert 'two' in t, 'the headline is not two'\n"); self.assertEqual(case.own_names(job, json.loads((job / 'job.json').read_text())), [])
+
     @unittest.skipUnless(shutil.which('bwrap'), 'needs bubblewrap')
     def test_it_is_a_test_only_when_the_check_tells_good_from_bad(self):
         d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1>two</h1>')
