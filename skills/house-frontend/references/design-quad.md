@@ -10,7 +10,7 @@ Default craft contract for all frontends:
 - **Emil Kowalski (22-Pack)** (`<packs>/packs/frontend-extra/emil-skills`, `emil-design-eng`): never animate 100+/day shortcuts; custom `ease-out` <300ms (never `ease-in`); compositor `transform`/`opacity` only; `:active { scale: 0.97 }`; popovers scale from `var(--transform-origin)` (`scale(0.95)`); centered modals; `shrink-0` avatars; `-0.02em` headings; `65ch` prose; `Intl.PluralRules`.
 - **Better Interface (`jakubkrehel/skills`, MIT)**: 3-stage polish sequence (direction via Impeccable -> cross-discipline review in order `accessibility -> layout -> writing -> typography -> color -> UI -> motion` -> motion craft via Emil); auto-HIGH escalation triggers (unlabeled control, missing focus indicator, pointer-only path, ignored `prefers-reduced-motion`, clipping at 320px/200% zoom, failing contrast, color-only or motion-only state, unconfirmed destructive action, unreachable truncated text, dead-end error with no recovery); cheapest-fix ladder: `Delete -> Platform native -> Reuse token -> Correct value -> Add`; report one systemic root cause per row.
 - **Unslop (`detect.js`)**: `0 findings` (`focus-removed`, `clickable-div`, `sparkle-icon`, `status-dot`, `decorative-pulse`, `reduced-motion`, `img-no-alt`) + light/dark visual check.
-- **Owner Rules**: Geist/Mono (`overused-font` exempted); Settings-only theme switch (`#67`); zero `"Rune"` (`#155`); zero `"RHL"` publicly; keep `open-ro` assets/IP.
+- **Owner Rules**: Geist/Mono (`overused-font` exempted); Settings-only theme switch (`#67`); zero `"Rune"` (`#155`); keep `open-ro` assets/IP.
 
 ## Component & Animation Stack (Core + 2026 OSS)
 

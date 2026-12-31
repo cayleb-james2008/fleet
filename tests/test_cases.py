@@ -31,6 +31,11 @@ class Case(Home):
         page = lambda tag: (case.lay(job, tag) / 'code/shop-game/page.html').read_text()
         self.assertEqual((page('start'), page('bad')), ('<h1>one</h1>', '<h1>three</h1>')); self.assertIn('NO CHECK YET', quiet(case.main, [])[1])
 
+    def test_words_that_also_fit_the_first_request_find_where_they_came_back(self):
+        d = self.chat(); words = self.use('words'); words.add('p', {'t': 3000, 'text': 'the price is cut off on the shop page', 'cwd': str(d)}); words.add('p', {'t': 4000, 'text': "it's broken, the price is still cut off", 'cwd': str(d)})
+        case = self.use('case'); quiet(case.main, ['price', 'is', 'cut', 'off']); spec = json.loads((next(case.root().iterdir()) / 'job.json').read_text())
+        self.assertEqual((spec['ask'], spec['complaint']), ('the price is cut off on the shop page', "it's broken, the price is still cut off"))
+
     def test_a_follow_up_that_names_nothing_still_keeps_what_they_got(self):
         """'no, the other one' says no project: the agent's own steps do, and the reply is kept too."""
         d = self.repo(); chat = self.home / 'chat.jsonl'; page = d / 'page.html'

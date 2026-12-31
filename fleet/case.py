@@ -37,7 +37,10 @@ def pin(repo, case, tag, commit):
 def new(said, back, kind):
     got = words.find(said)
     if not got: raise SystemExit('No message of theirs holds these words. Give a few of them exactly as typed.')
-    rows, i = got; asks = [k for k in range(i) if len(rows[k]['text']) > 15]
+    rows, i = got
+    if not i:  # words quoted from memory can be in the first request too ("price is cut off" / "price is still cut off"): then the later message that has them all
+        has = lambda t: set(re.findall(r'\w+', t.lower())); i = next((k for k in range(len(rows) - 1, 0, -1) if has(said) <= has(rows[k]['text'])), 0)
+    asks = [k for k in range(i) if len(rows[k]['text']) > 15]
     if len(asks) < back: raise SystemExit('There is no earlier request in this chat to replay.')
     a, c = rows[asks[-back]], rows[i]; base = f"{day(c['t'])}-{slug(c['text'])}"; name, n = base, 2
     while (root() / name).exists(): name, n = f'{base}-{n}', n + 1
