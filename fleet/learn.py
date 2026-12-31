@@ -7,7 +7,7 @@ Nothing is dropped for being old. A full page is made shorter by saying two line
 import argparse, re
 from .store import read, short, vault_root, write
 
-PAGE, LINE = 2400, 320
+PAGE, LINE = 2700, 320
 
 
 def pages(): return sorted((vault_root() / 'rules').glob('*.md'))

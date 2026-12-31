@@ -80,7 +80,7 @@ class Learn(Home):
         learn = self.use('learn'); page = self.vault / 'rules/screens.md'; add = lambda line: quiet(learn.main, ['--topic', 'screens', line])[0]
         self.assertEqual(add('A chart without data says since when.'), 0); self.assertIn('since when', page.read_text())
         self.assertEqual(add('The chart without data says since when!'), 1)
-        page.write_text(page.read_text() + ''.join(f'- line {n} {"x" * 200}\n' for n in range(11))); before = page.read_text()
+        page.write_text(page.read_text() + ''.join(f'- line {n} {"x" * 200}\n' for n in range(learn.PAGE // 210))); before = page.read_text()
         self.assertEqual(add('Something else entirely worth knowing.'), 1); self.assertEqual(page.read_text(), before)
         self.assertEqual(quiet(learn.main, ['--topic', 'nowhere', 'x'])[0], 1)
 
