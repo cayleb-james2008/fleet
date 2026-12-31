@@ -13,10 +13,14 @@ FINE = '''<!doctype html><meta charset=utf-8><body style="font:16px sans-serif;m
 class Look(Home):
     def test_it_lists_what_is_broken(self):
         page = self.home / 'a.html'; page.write_text(BROKEN); made, faults = self.use('look').look(str(page), '800x600', self.home / 'a.png', .3); said = '\n'.join(faults); self.assertTrue(made[0].stat().st_size > 1000)
-        for fault in ('script error', 'did not load', 'says only "—"', 'Balance', 'text cut off', 'two texts lie on each other', 'wider than the screen', 'a picture does not load', 'a link that leads nowhere', 'garbled letters', 'an almost empty box'): self.assertIn(fault, said)
+        for fault in ('script error', '404 from', 'says only "—"', 'Balance', 'text cut off', 'two texts lie on each other', 'wider than the screen', 'a picture does not load', 'a link that leads nowhere', 'garbled letters', 'an almost empty box'): self.assertIn(fault, said)
 
     def test_a_sound_page_has_no_faults_and_two_pictures_when_it_is_long(self):
         page = self.home / 'b.html'; page.write_text(FINE); made, faults = self.use('look').look(str(page), '390x844', self.home / 'b.png', .3); self.assertEqual(faults, []); self.assertEqual([f.name for f in made], ['b.png', 'b-whole.png'])
+
+    def test_a_file_that_loads_its_own_data_works(self):
+        shop = self.home / 'my shop'; shop.mkdir(); (shop / 'n.json').write_text('[7]'); page = shop / 'index.html'; page.write_text('<!doctype html><meta charset=utf-8><h1 id=n>—</h1><script>fetch("n.json").then(r=>r.json()).then(x=>{n.textContent=x[0]+" eggs"})</script>')
+        for where in (page, shop): made, faults = self.use('look').look(str(where), '390x844', self.home / 'd.png', .3); self.assertTrue(made); self.assertEqual(faults, [])
 
     def test_a_page_that_is_not_there_is_said(self): self.assertEqual(self.use('look').look('http://127.0.0.1:9/', '800x600', self.home / 'c.png', .1)[0], [])
 

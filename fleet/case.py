@@ -54,7 +54,8 @@ def new(said, back, kind):
     for r in repos: print(f"{r['path']}: at the request {r['start'][:9]}, what they got {r['bad'][:9]}")
     if c.get('got'): print(f'The reply they got: {short(d)}/bad/reply.txt. Is the reply itself what was wrong, put the one you will send now in {short(d)}/good/reply.txt')
     if not repos and not c.get('got'): print(f'No project folder was seen. Put what the work started from in {short(d)}/home/, what they got in {short(d)}/bad/home/ and the fixed one in good/home/.')
-    print(f'Next: fix what they said, write {short(d)}/check.py, then run: fleet case check {name}')
+    print(f"""Next: fix what they said. Then finish {short(d)}/check.py; it runs in a sealed copy of their home and has what it needs: page(serve(WORK) + 'index.html') opens a page,
+p.inner_text('body') reads it, shot(p, 'a.png') and ask('question', 'yes', images=['a.png']) are for what only eyes can tell, sh('command').stdout runs something, REPLY is your last message. Then: fleet case check {name}""")
 
 
 def lay(job, tag):

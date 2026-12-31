@@ -2,9 +2,11 @@
 
   fleet look PAGE [PAGE...] [--size 1700x1390] [--phone] [--wait 3] [--out FOLDER or FILE.png]
 Without --size it takes two: a desktop window (1700x1390) and a phone (390x844). A long page gets a second picture of all of it.
+PAGE is an address, a file or a folder; files are served for the moment, so a page that loads its own data works.
 The list is a start, not the look itself: open the pictures."""
-import argparse, base64, json, os, re, select, shutil, subprocess, sys, tempfile, time
+import argparse, base64, functools, http.server, json, os, re, select, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
+from urllib.parse import quote
 from .store import read
 
 FAULTS = read(Path(__file__).with_name('faults.js')); MOST = 14
@@ -73,9 +75,25 @@ def told(heard):
     return [x for x in dict.fromkeys(out) if 'favicon' not in x]
 
 
+class Files(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send_error(self, code, *a):
+        if self.path == '/favicon.ico': self.send_response(204); self.end_headers()
+        else: super().send_error(code, *a)
+
+
+def address(page):
+    """Something on this disk as a real address, for as long as this program runs."""
+    if re.match(r'\w+:', page): return page
+    f = Path(page).expanduser().resolve()
+    if not (f.is_dir() or f.suffix.lower() in ('.html', '.htm') and f.is_file()): return f.as_uri()
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Files, directory=str(f if f.is_dir() else f.parent))); threading.Thread(target=s.serve_forever, daemon=True).start()
+    return f'http://127.0.0.1:{s.server_port}/' + ('' if f.is_dir() else quote(f.name))
+
+
 def look(page, size, file, wait):
     """(pictures taken, what is broken)"""
-    url = page if re.match(r'\w+:', page) else Path(page).expanduser().resolve().as_uri(); wide, high = map(int, size.split('x')); made = []
+    url = address(page); wide, high = map(int, size.split('x')); made = []
     with tempfile.TemporaryDirectory(prefix='look-', ignore_cleanup_errors=True) as profile:
         c = Chrome(profile)
         try:
