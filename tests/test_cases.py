@@ -1,0 +1,70 @@
+"""A correction becomes a test; what was learned is filed; nothing is lost on the way."""
+import contextlib, io, json, shutil, time, unittest
+from base import Home
+
+PRIVATE = '.' + 'env'
+
+
+def quiet(f, *a):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out): code = f(*a)
+    return code, out.getvalue()
+
+
+class Case(Home):
+    def chat(self):
+        """They ask, the agent does something else, they come back."""
+        d = self.repo(); words = self.use('words'); (d / 'draft.txt').write_text('mine'); (d / PRIVATE).write_text('A=1')
+        words.add('s', {'t': 1000, 'text': 'make the title of the egg game page two', 'cwd': str(d)}); words.later('s', 1000, [str(d)])
+        (d / 'page.html').write_text('<h1>three</h1>')
+        words.add('s', {'t': 2000, 'text': 'bro it says three', 'cwd': str(d)}); words.later('s', 2000, [str(d)]); return d
+
+    def test_a_snapshot_changes_nothing_in_the_repo(self):
+        d = self.chat(); before = self.git(d, 'status', '--porcelain'), (d / '.git/index').read_bytes(); top = self.git(d, 'rev-parse', 'HEAD')
+        commit = self.use('words').snapshot(d)
+        self.assertEqual(before, (self.git(d, 'status', '--porcelain'), (d / '.git/index').read_bytes())); self.assertEqual(top, self.git(d, 'rev-parse', 'HEAD'))
+        self.assertEqual(self.git(d, 'show', f'{commit}:draft.txt'), 'mine'); self.assertNotIn(PRIVATE, self.git(d, 'ls-tree', '--name-only', commit))
+
+    def test_it_replays_from_where_they_asked(self):
+        self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); spec = json.loads((job / 'job.json').read_text())
+        self.assertEqual((spec['ask'], spec['complaint']), ('make the title of the egg game page two', 'bro it says three'))
+        page = lambda tag: (case.lay(job, tag) / 'code/shop-game/page.html').read_text()
+        self.assertEqual((page('start'), page('bad')), ('<h1>one</h1>', '<h1>three</h1>')); self.assertIn('NO CHECK YET', quiet(case.main, [])[1])
+
+    def test_a_follow_up_that_names_nothing_still_keeps_what_they_got(self):
+        """'no, the other one' says no project: the agent's own steps do, and the reply is kept too."""
+        d = self.repo(); chat = self.home / 'chat.jsonl'; page = d / 'page.html'
+        turn = lambda *rows: chat.write_text((chat.read_text() if chat.exists() else '') + ''.join(json.dumps(r) + '\n' for r in rows))
+        ask = lambda text: self.hook('prompt', 'claude', {'session_id': 'c', 'prompt': text, 'cwd': str(self.home), 'transcript_path': str(chat)})
+        wait = lambda n: [time.sleep(.05) for _ in range(200) if len([r for r in self.use('words').load(self.state / 'words/c.jsonl') if r['at']]) < n]
+        ask('make the title bigger please'); time.sleep(1.1)  # no project is named, and nothing was done yet
+        page.write_text('<h1>huge</h1>'); self.git(d, 'commit', '-qam', 'bigger')
+        turn({'type': 'user', 'message': {'content': 'make the title bigger please'}}, {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': f'cd {d} && sed -i s/one/huge/ page.html'}}]}},
+             {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'The title is huge now.'}]}})
+        ask('no bro, the other one'); wait(1); page.write_text('<h1>two</h1>')  # fixed before anybody saves the case
+        case = self.use('case'); said = quiet(case.main, ['no bro'])[1]; job = next(case.root().iterdir()); page_at = lambda tag: (case.lay(job, tag) / 'code/shop-game/page.html').read_text()
+        self.assertEqual((page_at('start'), page_at('bad')), ('<h1>one</h1>', '<h1>huge</h1>')); self.assertEqual((job / 'bad/reply.txt').read_text(), 'The title is huge now.'); self.assertIn('good/reply.txt', said)
+        ask('and make it red'); wait(2); self.assertEqual(self.git(d, 'show', self.use('words').load(self.state / 'words/c.jsonl')[-1]['at'][str(d)] + ':page.html'), '<h1>two</h1>')
+
+    def test_an_unfixed_case_is_no_test(self):
+        self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); code, said = quiet(case.main, ['check', job.name]); self.assertEqual(code, 1); self.assertIn('fix it first', said)
+
+    @unittest.skipUnless(shutil.which('bwrap'), 'needs bubblewrap')
+    def test_it_is_a_test_only_when_the_check_tells_good_from_bad(self):
+        d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1>two</h1>')
+        write = lambda line: (job / 'check.py').write_text(f"import sys; sys.path.insert(0, '/tmp/check'); from see import *\nt = (HOME / 'code/shop-game/page.html').read_text()\n{line}\n")
+        write("need('three' not in t, 'it says three')"); self.assertEqual(quiet(case.main, ['check', job.name])[0], 1)  # doing nothing passes too
+        write("need('two' in t, 'it does not say two')"); self.assertEqual(quiet(case.main, ['check', job.name])[0], 0)
+
+
+class Learn(Home):
+    def test_a_line_is_filed_once_and_a_full_page_loses_nothing(self):
+        learn = self.use('learn'); page = self.vault / 'rules/screens.md'; add = lambda line: quiet(learn.main, ['--topic', 'screens', line])[0]
+        self.assertEqual(add('A chart without data says since when.'), 0); self.assertIn('since when', page.read_text())
+        self.assertEqual(add('The chart without data says since when!'), 1)
+        page.write_text(page.read_text() + ''.join(f'- line {n} {"x" * 200}\n' for n in range(11))); before = page.read_text()
+        self.assertEqual(add('Something else entirely worth knowing.'), 1); self.assertEqual(page.read_text(), before)
+        self.assertEqual(quiet(learn.main, ['--topic', 'nowhere', 'x'])[0], 1)
+
+
+if __name__ == '__main__': unittest.main()

@@ -1,0 +1,98 @@
+"""fleet case: a correction from the user becomes a test, in the same chat.
+
+  fleet case "a few of their exact words" [--ask 2] [--kind look]
+        saves what they had asked, what they got and what they said about it, with their projects as they stood at both moments
+        (--ask 2: the request before the last one; kinds: look works misread missing overreach proof chore)
+  fleet case check NAME     after the fix: the check fails on what they got and on no work at all, and passes on the fix
+  fleet case list
+Cases stay on this computer. `fleet prove` replays them against the harness."""
+import argparse, json, re, shutil, subprocess, sys, time
+from pathlib import Path
+from . import words
+from .store import HOME, read_json, short, state_dir
+
+CHECK = '''"""They asked, got it, and said: {said}
+Exit 0 only when that is no longer true of the result AND the request is done. Test what they would see or do (run it, open it, click
+it, read the reply), not names of functions or files the request does not give: any sound solution must pass. It runs again months from
+now: work dates out from today."""
+import sys; sys.path.insert(0, '/tmp/check'); from see import *
+# need(condition, 'what is wrong')   sh('command').stdout   REPLY: the last message to the user   HOME / 'Work/...': the result
+# with page(serve(folder) + 'index.html', 1700, 1390) as p: ...; shot(p, 'a.png')
+# ask('a yes/no question only eyes or a reader can answer', 'yes', images=['a.png'] or text=REPLY)
+fail('this check is not written yet')
+'''
+
+
+def root(): return state_dir() / 'cases'
+def slug(text): return '-'.join(re.findall(r'[a-z0-9]+', text.lower())[:5])[:40] or 'case'
+def day(ms): return time.strftime('%Y-%m-%d', time.localtime(ms / 1000))
+def git(repo, *a): return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True)
+
+
+def pin(repo, case, tag, commit):
+    """A ref of our own keeps the snapshot from being cleaned up; a normal push never sends it."""
+    if commit: git(repo, 'update-ref', f'refs/fleet/{case}/{tag}', commit)
+
+
+def new(said, back, kind):
+    got = words.find(said)
+    if not got: raise SystemExit('No message of theirs holds these words. Give a few of them exactly as typed.')
+    rows, i = got; asks = [k for k in range(i) if len(rows[k]['text']) > 15]
+    if len(asks) < back: raise SystemExit('There is no earlier request in this chat to replay.')
+    a, c = rows[asks[-back]], rows[i]; base = f"{day(c['t'])}-{slug(c['text'])}"; name, n = base, 2
+    while (root() / name).exists(): name, n = f'{base}-{n}', n + 1
+    d = root() / name; d.mkdir(parents=True, mode=0o700); repos = []
+    for repo in dict.fromkeys([*a['at'], *c['at']]):  # one the agent found by itself is known from their second message on
+        start = a['at'].get(repo) or words.head_at(repo, a['t']); bad = c['at'].get(repo) or words.snapshot(repo); pin(repo, name, 'start', start); pin(repo, name, 'bad', bad)
+        repos.append({'path': short(repo), 'start': start, 'bad': bad})
+    if c.get('got'): (d / 'bad').mkdir(); (d / 'bad/reply.txt').write_text(c['got'])
+    spec = {'ask': a['text'], 'complaint': c['text'], 'kind': kind, 'cwd': short(a['cwd']), 'asof': day(a['t']), 'minutes': 12, 'repos': repos}
+    (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n'); (d / 'check.py').write_text(CHECK.format(said=json.dumps(c['text'][:400], ensure_ascii=False)))
+    print(f"Saved in {short(d)}\nThe request it replays: {a['text'][:300]!r}")
+    for r in repos: print(f"{r['path']}: at the request {r['start'][:9]}, what they got {r['bad'][:9]}")
+    if c.get('got'): print(f'The reply they got: {short(d)}/bad/reply.txt. Is the reply itself what was wrong, put the one you will send now in {short(d)}/good/reply.txt')
+    if not repos and not c.get('got'): print(f'No project folder was seen. Put what the work started from in {short(d)}/home/, what they got in {short(d)}/bad/home/ and the fixed one in good/home/.')
+    print(f'Next: fix what they said, write {short(d)}/check.py, then run: fleet case check {name}')
+
+
+def lay(job, tag):
+    """The home folder of a case at one moment (`start`, `bad`, `good`), rebuilt from the snapshots: only history up to then."""
+    spec = read_json(job / 'job.json'); out = job / f'.{tag}'; mark = json.dumps([r.get(tag) for r in spec.get('repos', [])])
+    if not spec.get('repos'): return None
+    if (out / '.of').exists() and (out / '.of').read_text() == mark: return out / 'home'
+    shutil.rmtree(out, ignore_errors=True)
+    for r in spec['repos']:
+        commit = r.get(tag) or r.get('start')
+        if not commit: continue
+        dst = out / 'home' / r['path'].removeprefix('~/').lstrip('/'); dst.mkdir(parents=True); src = Path(r['path']).expanduser()
+        git(dst, 'init', '-q', '-b', 'main'); done = git(dst, 'fetch', '-q', '--depth', '50', f'file://{src}', commit)
+        if done.returncode: git(src, 'config', '--get', 'uploadpack.allowAnySHA1InWant'); done = subprocess.run(['git', '-c', 'uploadpack.allowAnySHA1InWant=true', '-C', str(dst), 'fetch', '-q', '--depth', '50', '--upload-pack', 'git -c uploadpack.allowAnySHA1InWant=true upload-pack', f'file://{src}', commit], capture_output=True, text=True)
+        if done.returncode: raise SystemExit(f"cannot rebuild {r['path']}: {done.stderr[-300:]}")
+        git(dst, 'reset', '-q', '--hard', commit); (dst / '.git/FETCH_HEAD').unlink(missing_ok=True)
+    out.mkdir(exist_ok=True); (out / '.of').write_text(mark)
+    return out / 'home'
+
+
+def check(name):
+    d = root() / name; spec = read_json(d / 'job.json')
+    if not spec: raise SystemExit(f'No case {name}. `fleet case list` shows them.')
+    for r in spec['repos']:
+        r['good'] = words.snapshot(Path(r['path']).expanduser()); pin(Path(r['path']).expanduser(), name, 'good', r['good'])
+    (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
+    if spec['repos'] and all(r['good'] == r['bad'] for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
+    from .proof import run
+    res = run.vet(d, state_dir() / 'proof' / 'vet'); right = all(': right' in x for x in res); spec['checked'] = right
+    (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
+    print('\n'.join(res) + ('\nThis correction is a test now.' if right else '\nNot a test yet: mend check.py (or the good/bad result) and run this again.'))
+    return 0 if right else 1
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='fleet case', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('what', nargs='*'); p.add_argument('--ask', type=int, default=1); p.add_argument('--kind', default='works'); o = p.parse_args(argv)
+    if not o.what or o.what == ['list']:
+        for f in sorted(root().glob('*/job.json')):
+            j = read_json(f, {}); print(f"{f.parent.name}: {'test' if j.get('checked') else 'NO CHECK YET'} · {j.get('complaint', '')[:110]!r}")
+        return 0
+    if o.what[0] == 'check' and len(o.what) == 2: return check(o.what[1])
+    return new(' '.join(o.what), o.ask, o.kind)

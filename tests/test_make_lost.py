@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_case import FAKES, MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import feed, machines  # noqa: E402
-    from harness_runtime.make.store import Store  # noqa: E402
+    from maker import feed, machines  # noqa: E402
+    from maker.store import Store  # noqa: E402
 
 
 class LostTests(MakeCase):

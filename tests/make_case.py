@@ -13,15 +13,15 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'skills/media-production'))
 FAKES = ROOT / 'tests' / 'make_fakes'
-VM = ROOT / 'harness_runtime' / 'make' / 'vm'  # what runs on the machine itself
+VM = ROOT / 'skills/media-production/maker/vm'  # what runs on the machine itself
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, machines  # noqa: E402
-    from harness_runtime.make.colab import Colab  # noqa: E402
-    from harness_runtime.make.line import Line  # noqa: E402
-    from harness_runtime.make.store import Store  # noqa: E402
+    from maker import api, machines  # noqa: E402
+    from maker.colab import Colab  # noqa: E402
+    from maker.line import Line  # noqa: E402
+    from maker.store import Store  # noqa: E402
 PRETEND = {'type': 'picture', 'title': 'Pretend', 'license': 'MIT', 'engine': 'pretend', 'vram_gb': 20, 'inputs': [0, 3], 'files': 'any', 'beat_s': 0.2,
            'options': {'count': 1, 'seconds': 0.0, 'seed': 1, 'fast': False}}
 
@@ -103,8 +103,8 @@ class MakeCase(unittest.TestCase):
 
     def start_real_runner(self):
         """A process of its own, which a test can kill."""
-        code = ('import sys; sys.path[:0] = [%r]\nfrom pathlib import Path\nfrom harness_runtime.make import colab, machines\nmachines.VM = Path(%r)\ncolab.Colab.pause = 0.05\n'
-                'from harness_runtime.make.line import Line\nLine(%r, "pretend").run()') % (str(ROOT), str(self.base / 'vm'), str(self.root))
+        code = ('import sys; sys.path[:0] = [%r]\nfrom pathlib import Path\nfrom maker import colab, machines\nmachines.VM = Path(%r)\ncolab.Colab.pause = 0.05\n'
+                'from maker.line import Line\nLine(%r, "pretend").run()') % (str(ROOT / 'skills/media-production'), str(self.base / 'vm'), str(self.root))
         runner = subprocess.Popen([sys.executable, '-c', code], start_new_session=True)
         self.addCleanup(runner.wait)
         self.addCleanup(runner.kill)

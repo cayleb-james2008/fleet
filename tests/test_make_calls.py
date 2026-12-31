@@ -1,4 +1,4 @@
-"""How `fleet make` is asked for things: the agent tool over the real server, wrong calls, which model a job goes to, and the numbers."""
+"""How `fleet make` is asked for things: wrong calls, which model a job goes to, and the numbers."""
 import json
 import os
 import subprocess
@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_case import ROOT, MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, entries, measured  # noqa: E402
-    from harness_runtime.make.colab import Colab, ColabError, clean  # noqa: E402
-    from harness_runtime.make.store import Store, place  # noqa: E402
+    from maker import api, entries, measured  # noqa: E402
+    from maker.colab import Colab, ColabError, clean  # noqa: E402
+    from maker.store import Store, place  # noqa: E402
 
 
 class CallerTests(MakeCase):
@@ -24,41 +24,6 @@ class CallerTests(MakeCase):
                           ({'prompt': ' '}, 'needs a prompt')):
             with self.subTest(kw), self.assertRaisesRegex(ValueError, words):
                 self.submit(**kw)
-
-    def test_agent_tool_end_to_end_over_the_real_server(self):
-        code = ('import sys; sys.path[:0] = [%r]\nfrom pathlib import Path\nfrom harness_runtime.make import api, machines, tool\ntool.WAIT_S = 0.5\n'
-                'machines.VM = Path(%r)\nimport threading\nfrom harness_runtime.make.line import Line\nimport signal; signal.signal = lambda *a: None\n'
-                'api.start_runner = lambda root, model: threading.Thread(target=Line(root, model).run).start()\n'
-                'from harness_runtime.mcp_server import serve\nserve(Path(%r))') % (str(ROOT), str(self.base / 'vm'), str(self.root))
-        server = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                  env={**os.environ, 'HARNESS_RESEARCH_DISABLED': '1'})
-        self.addCleanup(server.stdout.close)
-        self.addCleanup(server.stdin.close)
-        self.addCleanup(server.kill)
-
-        def ask(number, args, name='make'):
-            server.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': number, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}) + '\n')
-            server.stdin.flush()
-
-        def answer():
-            doc = json.loads(server.stdout.readline())
-            return doc['id'], json.loads(doc['result']['content'][0]['text']) if not doc['result']['isError'] else doc['result']['content'][0]['text']
-        ask(1, {'type': 'picture', 'prompt': 'a fox', 'out': str(self.out), 'name': 'fox', 'options': {'seconds': 1.0}})
-        ask(2, {}, 'lessons_list')
-        self.assertEqual(answer()[0], 2, 'a waiting picture must not hold up other tools')
-        first = answer()[1]
-        self.assertIn(first['state'], ('waiting', 'running'))
-        self.assertIn(first['job'], first['next'])
-        for number in range(3, 60):
-            ask(number, {'job': first['job']})
-            said = answer()[1]
-            if said['state'] == 'done':
-                break
-        self.assertEqual(said['files'], [str(self.out / 'fox.txt')])
-        ask(99, {'type': 'picture', 'prompt': 'a fox', 'out': 'here'})
-        self.assertEqual(answer()[1], 'use full paths, not here')
-        ask(100, {})
-        self.assertIn('picture', answer()[1]['makes'])
 
     def test_the_owner_signs_in_at_a_terminal_and_a_stale_code_is_no_dead_end(self):
         import pty
@@ -70,8 +35,8 @@ class CallerTests(MakeCase):
         browser.chmod(0o755)
         ours, theirs = pty.openpty()
         self.addCleanup(os.close, ours)
-        child = subprocess.Popen([sys.executable, str(ROOT / 'harness.py'), '--state', str(self.root), 'make', 'signin'], stdin=theirs, stdout=theirs,
-                                 stderr=theirs, env={**os.environ, 'BROWSER': f'{browser} %s'}, start_new_session=True)
+        child = subprocess.Popen([sys.executable, str(ROOT / 'harness.py'), 'make', 'signin'], stdin=theirs, stdout=theirs,
+                                 stderr=theirs, env={**os.environ, 'HARNESS_HOME': str(self.root), 'BROWSER': f'{browser} %s'}, start_new_session=True)
         self.addCleanup(child.kill)
         os.close(theirs)
         said = ''

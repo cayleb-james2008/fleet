@@ -1,7 +1,6 @@
 {
   "name": "fleet",
-  "version": "3.4.0",
-  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode.",
-  "skills": "./skills/",
-  "mcpServers": "./.codex-plugin/mcp.json"
+  "version": "4.0.0",
+  "description": "Your agents know your rules, find your project, look at their work before \"done\", and learn from your corrections. For OpenCode, Antigravity, Claude Code and Codex.",
+  "skills": "./skills/"
 }

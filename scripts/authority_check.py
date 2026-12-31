@@ -51,10 +51,11 @@ TARGETS = [
 # Fleet's own code that injects text into sessions or decides keep-or-revert: new gate lines here need an origin too.
 FLEET = Path(__file__).resolve().parent.parent
 # owner(2026-12-12): "also cover 3 more of its own files. I'm fine with that." (stop_gate, evolve, install)
-CODE_GATES = [FLEET / "CORE.md", *sorted((FLEET / "scripts").glob("decisions_*.py")), FLEET / "scripts" / "ratchet.py",
-              FLEET / "scripts" / "stop_gate.py", FLEET / "scripts" / "evolve.py",
-              *sorted((FLEET / "scripts").glob("evolve_*.py")),  # evolve.py was split into these on 2026-12-24
-              *sorted((FLEET / "scripts").glob("install*.py"))]  # install.py was split into these on 2026-12-24
+# Since Fleet 4 (2026-12-31) the same jobs are done by: what a chat is told, what a correction may change, and setup.
+CODE_GATES = [FLEET / "CORE.md", FLEET / "fleet" / "hooks.py", FLEET / "fleet" / "context.py",
+              FLEET / "fleet" / "proof" / "rule.py", *sorted((FLEET / "fleet" / "install").glob("*.py"))]
+# owner(2026-12-31): "tighten those or load them only where they apply": his rules by kind of work, one page per topic
+TOPICS = sorted((HOME / "Work" / "vault" / "rules").glob("*.md"))
 # Active adapter targets: (target, adapter source)
 ADAPTERS = [
     (HOME / "AGENTS.md", HOME / "Work/shared-workflows/unified-harness/adapters/home-agents.md"),
@@ -245,7 +246,7 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     known_perms = set(baseline.get("permission_entries", []))
 
     # 3. gate provenance
-    scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")] + CODE_GATES
+    scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")] + CODE_GATES + TOPICS
     gates, gate_text, scan_problems = gate_hashes(scan)
     untagged = [gate_text[h] for h in gates if h not in known_gates and not TAG_RE.search(gate_text[h])]
     report["new_untagged_gates"] = untagged

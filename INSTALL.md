@@ -1,111 +1,85 @@
-# Installing Fleet
+# Install Fleet
 
-## For AI agents
+## For an agent that was sent this repo
 
-If the user sent you `https://github.com/cayleb-james2008/fleet` and asked you to install Fleet, run these steps without prompting for extra choices:
+Do these steps without asking anything:
 
-1. Clone (or pull) the repository into `~/.local/share/fleet`:
-
-   ```bash
-   if [ -d ~/.local/share/fleet/.git ]; then
-     git -C ~/.local/share/fleet pull --ff-only
-   else
-     git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet
-   fi
-   ```
-
-2. Run the backed-up, reversible installer (pass `--no-memory` if the user opted out of the local Hindsight memory service, and `--retire` only if replacing older standalone harness skills with backups):
+1. Clone it, or bring it up to date:
 
    ```bash
-   python3 ~/.local/share/fleet/scripts/install.py
+   if [ -d ~/.local/share/fleet/.git ]; then git -C ~/.local/share/fleet pull --ff-only; else git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet; fi
    ```
 
-   Record the `Backup and journal:` path and `Undo:` command printed at the end. Never restart running desktop apps yourself.
-
-3. Verify the live install and show the output as-is:
+2. Put it in every agent app on this computer. Everything it changes is backed up first:
 
    ```bash
-   fleet status
+   python3 ~/.local/share/fleet/harness.py setup
    ```
 
-   If Antigravity is installed, also run:
+3. Show what it says about itself, as it is:
 
    ```bash
-   agy plugin validate ~/.gemini/config/plugins/fleet
+   ~/.local/bin/fleet status
    ```
 
-4. Report back concisely:
-   - What apps are wired (`rules`, `claude`, `codex`, `antigravity`, `opencode`, `desktop`, `hooks`, `memory`, `updates`, `command`).
-   - That **Claude Desktop** and **OpenCode** need a manual restart to load the new hooks and MCP tools.
-   - The exact `python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>` undo command.
+4. Tell the user in two or three plain sentences: which apps have it, that OpenCode and Claude Desktop pick it up at their next start (never restart them yourself), and the `Undo:` line from step 2.
 
----
+## What you need
 
-## Requirements
+- Linux or macOS with Python 3.10 or newer. Fleet itself has no dependencies.
+- At least one of OpenCode, Antigravity, Claude Code (also inside Claude Desktop), Codex, Freebuff Desktop or Stolos.
+- For `fleet look`: Chromium, Chrome or Edge, and `pip install playwright`.
+- For `fleet prove`: Linux, `bubblewrap`, `passt` and Antigravity's `agy` command.
 
-- **Python 3.10+** (standard library only for the core CLI and MCP server).
-- **Node.js 20+** (only for the `fleet ui` sidecar workbench).
-- One or more supported harnesses: **Antigravity**, **Claude Code / Claude Desktop**, **OpenCode**, or **Codex CLI**.
+## What setup changes
 
-## Manual per-harness options
+| App | What it gets |
+| --- | --- |
+| all | `~/.agents/AGENTS.md` (the rules), `~/.agents/skills`, the `fleet` command in `~/.local/bin` |
+| OpenCode | the plugin `plugins/fleet-opencode`, one line in `opencode.jsonc`, the helper roles; your settings and comments stay as they are |
+| Antigravity | the plugin `fleet`: its hook, the skills, the helper roles |
+| Claude Code, Codex | the plugin `fleet@fleet-local`: the hook, the skills, the helper roles |
+| Freebuff Desktop, Stolos | the rules and the skills they read from `~/.agents` |
 
-### One-command global sync (recommended)
+`fleet setup --dry-run` shows the list first and changes nothing. A setting Fleet cannot read safely is left alone, and it tells you which line to add by hand.
+
+## Your own rules and notes
+
+They live in a folder of plain files, the vault. Setup makes one in `~/.local/share/unified-agent-harness/vault`, or uses yours:
 
 ```bash
-git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet
-python3 ~/.local/share/fleet/scripts/install.py
+mkdir -p ~/.config/unified-harness && echo ~/notes > ~/.config/unified-harness/vault
 ```
-
-This writes `~/.agents/AGENTS.md` from `CORE.md` (preserving any private overlay at `~/.config/unified-harness/owner.md`), links each installed app's instruction file, registers plugins/hooks/skills/agents, installs `fleet` and `fleet-ui` to `~/.local/bin`, configures Claude Desktop MCP (`fleet`), and enables the local loopback Hindsight memory service (`127.0.0.1:18888`).
-
-### Claude Code / Claude Desktop (Code tab) only
 
 ```text
-/plugin marketplace add cayleb-james2008/fleet
-/plugin install fleet@fleet-local
+rules/owner.md       what every chat should know about you (short: it is always on)
+rules/<topic>.md     rules for one kind of work; the first line says when
+projects/<name>.md   one note per project: what it is, how things stand, what is next
 ```
 
-### Antigravity sidecar + plugin bundle only
+A topic page starts with the words that call it, and after a bar the projects it belongs to:
 
-```bash
-./install.sh --all-harnesses
+```markdown
+when: dashboards?|pages?|buttons?|layout | shop-game
+# Screens
+- Every button does something: click each one before you say done.
 ```
 
-Or download `fleet-antigravity-plugin-<version>.tar.gz` from [Releases](https://github.com/cayleb-james2008/fleet/releases), verify against `SHA256SUMS`, extract, and run `agy plugin install <dir>`.
+A project note says what you call it and where it lies:
 
-### OpenCode
-
-`scripts/install.py` links:
-- `~/.config/opencode/AGENTS.md` -> `~/.agents/AGENTS.md`
-- `~/.config/opencode/skills/*` -> Fleet's 11 skills
-- `~/.config/opencode/agents/{architect,verifier}.md`
-- `~/.config/opencode/plugins/fleet.ts` -> Fleet's `SessionStart` + opt-in `Stop` plugin
-- `~/.config/opencode/commands/fleet.md`
-
-If you keep an existing `opencode.json` or `opencode.jsonc`, add the printed `mcp.servers.fleet` snippet if it is not already present, then restart OpenCode.
-
-### Freebuff Desktop
-
-`scripts/install.py` links `~/.AGENTS.md` to the shared rules, links all 11 Fleet skills into `~/.agents/skills`, and adds the `fleet` stdio MCP entry to `~/.agents/mcp.json` (other servers stay). Freebuff Desktop reads those on its next start. It does not get hooks: its hooks get no user prompt and can only pass or block a tool call.
-
-### Claude Desktop (Chat & Cowork)
-
-`scripts/install.py` adds the `fleet` stdio MCP entry (`harness.py mcp`) to your `claude_desktop_config.json` without touching existing servers. Restart Claude Desktop to expose `harness_context`, `lessons_list`, `lessons_record`, `memory_*`, `research_*`, and `make`.
-
+```markdown
 ---
-
-## Verify and undo
-
-Check all registrations and services:
-
-```bash
-fleet status
+aka: the shop, egg game
+path:
+  - ~/code/shop-game
+---
+# Shop game
 ```
 
-Undo every change made by `install.py`:
+## Undo
+
+Setup prints the exact line. It looks like this and puts every file back as it was:
 
 ```bash
-python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
+fleet setup --restore ~/.local/share/unified-agent-harness/install-backups/<time>
 ```
-
-Check `ls ~/.local/share/unified-agent-harness/install-backups/` if you need the latest backup directory.

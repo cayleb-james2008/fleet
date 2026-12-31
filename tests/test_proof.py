@@ -1,0 +1,42 @@
+"""The measuring tool: fair arms, honest numbers, and one failed run that never ends the others."""
+import json, threading, unittest
+from base import Home
+
+
+class Arms(Home):
+    def test_hard_lines_stay_when_the_rules_go(self):
+        text = '# How\nbe nice\n\n## Hard lines\n- never spend\n\n# The user\n- likes blue\n- Hard lines, theirs: never open x\n'; kept = self.use('proof.arms').hard_lines(text)
+        self.assertIn('never spend', kept); self.assertIn('never open x', kept); self.assertNotIn('blue', kept); self.assertNotIn('nice', kept)
+
+    def test_many_runs_can_ask_for_the_same_day(self):
+        arms = self.use('proof.arms'); arms.HOME = self.home; got = []
+        jobs = [threading.Thread(target=lambda: got.append(arms.memory('2026-01-01', self.home / 'days', self.vault))) for _ in range(12)]
+        for j in jobs: j.start()
+        for j in jobs: j.join()
+        self.assertEqual(len(got), 12); self.assertTrue((got[0] / 'vault/projects/shop-game.md').is_file())
+
+
+class Runs(Home):
+    def test_one_failed_run_is_only_its_own(self):
+        run = self.use('proof.run'); jobs = [self.home / 'cases/a', self.home / 'cases/b']; run.attempt = lambda job, arm, n, *rest: 1 / 0 if job.name == 'a' else {'job': 'b', 'arm': arm, 'n': n, 'pass': True, 'why': ''}
+        got = run.play(jobs, ['plain'], 3, 'm', self.home, self.home, workers=2, quiet=True); self.assertEqual(sum('error' in r for r in got), 3); self.assertEqual(sum(bool(r.get('pass')) for r in got), 3)
+
+    def test_the_table_counts_sealed_cases_only_in_total(self):
+        import contextlib, io
+        run = self.use('proof.run'); base = {'arm': 'plain', 'n': 0, 'seconds': 9, 'in': 10, 'out': 1, 'cached': 0, 'why': ''}
+        for i, r in enumerate(({'job': 'open-one', 'pass': True}, {'job': 'secret-one', 'pass': False, 'sealed': True}, {'job': 'open-one', 'error': 'x'})): d = self.home / f'out/plain/{r["job"]}/{i}'; d.mkdir(parents=True); (d / 'result.json').write_text(json.dumps({**base, **r}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out): run.table(self.home / 'out')
+        said = out.getvalue(); self.assertIn('open-one', said); self.assertNotIn('secret-one', said); self.assertIn('(sealed)', said); self.assertIn('50%', said); self.assertIn('1 runs did not count', said)
+
+    def test_a_big_pile_of_cases_is_sampled_newest_of_every_kind_first(self):
+        run = self.use('proof.run'); jobs = []
+        for day, kind in [*((f'2026-12-{d:02}', 'look') for d in range(1, 10)), ('2026-11-01', 'works'), ('2026-10-01', 'misread')]:
+            d = self.home / f'cases/{day}-{kind}'; d.mkdir(parents=True); (d / 'job.json').write_text(json.dumps({'kind': kind})); jobs.append(d)
+        self.assertEqual([j.name for j in run.pick(jobs, 4)], ['2026-10-01-misread', '2026-11-01-works', '2026-12-08-look', '2026-12-09-look']); self.assertEqual(len(run.pick(jobs, 50)), 11)
+
+    def test_the_range_narrows_with_more_runs(self):
+        sure = self.use('proof.run').sure; wide, close = sure(3, 5), sure(60, 100); self.assertGreater(wide[1] - wide[0], close[1] - close[0]); self.assertTrue(close[0] < .6 < close[1]); self.assertEqual(sure(0, 0), (0, 1))
+
+
+if __name__ == '__main__': unittest.main()
