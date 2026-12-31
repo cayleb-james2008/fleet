@@ -33,7 +33,7 @@ Do the job for real first, the way they would, with what they really feed it, an
 - One place that costs you three times gets replaced, not patched.
 
 ## 3. The end
-Strangers decide, not you. Put the new thing and what the user has today side by side, both real, with the same work in them: a mock-up that forgets what it is told drowns a tester in false faults. Tell a fresh helper who the user is and how they work, their words, how to open both, and:
+Strangers decide, not you. Put the new thing and what the user has today side by side, both real, with the same work in them: a mock-up that forgets what it is told drowns a tester in false faults. Tell a fresh helper on your strongest model (a small one skips half of this) who the user is, how they work down to how their words get in (typed, dictated, pasted), what they asked for, how to open both, and:
 
 > Do what they will do with it today, with your own hands, the way they do it now in what they use today, and do the same there. After every step compare the screen with the one before: what changed that should not have, what stayed that should have changed? Press every button and the empty space around it, and each time type something right after; drag every edge, divider and slider, open every menu and choose something in it, type in every field, go back, close it and open it again. Once on a bad day too: empty, broken, twice, stopped half way.
 > Then answer: would you switch today, yes or no? And list everything that stopped, misled, slowed or annoyed you, or is nicer in what you use now, worst first: what you did, what you saw. No praise.
