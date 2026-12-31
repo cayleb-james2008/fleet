@@ -1,7 +1,7 @@
 // Helper models by job.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { keepOwnModel, readAgent, setHelpers } from "../src/helpers.mjs";
+import { keepOwnModel, readAgent, registerHelpers, setHelpers } from "../src/helpers.mjs";
 
 test("helpers run on the model for their job", async () => {
   const editor = (rows) => {
@@ -38,4 +38,28 @@ test("helpers run on the model for their job", async () => {
   assert.equal(await route({ providerID: "opencode-go", id: "kimi" }, { agent: "general", model: "x/y" }), "x/y", "a named model is kept");
   assert.equal(await route({ providerID: "opencode-go", id: "kimi" }, { agent: "verifier" }), undefined, "it inherits already");
   assert.equal(await route({ providerID: "opencode-go", id: "kimi" }, { agent: "general", sessionID: "old" }), undefined, "a running helper keeps its model");
+});
+
+test("a computer without that provider keeps helpers on the chat's model, until it appears", async () => {
+  let providers = [{ id: "opencode", activation: "enabled" }];
+  let build, roles, announce;
+  const rebuild = async () => {
+    const byId = new Map(["general", "explore"].map((id) => [id, { id }]));
+    build({ get: (id) => byId.get(id), update: (id, change) => { if (!byId.has(id)) byId.set(id, { id }); change(byId.get(id)); } });
+    roles = byId;
+  };
+  const events = (async function* () {
+    for (;;) yield await new Promise((resolve) => (announce = resolve));
+  })();
+  await registerHelpers({
+    agent: { transform: async (change) => { build = change; await rebuild(); }, reload: rebuild },
+    provider: { list: async () => ({ data: providers }) },
+    event: { subscribe: () => events },
+  }, new URL("../..", import.meta.url).pathname);
+  const models = () => ["general", "explore", "runner"].map((id) => roles.get(id).model?.id);
+  assert.deepEqual(models(), [undefined, undefined, undefined]);
+  providers = [...providers, { id: "claude-agent", activation: "enabled" }];
+  announce({ type: "provider.updated" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(models(), ["sonnet", "haiku", "haiku"]);
 });

@@ -10,6 +10,10 @@ GENERIC = {'game', 'app', 'site', 'next game', 'main', 'web', 'desktop', 'projec
 ASLEEP = ('archived', 'scrapped', 'parked', 'done')
 
 
+# what an app writes in front of the user's words when they type a /command, and tools named as tools
+WRAPPER = re.compile(r'''^\s*(?:load|read|use) .{0,400}?(?:arguments|this prompt):|(?<!\S)/[a-z][\w-]*|[`'"]?[\w-]+[`'"]? (?:skill|plugin|command|sub ?agent)s?\b''', re.S)
+
+
 def flat(text): return re.sub(r'[^a-z0-9]+', ' ', text.lower()).strip()
 def head(path): return read(path)[:2500].split('\n---', 1)[0]
 def folders(path): return [Path(x).expanduser() for x in re.findall(r'(?m)^\s+- (~?/\S+)$', head(path))]
@@ -27,7 +31,7 @@ def names(path):
 
 def find_projects(vault, text, cwd=None, most=2):
     """The projects named in the text, the main one first; else the one whose folder this is."""
-    said = ' ' + flat(re.sub(r'(?<!\S)/[a-z][\w-]*', ' ', text.lower())) + ' '; found = []
+    said = ' ' + flat(WRAPPER.sub(' ', text.lower())) + ' '; found = []
     notes = {p: names(p) for p in sorted((vault / 'projects').glob('*.md'))}; own = {flat(p.stem): p for p in notes}
     for p, (keys, weight) in notes.items():
         best = 0
@@ -37,5 +41,6 @@ def find_projects(vault, text, cwd=None, most=2):
                 early = 1.3 if said.index(f' {k}') < 160 else 1
                 best = max(best, weight * early * (1 + .5 * math.log(n)) * (1 + .1 * k.count(' ')))
         if best: found.append((best, p.stat().st_mtime, p))
-    if found: return [p for s, _, p in sorted(found, reverse=True) if s > .3 * max(found)[0]][:most]
+    close = [p for s, _, p in sorted(found, reverse=True) if s > .3 * max(found)[0]]
+    if found: return close[:most] if len(close) < 5 else []  # a list of everything is about none of them
     return [p for p, (keys, _) in notes.items() if cwd and any(flat(x) in keys and own.get(flat(x), p) == p for x in Path(cwd).parts[3:])][:1]

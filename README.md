@@ -83,7 +83,7 @@ python3 -m unittest discover -s tests          # three minutes; most of it is `f
 node --test opencode-plugin/test/*.test.mjs
 ```
 
-A change to `CORE.md`, a skill or a hook goes in when `fleet prove` shows it helps. [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) have the rest, [CHANGELOG.md](CHANGELOG.md) the history. Fleet 3 with its side pane, tool server and evolve loop is in the history at [`v3.4.0`](https://github.com/cayleb-james2008/fleet/tree/v3.4.0).
+A change to `CORE.md`, a skill or a hook goes in when `fleet prove` shows it helps. [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) have the rest, [CHANGELOG.md](CHANGELOG.md) the history. Fleet 3 with its side pane, tool server and evolve loop is in the history at [`845339d`](https://github.com/cayleb-james2008/fleet/tree/845339d).
 
 ## License
 

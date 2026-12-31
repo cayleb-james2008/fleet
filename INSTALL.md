@@ -28,7 +28,7 @@ Do these steps without asking anything:
 
 - Linux or macOS with Python 3.10 or newer. Fleet itself has no dependencies.
 - At least one of OpenCode, Antigravity, Claude Code (also inside Claude Desktop), Codex, Freebuff Desktop or Stolos.
-- For `fleet look`: Chromium, Chrome or Edge, and `pip install playwright`.
+- For `fleet look`: Chromium, Chrome or Edge. Nothing to install.
 - For `fleet prove`: Linux, `bubblewrap`, `passt` and Antigravity's `agy` command.
 
 ## What setup changes

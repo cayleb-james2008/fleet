@@ -17,6 +17,13 @@ class Prompt(Home):
         self.assertEqual(names('use the bench to finish the egg game')[0], 'shop-game')
         self.assertEqual(names('the bench is slow'), ['workbench']); self.assertEqual(names('fix it', '/home/u/code/shop-game'), ['shop-game']); self.assertEqual(names('fix it', '/home/u/elsewhere'), [])
 
+    def test_a_command_or_a_list_of_everything_names_no_project(self):
+        find = self.use('projects').find_projects; names = lambda t: [p.stem for p in find(self.vault, t)]
+        self.assertEqual(names('Load the `workbench` skill and follow it. Arguments: the egg game is slow'), ['shop-game'])  # what an app makes of /workbench
+        self.assertEqual(names('Load the `workbench` skill and follow it. Arguments:'), []); self.assertEqual(names('use the workbench skill'), [])
+        for n in 'abcd': (self.vault / f'projects/thing-{n}.md').write_text(f'# {n}\n')
+        self.assertEqual(names('push all of them: shop-game, thing-a, thing-b, thing-c, thing-d'), [])
+
     def test_claude_and_antigravity_get_their_own_shapes(self):
         out = self.hook('prompt', 'claude', {'session_id': 'c', 'prompt': 'the egg game page', 'cwd': str(self.home)})
         self.assertIn('shop-game.md', out['hookSpecificOutput']['additionalContext'])
