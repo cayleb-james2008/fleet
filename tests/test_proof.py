@@ -1,5 +1,5 @@
 """The measuring tool: fair arms, honest numbers, and one failed run that never ends the others."""
-import json, threading, unittest
+import json, threading, time, unittest
 from base import Home
 
 
@@ -34,6 +34,10 @@ class Runs(Home):
         for day, kind in [*((f'2026-12-{d:02}', 'look') for d in range(1, 10)), ('2026-11-01', 'works'), ('2026-10-01', 'misread')]:
             d = self.home / f'cases/{day}-{kind}'; d.mkdir(parents=True); (d / 'job.json').write_text(json.dumps({'kind': kind})); jobs.append(d)
         self.assertEqual([j.name for j in run.pick(jobs, 4)], ['2026-10-01-misread', '2026-11-01-works', '2026-12-08-look', '2026-12-09-look']); self.assertEqual(len(run.pick(jobs, 50)), 11)
+
+    def test_a_judge_who_never_answers_does_not_hold_up_the_chat(self):
+        judge = self.use('proof.judge'); judge.room.room = lambda *a, **k: []; judge.room.go = lambda argv, out, err, seconds: (out.write_text('hm'), 1); out = self.home / 'checked'; out.mkdir()
+        (out / 'judge.json').write_text(json.dumps([{'ask': 'is it blue', 'want': 'yes', 'images': ['a.png']}])); t = time.monotonic(); self.assertIsNone(judge.settle(out, 6)[0]); self.assertLess(time.monotonic() - t, 9)
 
     def test_the_range_narrows_with_more_runs(self):
         sure = self.use('proof.run').sure; wide, close = sure(3, 5), sure(60, 100); self.assertGreater(wide[1] - wide[0], close[1] - close[0]); self.assertTrue(close[0] < .6 < close[1]); self.assertEqual(sure(0, 0), (0, 1))

@@ -6,7 +6,7 @@
   fleet case check NAME     after the fix: the check fails on what they got and on no work at all, and passes on the fix
   fleet case list
 Cases stay on this computer. `fleet prove` replays them against the harness."""
-import argparse, ast, json, re, shutil, subprocess, sys, time
+import argparse, ast, fcntl, json, re, shutil, subprocess, sys, time
 from pathlib import Path
 from . import words
 from .store import HOME, read_json, short, state_dir
@@ -61,6 +61,11 @@ def lay(job, tag):
     """The home folder of a case at one moment (`start`, `bad`, `good`), rebuilt from the snapshots: only history up to then."""
     spec = read_json(job / 'job.json'); out = job / f'.{tag}'; mark = json.dumps([r.get(tag) for r in spec.get('repos', [])])
     if not spec.get('repos'): return None
+    with open(job / f'.{tag}.lock', 'w') as lock:  # several runs of a case start at once
+        fcntl.flock(lock, fcntl.LOCK_EX); return build(spec, tag, out, mark)
+
+
+def build(spec, tag, out, mark):
     if (out / '.of').exists() and (out / '.of').read_text() == mark: return out / 'home'
     shutil.rmtree(out, ignore_errors=True)
     for r in spec['repos']:
@@ -84,26 +89,28 @@ def own_names(d, spec):
     try: tree = ast.parse((d / 'check.py').read_text())
     except SyntaxError: return []  # the run itself says so
     if ast.get_docstring(tree, clean=False) is not None: tree.body.pop(0)
-    said = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    told = {id(x) for n in ast.walk(tree) for y in ([n.msg] if isinstance(n, ast.Assert) else n.args[n.func.id == 'need':] if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('need', 'print', 'ask', 'exit') else []) if y for x in ast.walk(y)}  # what it says when it fails
+    said = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in told]
     names = {w for w in new if any(re.search(rf'(?<![\w-]){re.escape(w)}(?![\w-])', s) for s in said)}
     lines = {s for s in said if len(s) > 5 and re.search(r'[\s(){}=;$<>]', s.strip()) and s in added}
     return sorted(w for w in names | lines if not had(w))
 
 
-def check(name):
+def check(name, wait=75):
+    """wait: seconds for the judge, because the user is waiting for the answer in this chat."""
     d = root() / name; spec = read_json(d / 'job.json')
     if not spec: raise SystemExit(f'No case {name}. `fleet case list` shows them.')
-    for r in spec['repos']:
+    for r in spec['repos'] if wait else ():  # later on, the project has moved
         r['good'] = words.snapshot(Path(r['path']).expanduser()); pin(Path(r['path']).expanduser(), name, 'good', r['good'])
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
     if spec['repos'] and all(r['good'] == r['bad'] for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
     if own := own_names(d, spec):
         print(f"Not a test yet: check.py looks for {', '.join(map(repr, own[:6]))}, which only this fix has; another good fix would fail. Use the result as they would and look at what comes out: open the page and read the number, click it, run the program, or let a picture be judged (ask)."); return 1
     from .proof import run
-    res = run.vet(d, state_dir() / 'proof' / 'vet'); right = all(': right' in x for x in res); spec['checked'] = right
+    res = run.vet(d, state_dir() / 'proof' / 'vet', wait); right = all(': right' in x for x in res); later = not right and all(': right' in x or ': LATER' in x for x in res); spec['checked'] = 'later' if later else right
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
-    print('\n'.join(res) + ('\nThis correction is a test now.' if right else '\nNot a test yet: mend check.py (or the good/bad result) and run this again.'))
-    return 0 if right else 1
+    print('\n'.join(res) + ('\nThis correction is a test now.' if right else '\nSaved as a test. Nobody could judge its pictures right now: `fleet prove` does it before the case counts. Go on.' if later else '\nNot a test yet: mend check.py (or the good/bad result) and run this again.'))
+    return 0 if right or later and wait else 1
 
 
 def main(argv):
@@ -111,7 +118,7 @@ def main(argv):
     p.add_argument('what', nargs='*'); p.add_argument('--ask', type=int, default=1); p.add_argument('--kind', default='works'); o = p.parse_args(argv)
     if not o.what or o.what == ['list']:
         for f in sorted(root().glob('*/job.json')):
-            j = read_json(f, {}); print(f"{f.parent.name}: {'test' if j.get('checked') else 'NO CHECK YET'} · {j.get('complaint', '')[:110]!r}")
+            j = read_json(f, {}); print(f"{f.parent.name}: {'test' if j.get('checked') is True else 'pictures to be judged' if j.get('checked') else 'NO CHECK YET'} · {j.get('complaint', '')[:110]!r}")
         return 0
     if o.what[0] == 'check' and len(o.what) == 2: return check(o.what[1])
     return new(' '.join(o.what), o.ask, o.kind)

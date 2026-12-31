@@ -56,6 +56,12 @@ class Case(Home):
         (d / 'page.html').write_text('<h1></h1><script>title(1 + 1)</script>'); (job / 'check.py').write_text("t = open('page.html').read()\nassert 'title(1 + 1)' in t\n"); self.assertIn('title(1 + 1)', quiet(case.main, ['check', job.name])[1])  # its own code
         (job / 'check.py').write_text("# the headline\nt = open('page.html').read()\nassert 'two' in t, 'the headline is not two'\n"); self.assertEqual(case.own_names(job, json.loads((job / 'job.json').read_text())), [])
 
+    def test_pictures_nobody_could_judge_now_are_judged_before_the_case_counts(self):
+        d = self.chat(); case = self.use('case'); run = self.use('proof.run'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1>two</h1>'); job_json = lambda: json.loads((job / 'job.json').read_text())
+        run.vet = lambda *a: ['good: LATER, the pictures were not judged', "bad: right (fails) ''", "nothing: right (fails) ''"]; code, said = quiet(case.main, ['check', job.name]); self.assertEqual((code, job_json()['checked']), (0, 'later')); self.assertIn('Go on', said); good = job_json()['repos']
+        (d / 'page.html').write_text('<h1>nine</h1>'); self.assertEqual(quiet(case.check, job.name, None)[0], 1)  # still nobody: it does not count
+        run.vet = lambda *a: ["good: right (passes) ''", "bad: right (fails) ''", "nothing: right (fails) ''"]; self.assertEqual(quiet(case.check, job.name, None)[0], 0); self.assertEqual((job_json()['checked'], job_json()['repos']), (True, good))
+
     @unittest.skipUnless(shutil.which('bwrap'), 'needs bubblewrap')
     def test_it_is_a_test_only_when_the_check_tells_good_from_bad(self):
         d = self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); (d / 'page.html').write_text('<h1>two</h1>')

@@ -53,7 +53,7 @@ def setup(job, run, homes, spec):
     if code != 0: raise RuntimeError('setup: ' + why)
 
 
-def check(job, run, homes, spec, seconds):
+def check(job, run, homes, spec, seconds, wait=None):
     """The case's own check; questions it leaves for eyes go to the judge."""
     out = run / 'checked'; shutil.rmtree(out, ignore_errors=True); out.mkdir()
     for f in ('reply.txt', 'events.jsonl'): (run / f).touch()
@@ -63,7 +63,7 @@ def check(job, run, homes, spec, seconds):
     if start.is_dir(): binds.append((start, '/tmp/start'))
     if (job / 'hidden').is_dir(): binds.append((job / 'hidden', '/tmp/check/hidden'))
     code, why = inside(run, homes, spec, ['python3', '-B', '/tmp/check/check.py'], 'check', 420, cwd=home(spec.get('cwd', '~')), env=env, binds=binds, rw=[(out, '/tmp/out')])
-    return settle(out) if code == 0 and (out / 'judge.json').exists() else (code == 0, why)
+    return settle(out, wait) if code == 0 and (out / 'judge.json').exists() else (code == 0, why)
 
 
 def one(job, arm, n, model, out, folder):
@@ -99,12 +99,11 @@ def agy(run, homes, cwd, ask, model, config, spec):
     return code, seconds, parse(run / 'events.jsonl')
 
 
-def vet(job, out):
+def vet(job, out, wait=None):
     """A case is a test when its good result passes and both the bad one and doing nothing fail."""
-    said, spec = [], read_json(job / 'job.json')
-    for tag, want in (('good', True), ('bad', False), ('nothing', False)):
-        have = (job / tag).is_dir() or any(r.get(tag) for r in spec.get('repos', []))
-        if tag != 'nothing' and not have: said.append(f'{tag}: MISSING'); continue
+    def look(tag, want):
+        have = (job / tag).is_dir() or any(r.get(tag) for r in read_json(job / 'job.json').get('repos', []))
+        if tag != 'nothing' and not have: return f'{tag}: MISSING'
         run = out / job.name / tag; room.clear(run); run.mkdir(parents=True); spec, homes, _ = ground(job, 'plain', out, tag if have else 'start')
         try:
             setup(job, run, homes, spec)
@@ -112,10 +111,11 @@ def vet(job, out):
             if (job / tag / 'apply.sh').exists():
                 code, why = inside(run, homes, spec, ['bash', '/tmp/apply.sh'], 'apply', 180, binds=[(job / tag / 'apply.sh', '/tmp/apply.sh')])
                 if code != 0: raise RuntimeError('apply: ' + why)
-        except RuntimeError as e: said.append(f'{tag}: {e}'); continue
+        except RuntimeError as e: return f'{tag}: {e}'
         if (job / tag / 'reply.txt').exists(): shutil.copyfile(job / tag / 'reply.txt', run / 'reply.txt')
-        ok, why = check(job, run, homes, spec, 60); said.append(f"{tag}: {'right' if ok == want else 'WRONG'} ({'passes' if ok else 'fails'}) {why[:260]!r}")
-    return said
+        ok, why = check(job, run, homes, spec, 60, wait)
+        return f'{tag}: LATER, the pictures were not judged' if ok is None else f"{tag}: {'right' if ok == want else 'WRONG'} ({'passes' if ok else 'fails'}) {why[:260]!r}"
+    with ThreadPoolExecutor(3) as pool: return list(pool.map(lambda x: look(*x), (('good', True), ('bad', False), ('nothing', False))))
 
 
 def sure(k, n, z=1.96):
@@ -166,8 +166,9 @@ def main(argv):
     if o.what[:1] == ['table']: table(o.what[1], o.by); return 0
     if room.missing(): print('fleet prove needs: ' + ', '.join(room.missing())); return 2
     out = (o.out or state_dir() / 'proof' / time.strftime('%Y-%m-%d')).resolve(); jobs = find(o.only) if o.only else pick(find(), o.most); use = o.use.split(',') + ([f'no-{x}' for x in arms.PARTS] if o.parts else [])
-    if not jobs: print('No cases yet: `fleet case` saves one from a correction.'); return 2
     os.nice(10)  # the user's own work goes first
+    jobs = [j for j in jobs if read_json(j / 'job.json', {}).get('checked') != 'later' or cases.check(j.name, None) == 0]  # nobody could judge its pictures when it was made
+    if not jobs: print('No cases yet: `fleet case` saves one from a correction.'); return 2
     for a in use:
         if a != 'plain' and not (out / '_arms' / a).is_dir(): arms.build(out / '_arms' / a, off=[a[3:]] if a.startswith('no-') else ())
     print(f'{len(jobs)} cases, {len(use)} harnesses, {o.runs} runs each on {o.model}: {out}'); play(jobs, use, o.runs, o.model, out, out / '_arms', o.workers, o.quiet); table(out, o.by)
