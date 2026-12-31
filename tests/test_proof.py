@@ -39,6 +39,12 @@ class Runs(Home):
         judge = self.use('proof.judge'); judge.room.room = lambda *a, **k: []; judge.room.go = lambda argv, out, err, seconds: (out.write_text('hm'), 1); out = self.home / 'checked'; out.mkdir()
         (out / 'judge.json').write_text(json.dumps([{'ask': 'is it blue', 'want': 'yes', 'images': ['a.png']}])); t = time.monotonic(); self.assertIsNone(judge.settle(out, 6)[0]); self.assertLess(time.monotonic() - t, 9)
 
+    def test_the_third_voice_is_only_asked_when_two_differ(self):
+        judge = self.use('proof.judge'); out = self.home / 'checked'; out.mkdir(); asked = []
+        (out / 'judge.json').write_text(json.dumps([{'ask': 'same', 'want': 'yes'}, {'ask': 'split', 'want': 'no'}]))
+        judge.vote = lambda q, folder, model, *rest: asked.append(q['ask']) or ('yes' if q['ask'] == 'same' or 'carbon' in model else 'no', 'seen'); good, why = judge.settle(out)
+        self.assertTrue(good); self.assertEqual((asked.count('same'), asked.count('split')), (2, 3)); self.assertIn('[1/3 yes, want no]', why)
+
     def test_the_range_narrows_with_more_runs(self):
         sure = self.use('proof.run').sure; wide, close = sure(3, 5), sure(60, 100); self.assertGreater(wide[1] - wide[0], close[1] - close[0]); self.assertTrue(close[0] < .6 < close[1]); self.assertEqual(sure(0, 0), (0, 1))
 

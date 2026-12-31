@@ -44,6 +44,15 @@ test("a follow-up brings what it is about: the last reply and where the agent wo
   assert.equal(asked[1][1].got, "The page is done.");
 });
 
+test("on OpenCode, which lists no messages, the last reply is read from the chat the model gets", async () => {
+  const ctx = host(), asked = [];
+  const turn = (type, text) => ({ type, content: [{ type: "text", text }] });
+  ctx.session.context = async () => [turn("assistant", "Working on it."), turn("assistant", "The page is done."), { type: "user", text: "thanks" }, turn("assistant", ""), { type: "idle" }];
+  await registerNotes(ctx, "", async (event, payload) => (asked.push([event, payload]), ""));
+  await ctx.hooks.prompt({ sessionID: "lead", prompt: { text: "it is still broken" } });
+  assert.equal(asked[0][1].got, "The page is done.");
+});
+
 test("a helper gets the notes for its work, but nothing is kept or held", async () => {
   const ctx = host(), asked = [];
   await registerNotes(ctx, "", async (event, payload) => (asked.push([event, payload]), "x"));
