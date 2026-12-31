@@ -6,7 +6,7 @@
   fleet case check NAME     after the fix: the check fails on what they got and on no work at all, and passes on the fix
   fleet case list
 Cases stay on this computer. `fleet prove` replays them against the harness."""
-import argparse, json, re, shutil, subprocess, sys, time
+import argparse, ast, json, re, shutil, subprocess, sys, time
 from pathlib import Path
 from . import words
 from .store import HOME, read_json, short, state_dir
@@ -76,13 +76,17 @@ def lay(job, tag):
 
 
 def own_names(d, spec):
-    """Names in the check that only this one fix has (an id, a class, a function): another sound fix would not have them."""
+    """What only this one fix has and the check leans on (an id, a class, a function, its own code or wording): another sound fix would fail."""
     added = '\n'.join(git(Path(r['path']).expanduser(), 'diff', '-U0', r['start'] or r['bad'], r['good']).stdout for r in spec['repos'] if r.get('good')); before = ' '.join([spec['ask'], spec['complaint']])
-    new = {w for m in re.findall(r'''(?m)^\+.*?$''', added) for x in re.findall(r'''(?:\b(?:id|class|className|name)|data-[\w-]+)=["'{`]+([\w -]+)|\b(?:def|function|const|let|var)\s+(\w+)|getElementById\(["'](\w+)''', m) for part in x for w in part.split() if len(w) > 3}
+    named = re.findall(r'''(?:\b(?:id|class|className|name)|data-[\w-]+)=["'{`]+([\w -]+)|\b(?:def|function|const|let|var)\s+(\w+)|getElementById\(["'](\w+)''', '\n'.join(re.findall(r'(?m)^\+.*$', added)))
+    new = {w for m in named for part in m for w in part.split() if len(w) > 3}
     had = lambda w: re.search(rf'(?i){re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qF', w, r['start'] or r['bad']).returncode == 0 for r in spec['repos'])
-    code = re.sub(r'(?m)^\s*#.*$|^"""[\s\S]*?"""', '', (d / 'check.py').read_text()); quoted = [a or b for a, b in re.findall(r'''"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)\'''', code)]
-    names = {w for w in new if re.search(rf'(?:id|class|name|data-[\w-]+)=\W*{re.escape(w)}\b|[#.]{re.escape(w)}\b|\b{re.escape(w)}\(', ' '.join(quoted))}
-    lines = {q for q in quoted if len(q) > 5 and re.search(r'[\s(){}=;$<>]', q.strip()) and q in added}  # its code or its wording, word for word
+    try: tree = ast.parse((d / 'check.py').read_text())
+    except SyntaxError: return []  # the run itself says so
+    if ast.get_docstring(tree, clean=False) is not None: tree.body.pop(0)
+    said = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    names = {w for w in new if any(re.search(rf'(?<![\w-]){re.escape(w)}(?![\w-])', s) for s in said)}
+    lines = {s for s in said if len(s) > 5 and re.search(r'[\s(){}=;$<>]', s.strip()) and s in added}
     return sorted(w for w in names | lines if not had(w))
 
 
