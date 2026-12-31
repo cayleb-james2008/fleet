@@ -3,7 +3,7 @@
   fleet setup [--apps claude,codex,antigravity,opencode,freebuff] [--dry-run]
   fleet setup --restore FOLDER        undo one setup; the folder is printed at its end
 The rules are written once, to ~/.agents/AGENTS.md: CORE.md, then your own from <vault>/rules/owner.md. Every app reads that file."""
-import argparse, os, shutil, sys, time
+import argparse, os, sys, time
 from pathlib import Path
 from ..store import HOME, ROOT, read, short, state_dir, vault_root
 from . import apps
@@ -52,7 +52,7 @@ def main(argv):
     for d in sorted(p for p in (ROOT / 'skills').glob('*') if (p / 'SKILL.md').is_file()):
         to = HOME / '.agents/skills' / d.name
         if not exists(to) or to.is_symlink(): journal.replace(to, link=d)  # a real folder of the same name is the user's own
-    found = [a for a in want if shutil.which(apps.APPS[a]['program'])]
+    found = [a for a in want if apps.here(a)]
     for app in found:
         print(f'== {app}'); apps.sweep(journal, app); journal.replace(apps.APPS[app]['rules'](), link=page); getattr(apps, app)(journal)
     apps.sweep(journal, None); command(journal)

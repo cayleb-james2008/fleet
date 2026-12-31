@@ -14,6 +14,11 @@ BUNDLE = ('plugin.json', '.claude-plugin', '.codex-plugin', 'hooks.json', 'hooks
 MARKET, PLUGIN = 'fleet-local', 'fleet@fleet-local'
 
 
+def here(app):
+    """Is this app on the computer? OpenCode's desktop app has no program on the PATH, only its settings folder."""
+    return bool(shutil.which(APPS[app]['program'])) or app == 'opencode' and OPENCODE.is_dir()
+
+
 def bundle(dest, without=()):
     """The plugin as the apps install it: only what runs."""
     dest.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
 """fleet status: is Fleet live in each app, and does what it needs work. One line per app."""
-import json, shutil, subprocess, sys
+import json, subprocess, sys
 from ..store import HOME, ROOT, read, read_json, short, state_dir, vault_root
 from . import apps
 from .setup import rules
@@ -33,8 +33,8 @@ def hook():
 
 def main(argv):
     bad = 0; print(f'Fleet {version()} in {short(ROOT)}, memory in {short(vault_root())}')
-    for app, a in apps.APPS.items():
-        if not shutil.which(a['program']): continue
+    for app in apps.APPS:
+        if not apps.here(app): continue
         faults = wrong(app); bad += bool(faults); print(f"{app}: {'live' if not faults else '; '.join(faults)}")
     (state_dir() / 'context/status.json').unlink(missing_ok=True); ok = hook(); (state_dir() / 'context/status.json').unlink(missing_ok=True)
     pages = sum(read(p).startswith('when: ') for p in (vault_root() / 'rules').glob('*.md')); print(f"the hook: {'answers' if ok else 'gives nothing'}; {pages} rule pages by kind of work"); bad += not ok
