@@ -1,10 +1,12 @@
 // A freeze is recorded with what was running, whichever project's copy of the plugin saw the call.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// The beat that registerHeartbeat starts is a real one: what this test holds up goes into a store of its own.
+const store = (process.env.HARNESS_HOME = mkdtempSync(join(tmpdir(), "fleet-store-")));
 const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const load = (copy) => import(`${pathToFileURL(join(src, "heartbeat.mjs")).href}?copy=${copy}`);
 const [elsewhere, timing] = [await load("a"), await load("b")]; // two projects, two module copies
@@ -54,4 +56,6 @@ probe.stop();
 assert.equal(elsewhere.cause(10, { main: 0, queued: 0, faults: 0, io: 0, memory: 0, diskMs: 2300 }), "disk");
 rmSync(folder, { recursive: true, force: true });
 globalThis.__fleetHeartbeat?.();
+assert.match(readFileSync(join(store, "freezes.jsonl"), "utf8"), /shell in ses_x/, "the real beat wrote its row too");
+rmSync(store, { recursive: true, force: true });
 console.log("ok freeze record");
