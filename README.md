@@ -20,7 +20,18 @@ There is nothing to open and nothing to look after. You talk to your agents as b
 
 ## Does it help?
 
-<!-- numbers -->
+![How often a request came out right the first time. Kinds of work he had corrected before: plain model 51%, Fleet 3 55%, Fleet 4 83%. Kinds of work no rule mentions yet: plain model 51%, Fleet 3 53%, Fleet 4 47%.](assets/does-it-help.svg)
+
+On the kinds of work its rules were written for, yes. On new kinds, no: there it was no better than the plain model.
+
+| Cost against the plain model | a request | a request that came out right |
+| --- | --- | --- |
+| Kinds of work he had corrected before | +91% | +17% |
+| Kinds of work no rule mentions yet | +30% | +42% |
+
+The gain comes from the pages of rules, and those come from corrections. So Fleet pays off where you have corrected your agents before, and each correction you make adds to that. The author's own rule pages are private and not in this repository: you start with an empty set and fill it by correcting.
+
+These are one person's requests on two small models. The first group was used to write the rules, the second was kept sealed until they were finished.
 
 Your work is different, so measure it on your own requests: `fleet case "a few of your words"` saves one, `fleet prove` runs them.
 

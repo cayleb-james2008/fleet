@@ -6,7 +6,12 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 
 Fleet starts over, smaller. It was measured for the first time against the plain model on the author's own past requests, and Fleet 3 was not better than no harness at all. What did not help is gone, what helped was rebuilt.
 
-<!-- numbers -->
+| Right the first time | Plain model | Fleet 3 | Fleet 4 |
+| --- | --- | --- | --- |
+| 15 past requests of kinds he had corrected before (Gemini 4 Neon, 75 runs each) | 51% | 55% | 83% |
+| 9 sealed requests of kinds no rule mentions yet (Claude Haiku 5.5, 45 runs each) | 51% | 53% | 47% |
+
+A request cost 22% more than with Fleet 3 in the first group and 18% more in the second; one that came out right cost 19% less in the first and 35% more in the second. The second group shows no gain for any harness. An earlier text of Fleet 4 got 49% there.
 
 ### New
 
