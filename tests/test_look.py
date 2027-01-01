@@ -22,6 +22,10 @@ class Look(Home):
         shop = self.home / 'my shop'; shop.mkdir(); (shop / 'n.json').write_text('[7]'); page = shop / 'index.html'; page.write_text('<!doctype html><meta charset=utf-8><h1 id=n>—</h1><script>fetch("n.json").then(r=>r.json()).then(x=>{n.textContent=x[0]+" eggs"})</script>')
         for where in (page, shop): made, faults = self.use('look').look(str(where), '390x844', self.home / 'd.png', .3); self.assertTrue(made); self.assertEqual(faults, [])
 
+    def test_a_copy_that_is_not_connected_is_said_first(self):
+        page = self.home / 'e.html'; page.write_text('<!doctype html><meta charset=utf-8><h1>Accounts</h1><div>Main account <b>Tab not linked</b></div><div>—</div><p>Orders go out as soon as the market opens and the feed is back; nothing waits for you here in the meantime.</p>')
+        made, faults = self.use('look').look(str(page), '390x844', self.home / 'e.png', .3); self.assertIn('a source is off here ("Tab not linked")', faults[0]); self.assertIn('says only', faults[1])
+
     def test_a_page_that_is_not_there_is_said(self): self.assertEqual(self.use('look').look('http://127.0.0.1:9/', '800x600', self.home / 'c.png', .1)[0], [])
 
 

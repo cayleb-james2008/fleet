@@ -28,6 +28,7 @@
 
   // values that are not there: a lone dash, "no data", NaN
   const blank = /^([—–-]{1,3}|\$?-{2}|n\/?a|nan|\$?nan%?|null|undefined|\[object Object\]|no data( yet)?|no .{2,24} yet|unknown|loading[.…]*)$/i;
+  const off = /\b(?:offline|disconnected|unavailable|not (?:linked|connected|configured|available|signed in)|no (?:keys?|connection|feed|source)|waiting for (?:data|connection|the \w+))\b/i, away = new Set();
   const texts = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode()); ) {
@@ -37,6 +38,7 @@
     const r = left(e, range.getBoundingClientRect()); if (!r) continue;
     texts.push({ t, e, r });
     if (/â€|Ã[\u0080-\u00bf]|\ufffd/.test(t)) say(`garbled letters ${at(e)}: ${t.slice(0, 60)}`);
+    if (t.length < 80 && off.test(t)) away.add(t.slice(0, 40));
     if (!blank.test(t)) continue;
     let near = e; while (near.parentElement && words(near) === t) near = near.parentElement;
     say(`says only "${t}" ${at(e)}${near !== e ? `, in: ${words(near)}` : ""}`);
@@ -73,5 +75,7 @@
     const framed = parseFloat(s.borderTopWidth) > 0 || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && e.parentElement && s.backgroundColor !== getComputedStyle(e.parentElement).backgroundColor);
     if (framed && s.backgroundImage === "none" && words(e).length < 40 && !e.querySelector("img,svg,canvas,video,iframe,input,textarea,button,picture")) say(`an almost empty box ${at(e)} (${Math.round(r.width)}x${Math.round(r.height)})${words(e) ? `: ${words(e)}` : ""}`);
   }
+  // what stands there when a source is off is not what they see when it is on
+  if (away.size) out.unshift(`a source is off here (${[...away].slice(0, 4).map((t) => `"${t}"`).join(", ")}), at theirs it may be on: give the page a full answer from every source, a stand-in will do, and look at the same places again`);
   return { tall: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), faults: out };
 })()
