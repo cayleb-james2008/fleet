@@ -62,8 +62,10 @@ A topic page starts with the words that call it, and after a bar the projects it
 ```markdown
 when: dashboards?|pages?|buttons?|layout | shop-game
 # Screens
-- Every button does something: click each one before you say done.
+- Every button does something: click each one before you say done. <!-- since the shop page in May -->
 ```
+
+A comment beside a rule says where it came from. It stays in the file; chats are not given it.
 
 A project note says what you call it and where it lies:
 
