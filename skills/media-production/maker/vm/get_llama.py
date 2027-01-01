@@ -18,9 +18,12 @@ def main(folder):
     for name, digest in FILES.items():
         got = folder / name
         again(lambda: urllib.request.urlretrieve(f'{SOURCE}/{name}', got))
+        seen = hashlib.sha256()
         with open(got, 'rb') as handle:
-            if hashlib.file_digest(handle, 'sha256').hexdigest() != digest:
-                raise SystemExit(f'{name} is not the file that was checked')
+            while part := handle.read(1 << 20):
+                seen.update(part)
+        if seen.hexdigest() != digest:
+            raise SystemExit(f'{name} is not the file that was checked')
         subprocess.run(['tar', '-xzf', str(got), '-C', str(folder), '--strip-components=1'], check=True)
         got.unlink()
 
