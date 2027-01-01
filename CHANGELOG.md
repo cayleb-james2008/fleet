@@ -2,7 +2,7 @@
 
 Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases with `SHA256SUMS`.
 
-## [4.0.0] - Unreleased
+## [4.0.0] - 2027-01-01
 
 Fleet starts over, smaller. It was measured for the first time against the plain model on the author's own past requests, and Fleet 3 was not better than no harness at all. What did not help is gone, what helped was rebuilt.
 
