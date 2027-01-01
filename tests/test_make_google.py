@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/media-production'))
 
 if sys.platform != 'win32':
-    from harness_runtime.make.colab import BY_NAME, INSTALL, SESSION, python_of  # noqa: E402
+    from maker.colab import BY_NAME, INSTALL, SESSION, python_of  # noqa: E402
 
 DRIVER = '''
 import json, runpy, sys

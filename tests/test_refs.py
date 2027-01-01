@@ -8,8 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'scripts'))
-import refs  # noqa: E402
+sys.path.insert(0, str(ROOT))
+from fleet import refs  # noqa: E402
 
 META = {'title': 'Voxel faces in Blender', 'by': 'Some Creator', 'published': '2026-12-10', 'duration': '12:01'}
 
@@ -105,7 +105,7 @@ class AddTest(unittest.TestCase):
 
     def test_cli_add_then_list(self):
         env = {**os.environ, 'FLEET_VAULT': str(self.vault), 'FLEET_REF_META': json.dumps(META)}
-        run = lambda *a: subprocess.run([sys.executable, str(ROOT / 'scripts' / 'refs.py'), *a], capture_output=True,
+        run = lambda *a: subprocess.run([sys.executable, str(ROOT / 'harness.py'), 'ref', *a], capture_output=True,
                                         text=True, env=env, timeout=30)
         refused = run('add', 'https://youtu.be/dC198TKsr5M', '--words', 'this guy nails it')
         self.assertNotEqual(refused.returncode, 0)

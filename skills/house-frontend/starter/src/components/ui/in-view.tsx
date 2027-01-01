@@ -22,7 +22,7 @@ export type InViewProps = {
 };
 
 // Local edit: the registry default was opacity only; this one adds an 8 px rise, on the house enter timing
-// (250 ms, cubic-bezier(0.23, 1, 0.32, 1), references/motion.md section 4).
+// (250 ms, cubic-bezier(0.23, 1, 0.32, 1)).
 const defaultVariants = {
   hidden: { opacity: 0, y: 8 },
   visible: { opacity: 1, y: 0 },

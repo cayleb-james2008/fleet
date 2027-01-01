@@ -33,7 +33,7 @@
   /* Text roles */
   --ink: #13151a;        /* primary text. MEASURED (never #000) */
   --ink-2: #616a81;      /* secondary text. MEASURED #697289, darkened for 4.5 to 1 on --track */
-  --ink-3: #6c717f;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY (owner to confirm, reconcile.md item 13): the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 the small-text gate asks for (gates.md section 3). Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only */
+  --ink-3: #6c717f;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY: the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 small text needs. Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only */
   --icon: #828a9d;       /* icon stroke. MEASURED */
   --disabled: #c3c7ce;   /* disabled. MEASURED */
 
@@ -290,16 +290,16 @@
   --radius: 10px;          /* control base: input/button 9-10. ESTIMATED. rounded-sm|md|lg|xl derive from it (6/8/10/14) */
 }
 
-/* Motion: the same numbers as starter/src/motion.ts (scripts/motion-source.mjs checks they match). Tailwind takes them as
+/* Motion: the same numbers as starter/src/motion.ts. Tailwind takes them as
    duration-(--dur-press) and ease-(--ease-house); a literal duration-200, delay-75 or ease-out in screen code fails the source check.
-   Each value's source is in references/motion.md (Emil Kowalski Motion Contract v2.0). */
+   Press, hover and easing after Emil Kowalski. */
 :root {
-  --dur-press: 150ms;      /* press feedback: scale(0.97) 150ms on :active. motion.md section 4 */
-  --dur-reveal: 180ms;     /* hover inside (hover: hover) and (pointer: fine), tooltips & small popovers: 180ms. motion.md section 4 */
-  --dur-swap: 200ms;       /* view/panel swaps and drawer/modal transitions: 180-220ms. motion.md section 4 */
-  --dur-enter: 220ms;      /* drawer/modal entrance: 220ms opacity + 4-6px translate. motion.md section 4 */
-  --dur-sheet: 220ms;      /* sheet/drawer travel: 220ms. motion.md section 4 */
-  --ease-house: cubic-bezier(0.23, 1, 0.32, 1); /* exponential UI ease-out. motion.md section 4 */
+  --dur-press: 150ms;      /* press feedback: scale(0.97) 150ms on :active. */
+  --dur-reveal: 180ms;     /* hover inside (hover: hover) and (pointer: fine), tooltips & small popovers: 180ms. */
+  --dur-swap: 200ms;       /* view/panel swaps and drawer/modal transitions: 180-220ms. */
+  --dur-enter: 220ms;      /* drawer/modal entrance: 220ms opacity + 4-6px translate. */
+  --dur-sheet: 220ms;      /* sheet/drawer travel: 220ms. */
+  --ease-house: cubic-bezier(0.23, 1, 0.32, 1); /* exponential UI ease-out. */
 }
 
 /* ---------- 4. Tailwind v4 theme mapping ---------- */

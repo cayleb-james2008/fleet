@@ -1,42 +1,46 @@
 # Changelog
 
-Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases as an
-Antigravity plugin archive (`tar.gz` and `zip`) with `SHA256SUMS`.
+Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases with `SHA256SUMS`.
 
-## [Unreleased]
+## [4.0.0] - Unreleased
 
-- **Stolos (Fleet IDE) harness support.** `fleet setup` wires Stolos into the shared rules, skills and `fleet` MCP server (and trusts `fleet` in `state.json` reversibly), `fleet status` and `fleet guard` check its wiring and daemon health, and `fleet efficiency` reads Stolos `sessions/*.jsonl` alongside OpenCode while ignoring malformed timestamps and non-finite token values.
-- **`fleet make` no longer pays twice for finished work.** When a job took its machine's program down, results that were made but not yet fetched were given up after 75 seconds and made again on a new machine. They are brought home first now.
-- **Setup in a copied home leaves the real memory service alone.** A trial of `fleet setup` in a throwaway folder downloaded 7 GB there and restarted the memory service every other session was using.
-- **Claude Desktop chats get the whole rule file.** `harness_context` cut it at 9,000 characters without a word, which dropped the last rules: what an agent may never do without a yes.
-- **No skill vanishes as the shelf grows.** A request still reads only the strongest few skills; whatever else fits is named in one line, with its path. Before, more than a third of real requests dropped skills without a word.
-- **`fleet skills --add REPO`.** A skill or pack you send goes on the shelf with one command, and so does a folder with a SKILL.md of your own; skills that lie on the shelf but no request calls get their words the same way. Licence named, nothing from it run, the same screen as updates, one entry however often you add it, folders of one repo side by side, a warning when its words also call a skill you have, and its price in tokens. `--check` names duplicate entries, a Fleet skill description over 500 characters fails the doctor, and the skill router is now five files.
-- **`fleet efficiency`.** Where time and usage went in your OpenCode sessions, what was lost, biggest first, and the fix for each: a big model on a small job, reviewers started by helpers, a lost prompt cache, work after "wrap up", waiting, long or repeated reading, heavy start-up text, refused calls, an app killed for memory. It reads the history only: no model, no timer, seven seconds for two days. The lead of each new piece of work gets one line about the last day's biggest loss.
-- **Helpers run on the model for their job (OpenCode).** `runner` (new: chores, tests, screenshots, research) and `explore` use Haiku, `general` uses Sonnet, everything else keeps the session's own model. A model set in the host's config wins, and a session that does not run on Claude keeps its helpers on its own model. Builders are offered only `runner` and `explore`; the lead starts the one cold check.
-- **"Wrap up" holds.** When the owner types it, the order is pinned to the session and outlives every memory cut, until they ask for something new.
-- **Start-up text has a budget (OpenCode).** Skill descriptions are cut to 220 characters in the list every session reads, skills of one family share a line, and `scripts/mcp_brief.py` shortens the instructions of an MCP server.
-- **Every agent command gets its own memory box (Linux with systemd).** `agent-shell/` runs each command in `agents.slice`, so a runaway job dies alone and no longer takes the OpenCode app with it. The command itself reaches bash as it was written: a test runs everyday commands in the box and in plain bash and compares them.
-- **Every note Fleet gives an OpenCode session is there from its first request, and comes from its own project.** The plugin copy of one folder answered for sessions of every folder, so a new session could start with another project's sheet, or with two. Fleet's hooks also no longer freeze the server while Python runs, and the skill note reaches Claude Agent sessions too.
-- **`fleet ratchet`, `evolve` and `guard` no longer open the live OpenCode database from a second server.** A few such runs at once locked it and stopped every session at work. Runs with their own setup get their own database (the Claude plan and the free models work there without a copied sign-in); the others go through the server that is already running.
-- **The OpenCode plugin notes when the server stands still** (`freezes.jsonl` in Fleet's store: when, how long, during which call). One slow piece of plugin code holds every session, and until now that looked like a slow model.
-- The stop gate ignores a `.loop` nobody wrote to for a day, and a check over its time limit ends with everything it started.
-- A held skill update leaves one line in the vault inbox until somebody clears it, not a new one for every upstream change.
-- The installer is split into modules of under 200 lines; nothing it does changed.
-- **A reload of OpenCode no longer sends the long skill list to every session at work** (about 11,000 tokens each: the long list, then the short one again).
-- **The watch pane and its sync renew themselves after a Fleet update**, in place and only while nobody looks. Until now the old code ran until somebody restarted it.
-- **The watch pane costs nothing while nobody looks at it.** The OpenCode swarm sync now makes no API calls until a visible page asks the pane server for data (it only checks `viewer.touch` once a second), and the server scans no swarm for hidden or frozen pages. While watched, the sync no longer refetches an unchanged session every few seconds, no longer holds message bodies after using them, and archives old sessions once a minute instead of every pass.
-- **`fleet make` and the MCP tool `make`.** Pictures, video, music, sound effects, voices, 3D models and batches of LLM questions, made with open models on a Google Colab GPU in your own account. Jobs of one kind share a machine; when they are done it goes to the next kind that waits, or is shut down after a minute. When no card is free for the best model, the job goes to the next best one that can run, unless you named the model. Every result comes with its model, GPU, time and compute units. A dropped connection, a killed runner or a model that falls over leaves no machine on the bill and makes no job twice, and machines you opened yourself are never touched. Adding a model is one entry in `harness_runtime/make/models.json`. How to: [docs/make.md](docs/make.md).
-- The MCP server answers other tools while a slow one is still working. Its code is now three files: `mcp_server.py`, `mcp_tools.py` and `mcp_calls.py`.
-- **Nothing in Fleet runs on a schedule any more.** `fleet guard install-timer` and `fleet evolve install-timer` are gone, and `fleet status` no longer reports a missing timer. Both commands still work when you run them. If you had installed the timers, turn them off once: `systemctl --user disable --now fleet-guard.timer harness-evolve.timer`.
+Fleet starts over, smaller. It was measured for the first time against the plain model on the author's own past requests, and Fleet 3 was not better than no harness at all. What did not help is gone, what helped was rebuilt.
 
-### Removed
+| Right the first time | Plain model | Fleet 3 | Fleet 4 |
+| --- | --- | --- | --- |
+| 15 past requests of kinds corrected before (Gemini 4 Neon, 75 runs each) | 51% | 55% | 83% |
+| 9 sealed requests of kinds no rule mentions yet (Claude Haiku 5.5, 45 runs each) | 58% | 56% | 60% |
 
-Parts of Fleet that nobody used in two weeks are gone. All of it can be brought back from the history.
+A request cost 22% more than with Fleet 3 in the first group and 18% more in the second; one that came out right cost 19% less in the first and 9% more in the second. The second group shows no gain for any harness; an earlier text of Fleet 4 got 56% there.
 
-- `fleet signals`, `ideate` and `feedback` and their MCP tools, the daily shortlist `fleet guard` wrote, and the trace diagnosis in `fleet evolve`. Put friction on one line in the vault's `inbox.md`, add a repeated lesson with `fleet lessons add`, and see what sessions lose with `fleet efficiency`. A forged tool's failures still go in with `fleet forge feedback`.
-- `fleet review-bench`. `fleet evolve` still rates how risky a change is to merge.
-- `fleet library`, its MCP tools and the shared registry service (`HARNESS_REGISTRY_*`). Forged tools are still promoted to the local store: use `fleet forge`.
-- Fleet's tab inside the OpenCode app, with its usage pill and app updater. It stopped working when the app changed its plugin format. The plugin's hooks stay; watch a swarm with `fleet ui`, and let the app update itself.
+The sealed requests were opened after the last of these runs, and `CORE.md` was changed by what they showed: what you tell an agent to scrap is deleted for real, "we could" and "maybe" are orders, and a screen shows only what you asked for. No sealed requests are left, so that change has no independent proof.
+
+### New
+
+- **The project is found from your words**, not from the folder: each note in `projects/` can say what you call it (`aka:`). On 174 real messages that name a project, Fleet 3 found 26% of them, this one 95%.
+- **Rules by kind of work.** `rules/<topic>.md` in the vault starts with the words that call it, and a chat gets a page when your words do. Nothing is ranked by age any more: the old list of 12 lessons always dropped its oldest.
+- **Your words survive a memory cut.** They are kept in a private file and given back whole.
+- **`fleet case`**: a correction becomes a test, from snapshots of the project at the moment you asked and at the moment you came back.
+- **`fleet prove`**: the plain model, the harness, and the harness without each part, on those cases, in a sealed room without access to your home, your services or your screen. A case whose check cannot run on this computer is left out and named: it would count as a miss for everybody.
+- **`fleet look`**: pictures of a page on a desktop and a phone, and a list of what is broken on it.
+- **`fleet learn`**: files what was found out on the page where the next chat gets it; a rule goes in only when it fixes its case and breaks no other.
+- **A rule can say where it came from.** A comment beside a line in `CORE.md` or a rule page (`<!-- owner(date): "their words" -->`) stays in the file and no chat is given it, so a source costs nothing. `fleet learn` writes its own.
+- **`fleet make`**: pictures, video, music, sound effects, voices, 3D models and batches of LLM answers from open models on your own Google Colab.
+- **Helpers run on the model for their job** in OpenCode: small for chores and reading, middle for building, the chat's own for the rest.
+- **Each command gets its own memory limit** in OpenCode on Linux (`agent-shell/`), so a runaway job no longer takes the app down with it.
+- The OpenCode plugin notes when the app stands still (`freezes.jsonl`): how long, during which call, and how busy the disk was.
+- `fleet setup --restore` puts back every file it changed. Setup keeps comments and order in `opencode.jsonc`.
+
+### Gone
+
+Nobody used them, or they did not help. They are in the history at [`845339d`](https://github.com/cayleb-james2008/fleet/tree/845339d).
+
+- The side pane (`fleet ui`) and its web app, the MCP server, `efficiency`, `ratchet`, `evolve`, `research`, `guard`, `audit`, `vet`, `search`, `lessons`, the tool forge, the skill router and `skills.json`, the Hindsight client, OpenCode agents from Antigravity, `install.sh`, the `architect` role.
+- The skills `agent-product`, `app-test-harness`, `build-and-verify`, `memory-and-improvement`, `repository-stewardship`, `tool-forge` and `ultra-design`. On past requests the best skill of five libraries, already open, came out no better than a plain request for bugs, repo texts and finish checks. `house-frontend` keeps what is the user's own: the libraries, the measurements, the starter app and their words.
+
+### If you come from Fleet 3
+
+Run `python3 harness.py setup` from the updated checkout and restart your apps. It takes out Fleet 3's tool server and hooks. Your vault stays as it is; move lessons you still want onto a page in `rules/`.
 
 ## [3.4.0] - 2026-12-14
 

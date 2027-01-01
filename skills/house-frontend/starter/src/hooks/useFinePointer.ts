@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// Local to this starter: hover effects run only where hover exists (references/motion.md section 4).
+// Local to this starter: hover effects run only where hover exists.
 // A tap on a phone fires mouseenter and would leave a light or a lean stuck on the part.
 const QUERY = '(hover: hover) and (pointer: fine)';
 

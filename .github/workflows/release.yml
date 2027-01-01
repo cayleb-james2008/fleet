@@ -1,143 +1,34 @@
 name: release
 
-# Every push/PR to main runs backend tests, builds the standalone bundle & live-web UI,
-# runs Playwright UI checks, and smoke-tests the cross-harness installer.
-# Tagged pushes (`v*`) additionally publish a verified GitHub Release.
+# A pushed tag vX.Y.Z publishes that version: its part of CHANGELOG.md and the files as an archive.
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-      publish: ${{ steps.v.outputs.publish }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ver="$(node -e "console.log(JSON.parse(require('fs').readFileSync('plugin.json','utf8')).version)")"
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          if ! [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "v$ver" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match plugin.json version $ver"; exit 1
-          fi
-          if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release v$ver already exists: skipping publish"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          grep -qE "^## \[?$ver\]?( |$)" CHANGELOG.md || { echo "CHANGELOG.md has no entry for version $ver"; exit 1; }
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: plan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 # zizmor: ignore[cache-poisoning]
-        with:
-          node-version: '22'
-      - name: Test sidecar backend
-        run: cd sidecars/fleet_pane && npm test
-      - name: Test Fleet harness runtime and doctor
-        env:
-          CI: "true"
-        run: |
-          python3 -m unittest discover -s tests
-          python3 scripts/doctor.py --no-hindsight
-      - name: Build sidecar UI and live-web preview
-        run: |
-          cd frontend
-          npm ci --ignore-scripts
-          npm run build:live-web
-      - name: Install headless Chromium for UI verification
-        run: |
-          cd frontend
-          npx playwright-core install chromium
-      - name: Verify UI suite and live-web simulator
-        run: |
-          cd frontend
-          npm run check:ui
-          node e2e/test-live-web.mjs
-      - name: Smoke test cross-harness atomic installer
-        run: |
-          mkdir -p "${{ runner.temp }}/smoke-home/.agents/skills" "${{ runner.temp }}/smoke-home/.claude/skills"
-          HOME="${{ runner.temp }}/smoke-home" ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --all-harnesses
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/plugin.json"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/server_core.mjs"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/harness_store.mjs"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/dist/index.html"
-          test -L "${{ runner.temp }}/smoke-home/.agents/skills/fleet"
-          test -L "${{ runner.temp }}/smoke-home/.claude/skills/fleet"
-          test -x "${{ runner.temp }}/bin/fleet-ui"
-      - name: Package plugin archives
-        if: ${{ needs.plan.outputs.publish == 'true' }}
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          ver="$VERSION"
-          stage="fleet-antigravity-plugin-${ver}"
-          rm -rf "$stage" dist
-          mkdir -p "$stage/sidecars/fleet_pane/dist" dist
-          cp plugin.json hooks.json mcp.json mcp_config.json .mcp.json CORE.md THIRD-PARTY-NOTICES.md README.md INSTALL.md CHANGELOG.md LICENSE install.sh harness.py "$stage/"
-          cp -r .claude-plugin .codex-plugin .agents skills rules agents agent-shell hooks assets licenses harness_runtime scripts "$stage/"
-          find "$stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
-          cp sidecars/fleet_pane/*.mjs sidecars/fleet_pane/*.json "$stage/sidecars/fleet_pane/"
-          cp -r sidecars/fleet_pane/dist/* "$stage/sidecars/fleet_pane/dist/"
-          chmod +x "$stage/install.sh" "$stage/harness.py"
-          tar -czf "dist/${stage}.tar.gz" "$stage"
-          zip -rq "dist/${stage}.zip" "$stage"
-          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
-          awk -v v="$ver" '$0 ~ "^## \\[?"v"\\]?( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > dist/notes.md
-          test -s dist/notes.md || echo "Release $ver." > dist/notes.md
-          if ! grep -qi "^### Install" dist/notes.md; then
-            printf '\n### Install\n\nSend this repo to your agent (`Install Fleet from https://github.com/cayleb-james2008/fleet` — see `INSTALL.md`), or run:\n\n```bash\ngit clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/scripts/install.py\n```\n\nVerify archive integrity with `SHA256SUMS`.\n' >> dist/notes.md
-          fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ needs.plan.outputs.publish == 'true' }}
-        with:
-          name: fleet-plugin-dist
-          path: dist/*
-
   release:
-    needs: [plan, build]
-    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') && needs.plan.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: fleet-plugin-dist
-          path: dist
-      - name: Publish GitHub release
+          persist-credentials: false
+      - name: The tag, plugin.json and the changelog name the same version
+        run: |
+          test "v$(python3 -c "import json; print(json.load(open('plugin.json'))['version'])")" = "$GITHUB_REF_NAME"
+          grep -qF "## [${GITHUB_REF_NAME#v}]" CHANGELOG.md
+      - run: python3 -m unittest discover -s tests
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          ver="$VERSION"
-          gh release create "v$ver" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Fleet v$ver" \
-            --notes-file dist/notes.md \
-            dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+          ver="${GITHUB_REF_NAME#v}"; mkdir dist
+          git archive --prefix="fleet-$ver/" -o "dist/fleet-$ver.tar.gz" HEAD
+          (cd dist && sha256sum * > SHA256SUMS)
+          awk -v v="$ver" 'index($0, "## [" v "]") == 1 {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Fleet $ver" --notes-file notes.md dist/*

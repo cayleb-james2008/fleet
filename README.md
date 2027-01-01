@@ -1,160 +1,101 @@
 # Fleet
 
-**One shared harness across Antigravity, Claude Desktop, OpenCode, and Codex: synced skills, hooks, memory, dynamic agent swarms, and recursive self-improvement.**
+[![ci](https://github.com/cayleb-james2008/fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/cayleb-james2008/fleet/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-11 core skills &nbsp;·&nbsp; 4 harnesses &nbsp;·&nbsp; [install guide](INSTALL.md) &nbsp;·&nbsp; [releases](https://github.com/cayleb-james2008/fleet/releases) &nbsp;·&nbsp; MIT
+**A small harness for the agent apps you already use.** Your agents know your rules, find the project you mean from your own words, look at their work before they say "done", and turn your corrections into tests. It works in OpenCode, Antigravity, Claude Code (also inside Claude Desktop) and Codex.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-progress-dark.png" />
-    <img src="docs/screenshots/fleet-v2-progress-light.png" alt="Fleet Progress tab showing inline reply cards, task progress, verification status, live workers, and screenshot timeline" width="32%" />
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-team-dark.png" />
-    <img src="docs/screenshots/fleet-v2-team-light.png" alt="Fleet Team tab showing squad roster, communication map, handoff export, and signal feed" width="32%" />
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/fleet-v2-harness-dark.png" />
-    <img src="docs/screenshots/fleet-v2-harness-light.png" alt="Fleet Harness tab showing cross-app sync, Swarm upstream parity, research baseline, and lessons learned" width="32%" />
-  </picture><br />
-  <sub>Progress, Team, and Harness tabs in the Antigravity side pane and standalone UI (seeded demo session).</sub>
-</p>
+![A small shop page on a desktop and a phone, and what fleet look found broken on it: a blank balance, text cut off, a picture that does not load, a dead link, a table wider than the phone](assets/fleet-look.png)
 
-Fleet gives you one setup that follows you into every project and every coding app. Hand it a plain goal: it checks prior lessons, picks the right squad size for the task, verifies real outputs with a fresh-context evaluator, and folds repeated lessons back into the harness automatically.
+There is nothing to open and nothing to look after. You talk to your agents as before; nothing runs on a timer.
+
+## What it does
+
+- **It finds the project.** "Fix the egg game" is enough, from any folder and in any app. Each project has one note in plain Markdown, and the names you use for it lead there.
+- **Rules arrive when they apply.** One short page is always on. The rest is filed by kind of work, such as screens, trading or videos, and a chat gets a page the moment your words call for it.
+- **"Done" means looked at.** `fleet look PAGE` takes pictures of a page the way you would see it, on a desktop and on a phone, and lists what is broken: errors, dead links, text that is cut off, blank areas.
+- **Your words survive.** When an app shortens a long chat, your requests come back whole, not as somebody's summary.
+- **A correction becomes a test.** Say "it's still blank", and the agent fixes it and keeps the case: your words, the files as they were, and a check that fails on the old result.
+- **You can see what earns its place.** `fleet prove` plays your own past requests again: the plain model, the model with Fleet, and Fleet without each of its parts. What does not help can go.
+
+## Does it help?
+
+![How often a request came out right the first time. Kinds of work corrected before: plain model 51%, Fleet 3 55%, Fleet 4 83%. Kinds of work no rule mentions yet: plain model 58%, Fleet 3 56%, Fleet 4 60%.](assets/does-it-help.svg)
+
+On the kinds of work its rules were written for, clearly. On kinds no rule mentions yet it was level with the plain model.
+
+| Cost against the plain model | a request | a request that came out right |
+| --- | --- | --- |
+| Kinds of work corrected before | +91% | +17% |
+| Kinds of work no rule mentions yet | +30% | +25% |
+
+The gain comes from the pages of rules, and those come from corrections. So Fleet pays off where you have corrected your agents before, and each correction you make adds to that. The author's own rule pages are private and not in this repository: you start with an empty set and fill it by correcting.
+
+These are one person's requests on two small models. The first group was used to write the rules, the second was kept sealed until they were finished.
+
+Your work is different, so measure it on your own requests: `fleet case "a few of your words"` saves one, `fleet prove` runs them.
 
 ## Install
 
-**Send this repo to your agent:**
+Send this to your agent:
 
 ```text
 Install Fleet from https://github.com/cayleb-james2008/fleet
 ```
 
-Any agent that reads the repository follows [INSTALL.md](INSTALL.md): it clones to `~/.local/share/fleet`, runs the backed-up installer, verifies `fleet status`, and tells you which desktop apps need a restart.
-
-**Or run it yourself in one line:**
+Or do it yourself:
 
 ```bash
-git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/scripts/install.py
+git clone https://github.com/cayleb-james2008/fleet.git ~/.local/share/fleet && python3 ~/.local/share/fleet/harness.py setup
 ```
 
-| Harness | Lands in | Invoke |
-| --- | --- | --- |
-| Antigravity | `~/.gemini/config/plugins/fleet` + `AGENTS.md` | `/fleet <goal>` or Fleet side pane (`fleet ui`) |
-| Claude Code / Desktop (Code) | `fleet@fleet-local` plugin + `CLAUDE.md` | `/fleet <goal>` + `Agent` worktrees |
-| Claude Desktop (Chat & Cowork) | `claude_desktop_config.json` (`fleet` MCP) | `harness_context`, `lessons_*`, `memory_*` |
-| OpenCode | `~/.config/opencode/{skills,agents,plugins/fleet-opencode}` | `/fleet <goal>` + Fleet plugin |
-| Codex CLI | `fleet@fleet-local` marketplace + `AGENTS.md` | `$fleet <goal>` |
-| Freebuff Desktop | 11 shared skills in `~/.agents/skills`, `fleet` MCP in `~/.agents/mcp.json`, `~/.AGENTS.md` | shared `fleet` skill + `fleet skills "<ask>"` |
-| Stolos (Fleet IDE) | `~/.agents/AGENTS.md`, shared skills in `~/.agents/skills`, `fleet` MCP in `~/.agents/mcp.json` (trusted in `state.json`) | shared rules, skills, MCP tools + `fleet efficiency` telemetry |
+You need Python 3.10 or newer on Linux or macOS. Fleet has no other dependencies. Every file it changes is backed up first, and setup ends with the line that undoes all of it. [INSTALL.md](INSTALL.md) says what goes where, and how to write your own rules and project notes.
 
-<details>
-<summary>Claude Code plugin marketplace install</summary>
+## Commands
+
+Your agents use these. You never have to.
+
+| Command | What it is for |
+| --- | --- |
+| `fleet setup`, `fleet status` | put Fleet in every app, and see whether it is live there |
+| `fleet look PAGE` | pictures of a page on desktop and phone, and what is broken on it |
+| `fleet case "their words"` | turn a correction into a test |
+| `fleet learn --topic screens "one line"` | file what was found out where the next chat gets it |
+| `fleet prove` | the plain model against your harness, on your own past requests |
+| `fleet ref add URL --words "…"` | keep a link you sent, with what you said about it |
+| `fleet make KIND "…"` | a picture, clip, song, sound, voice or 3D model from open models on your own Google Colab ([how](skills/media-production/maker/HOW.md)) |
+
+## How it works
 
 ```text
-/plugin marketplace add cayleb-james2008/fleet
-/plugin install fleet@fleet-local
+your message ──► hook (one small program, the same in every app)
+                  ├─ which project?        vault/projects/<name>.md, by the names you use and the folder you are in
+                  ├─ what kind of work?    vault/rules/<topic>.md, by your words
+                  └─ your words are kept   private file, given back after the app shortens the chat
+"that's not it" ─► fleet case ─► a test ─► a rule changes only if it fixes that case and breaks no other
 ```
 
-</details>
-
-<details>
-<summary>Antigravity sidecar-only install or release archive</summary>
-
-```bash
-./install.sh --all-harnesses
-```
-
-Or download `fleet-antigravity-plugin-<version>.tar.gz` from [Releases](https://github.com/cayleb-james2008/fleet/releases), verify against `SHA256SUMS`, and install with `agy plugin install <dir>`.
-
-</details>
-
-<details>
-<summary>Uninstall or roll back</summary>
-
-Every run of `scripts/install.py` writes a timestamped backup and manifest under `~/.local/share/unified-agent-harness/install-backups/` and prints the exact restore command:
-
-```bash
-python3 ~/.local/share/fleet/scripts/install.py --restore <backup-dir>
-```
-
-</details>
-
-## Why
-
-- **Synced across every project.** One rule file ([CORE.md](CORE.md) plus your optional private overlay), 11 skills, lifecycle hooks, and Hindsight memory are installed globally once. New repositories inherit the full setup without per-repo boilerplate.
-- **Dynamic swarms sized to the job.** Small fixes run with one agent directly. Multi-part or high-stakes tasks fan out into a Scout, Architect, isolated git-worktree Knights, and a cold Sentinel verifier who never wrote the code.
-- **Trust Pyramid environment audit (`fleet audit`).** Scans any repo across all four automatable layers — codebase weeds (workaround comments, timer quick-fixes, >1,000-line files), static checks & suppressions/`any` casts, verification feature maps & formal specs, and Turn-0 root prose token budgets — and ranks fixes from architecture down to prose.
-- **Efficiency-gated self-improvement (`fleet evolve`).** Every session loads standing decisions, ranked lessons, and `[3x+]` pyramid-level promotion alerts (`fleet lessons promote --level architecture|static|verification|hook`). When you run it, `fleet evolve` researches updates in an isolated worktree, runs unit tests, blocks both accuracy regressions and >35% cost/turn spikes with no score gain, requires a cold reviewer, and syncs all four apps. Nothing in Fleet runs on a schedule, so it never spends your plan while you are away.
-
-## How a goal runs
-
-1. **Clarify once, only if needed.** Questions that change what gets built happen upfront; otherwise the harness runs to done without check-ins.
-2. **Recall and define done.** `decisions_hook.py` (or `harness_context` over MCP) injects prior decisions, top lessons, and Hindsight recall. Multi-step work sets an executable bar before editing.
-3. **Size the squad.** Single-file tasks stay single-agent; parallel work splits across isolated worktrees (`Agent` worktrees, `invoke_subagent` / `/swarm`, or OpenCode `subagent` + scratch worktrees).
-4. **Verify on the real path.** Opt-in `stop_gate.py` enforces active `.harness/contract.json` or `.loop/STATE.md` checks, and a fresh-context `verifier` runs real commands before handover.
-5. **Review, test, own, and fold lessons back.** You get working code with observed command output, any remaining go-aheads listed once, and durable lessons saved via `fleet lessons` or Hindsight.
-
-## What ships inside
-
-### Skills (11)
-
-| Skill | Purpose |
+| Where | What |
 | --- | --- |
-| `fleet` | Cross-app sync check, plain-goal runner, dynamic swarm coordination, sidecar UI |
-| `build-and-verify` | Define done, minimal diff, failing-then-passing checks, cold review |
-| `memory-and-improvement` | Recall, 4-line after-action review, ranked lessons, `fleet evolve` when you ask |
-| `agent-product` | Employee-facing agent apps with plain UI, approvals, and verifiable runs |
-| `agent-security` | Trust boundaries, secret hygiene, auth, DOM sinks, pre-release audits |
-| `app-test-harness` | Deterministic control and proof harnesses for web, desktop, 3D and CLI apps |
-| `tool-forge` | Search, scaffold, verify and improve reusable local tools and verifiers |
-| `house-frontend` | Application UI stack, tokens, and responsive render verification |
-| `ultra-design` | Marketing, portfolio, and landing-page design and replay gates |
-| `repository-stewardship` | Repo hygiene, trending-repo presentation default, CI hardening, releases |
-| `media-production` | Pictures, clips, sound, voices and 3D through `fleet make`; motion graphics, recordings, and frame-level output inspection |
+| [`CORE.md`](CORE.md) | the page that is always on |
+| [`fleet/`](fleet) | the command and the hook, Python without dependencies |
+| [`fleet/proof/`](fleet/proof) | the sealed room, the runs, the checks and the judge behind `fleet prove` |
+| [`opencode-plugin/`](opencode-plugin) | the same hook for OpenCode, and helper models chosen by job |
+| [`skills/`](skills) | four: big jobs, app screens from your own libraries, security, and making pictures, clips and sound |
+| [`agents/`](agents) | two helper roles: one does chores, one uses the finished thing as you would and says what is wrong |
+| [`agent-shell/`](agent-shell) | on Linux, each command OpenCode runs gets its own memory limit, so a runaway job cannot take the app down |
 
-### Hooks, CLI, and MCP tools
+Your rules, notes, kept words and cases stay in plain files on your computer. Files that hold keys are never copied into a case or a run, and keys you type are left out of the kept words.
 
-- **Lifecycle hooks:** `hooks.json` (Antigravity), `hooks/hooks.json` (Claude Code / Desktop), and `opencode-plugin/` (OpenCode server hooks) wire `scripts/decisions_hook.py` on `SessionStart` and opt-in `scripts/stop_gate.py` on `Stop`.
-- **CLI (`fleet`):** `fleet status`, `fleet setup`, `fleet search "<query>" [--kind vault|skill|lesson]`, `fleet vet <path> [--root <ws>]`, `fleet audit [PATH] [--json]`, `fleet efficiency [--hours N|--session ID|--start|--errors]`, `fleet lessons [add|again|promote --level|drop]`, `fleet ratchet [measure|scout|run|compare|try]`, `fleet ref [add|list]`, `fleet evolve [status|run|rollback]`, `fleet swarm-diff`, `fleet research check`, `fleet memory`, `fleet make`, `fleet ui`.
-- **`fleet ref add URL --words "<the owner's message>" --meaning "<what he wants>"`:** saves a video or link the owner sends as one note in the vault's `references/` folder, with his words quoted exactly and what he means; the same link sent again adds his new words to the same note.
-- **Verification map:** Fleet ships its own maintained user-POV verification map in [`docs/verification/features/`](docs/verification/features/README.md).
-- **MCP (`harness.py mcp`):** Exposes `harness_context`, `vault_search`, `oss_vet`, `lessons_list`, `lessons_record`, `memory_recall`, `memory_retain`, `memory_reflect`, `research_*`, `forge_*`, `opencode_agent_*`, and `make` over stdio for Claude Desktop, OpenCode, Antigravity, and CLI harnesses. Heavy third-party MCP servers can also be wrapped with `scripts/mcp_brief.py --codemode -- <cmd>` to collapse `tools/list` behind `tools_search` + declarative `tools_run`.
-
-## Make things on Google Colab
-
-`fleet make`, and the MCP tool `make`, turn a sentence into a picture, a video, music, a sound effect, a voice line, a 3D model or a file of LLM answers. The work runs with open models on a GPU in your own Google Colab account, and the files land in the folder you name.
+## Work on Fleet
 
 ```bash
-fleet make signin                                                    # once
-fleet make picture "a clay fox, studio light" --out art/
-fleet make 3d --in fox.png --out models/
+python3 -m unittest discover -s tests          # three minutes; most of it is `fleet make` waiting on pretend machines
+node --test opencode-plugin/test/*.test.mjs
 ```
 
-Jobs of one kind share one machine, so a model loads once; the machine is shut down a minute after the last job. If the big card is not free, Fleet tries smaller ones the model fits on, then the next best model or this computer, and otherwise keeps the job in line. Each result says which model and GPU made it, how long it took and how many compute units it used. A new model is one entry in a JSON file: see [docs/make.md](docs/make.md).
-
-## Architecture & Security
-
-![Fleet Architecture](docs/architecture.svg)
-
-- **Zero external sidecar dependencies:** `sidecars/fleet_pane/` uses Node.js built-ins only and runs subprocesses via `execFile` with explicit argument arrays (`shell: false`).
-- **Loopback and path confinement:** State-changing routes validate loopback `Host` and `Origin` headers; frame previews enforce `O_NOFOLLOW` and `realpathSync` confinement within `brain/` and enclosing git worktrees while masking home paths.
-
-## Verify & Develop
-
-```bash
-# Fleet harness unit tests and package checks (one minute with pytest-xdist: python3 -m pytest -q -n 10 tests/)
-python3 -m unittest discover -s tests && python3 scripts/doctor.py --no-hindsight
-
-# Sidecar backend tests
-cd sidecars/fleet_pane && npm test
-
-# Build sidecar UI + offline live-web bundle and run Playwright checks
-cd frontend && npm ci --ignore-scripts && npm run build:live-web && npm run check:ui && node e2e/test-live-web.mjs
-```
-
-See [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for security reporting.
+A change to `CORE.md`, a skill or a hook goes in when `fleet prove` shows it helps. [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) have the rest, [CHANGELOG.md](CHANGELOG.md) the history. Fleet 3 with its side pane, tool server and evolve loop is in the history at [`845339d`](https://github.com/cayleb-james2008/fleet/tree/845339d).
 
 ## License
 
-[MIT](LICENSE). Use it, fork it, ship it.
+[MIT](LICENSE). Work by others that Fleet includes is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

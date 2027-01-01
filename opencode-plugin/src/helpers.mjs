@@ -9,7 +9,7 @@ const PROVIDER = process.env.FLEET_HELPER_PROVIDER || "claude-agent"; // set onl
 export const HELPER_MODELS = { runner: "haiku", explore: "haiku", general: "sonnet#high" };
 
 const DESCRIPTIONS = {
-  general: "Builds from a clear plan on a mid-size model (Sonnet): code, fixes, files, several at once. Give it the files it owns, the plan and the command that proves it. Not for chores or reading (runner, explore), nor for design, hard bugs or the final review (mahoraga, verifier).",
+  general: "Builds from a clear plan on a mid-size model (Sonnet): code, fixes, files, several at once. Give it the files it owns, the plan and the command that proves it. Not for chores or reading (runner, explore), nor for design or hard bugs (the chat itself) or the final look (verifier).",
   explore: "Read-only search and reading on a small fast model (Haiku): find where something is, or go through many files and bring back only the conclusion.",
 };
 
@@ -36,8 +36,9 @@ export function readAgent(file) {
 /**
  * @param {{ get(id: string): any, update(id: string, change: (agent: any) => void): void }} agents
  * @param {{ description: string, system: string }} runner
+ * @param {boolean} [there] is PROVIDER set up here? Where it is not, a fixed model only fails: helpers keep the chat's.
  */
-export function setHelpers(agents, runner) {
+export function setHelpers(agents, runner, there = true) {
   agents.update("runner", (agent) => {
     Object.assign(agent, runner, { mode: "subagent" });
     agent.permissions = [...(agents.get("general")?.permissions ?? agent.permissions ?? []), ...only([])];
@@ -46,7 +47,7 @@ export function setHelpers(agents, runner) {
     agent.permissions = [...(agent.permissions ?? []), ...only(HANDS_DOWN_TO)];
   });
   for (const [id, model] of Object.entries(HELPER_MODELS)) {
-    if (!agents.get(id)) continue;
+    if (!there || !agents.get(id)) continue;
     agents.update(id, (agent) => {
       agent.model ??= parse(model);
       if (DESCRIPTIONS[id]) agent.description = DESCRIPTIONS[id];
@@ -70,6 +71,23 @@ export const keepOwnModel = ({ session, model }) => async (call) => {
 /** @param {any} ctx @param {string} root */
 export async function registerHelpers(ctx, root) {
   const runner = readAgent(join(root, "agents", "runner.md"));
-  if (ctx?.agent?.transform) await ctx.agent.transform((agents) => setHelpers(agents, runner));
+  // Providers are listed only after plugins have started, so the roles are built again once PROVIDER shows up.
+  // A host that cannot tell keeps the fixed models.
+  const tells = Boolean(ctx?.provider?.list && ctx.agent?.reload && ctx.event?.subscribe);
+  let there = !tells;
+  if (ctx?.agent?.transform) await ctx.agent.transform((agents) => setHelpers(agents, runner, there));
   if (ctx?.tool?.hook) await ctx.tool.hook("execute.before", keepOwnModel(ctx));
+  if (!tells) return;
+  const look = async () => {
+    const { data = [] } = await ctx.provider.list();
+    const now = data.some((provider) => provider.id === PROVIDER && provider.activation !== "disabled");
+    if (now === there) return;
+    there = now;
+    await ctx.agent.reload();
+  };
+  const follow = async () => {
+    for await (const _ of ctx.event.subscribe({ types: ["provider.updated"] })) await look();
+  };
+  void follow().catch(() => {});
+  await look();
 }

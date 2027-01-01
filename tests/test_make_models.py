@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-VM = Path(__file__).resolve().parents[1] / 'harness_runtime/make/vm'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/media-production'))
+VM = Path(__file__).resolve().parents[1] / 'skills/media-production/maker/vm'
 sys.path.insert(0, str(VM))
 
 if sys.platform != 'win32':
@@ -19,7 +19,7 @@ if sys.platform != 'win32':
     import engine_comfy  # noqa: E402
     import weights  # noqa: E402
 
-    from harness_runtime.make import entries, handin, machines, tool  # noqa: E402
+    from maker import entries, handin, machines  # noqa: E402
 
 
 def shipped():
@@ -65,9 +65,6 @@ class EntryTests(unittest.TestCase):
                                 elif isinstance(value, str) and value.endswith('.safetensors'):
                                     self.assertIn(value, files, 'a model file nobody downloads')
                         self.assertTrue(any(node['class_type'].startswith('Save') for node in ready.values()), 'nothing is saved')
-
-    def test_what_agents_are_shown_stays_short(self):
-        self.assertLessEqual(len(tool.ABOUT), 700)
 
 
 @unittest.skipIf(sys.platform == 'win32', 'fleet make needs Linux or macOS')

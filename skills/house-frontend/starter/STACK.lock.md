@@ -1,6 +1,6 @@
 # STACK.lock
 
-Facts from commands run and files read on 2026-11-10 in this starter. Versions come from `package-lock.json` (checked against `node_modules/*/package.json`). Registry-copied files carry no version header, so for those the version is the registry state fetched that day; Tremor files carry their own header. Licences come from the package's `package.json` or from the library research notes in `skill/references/studies/lib-*.json` (copied from the fleet's stack study on 2026-11-10) (marked "notes"), where the repo licence file was read by that study, not re-read here.
+Facts from commands run and files read on 2026-11-10 in this starter. Versions come from `package-lock.json` (checked against `node_modules/*/package.json`). Registry-copied files carry no version header, so for those the version is the registry state fetched that day; Tremor files carry their own header. Licences come from the package's `package.json` or from the licence file in its repo (marked "notes": read there on 2026-11-10, not run here).
 
 Every install ran with `--ignore-scripts` (for the shadcn and Kibo CLIs, `npm_config_ignore_scripts=true` was exported so the npm they spawn also skipped scripts). `npm ci --ignore-scripts` from the lockfile, then `npm run build`, passes.
 
@@ -18,7 +18,7 @@ Base project (not one of the named libraries):
 - Components taken, in `src/components/ui/`: `button.tsx` (+ `spinner.tsx`), `input-group.tsx` (+ `input.tsx`, `textarea.tsx`), `kbd.tsx`, `tabs.tsx` (+ `segmented-control.tsx`), `badge.tsx`, `avatar.tsx`, `table.tsx`, `tooltip.tsx`.
 - Used on the bench (`src/bench/coss.tsx`): Button and Spinner, Input Group with Kbd and Textarea, Tabs in both variants with Badge count chips, Segmented Control (a dependency of Tabs, shown for itself), Badge, Avatar and Avatar Group, Table, Tooltip; the house skins over them are in `src/parts.tsx`.
 - Licence: MIT (notes: repo README and LICENSE, "Copyright (c) 2025 coss.com and Origin UI").
-- Local edits: `badge.tsx` `sm` size `sm:text-[.625rem]` changed to `sm:text-xs` (owner floor of 12px). `input.tsx` no longer applies `placeholder:text-muted-foreground/72` (a 72% alpha that overrode the `::placeholder { color: var(--ink-3) }` token rule and measured 3.07 to 1 in light, 3.95 in dark); the token now sets the placeholder colour and `scripts/render-check.mjs` reads the computed colour to hold it at 4.5 to 1. `textarea.tsx` no longer applies the same `placeholder:text-muted-foreground/72` (the `::placeholder` token rule sets the colour, as in `input.tsx`; not on the screen). `tabs.tsx` default-variant list no longer applies `text-muted-foreground/72`, and `segmented-control.tsx` items use `text-muted-foreground` instead of `text-muted-foreground/72`: the 72% fade on the `bg-muted` fill measured 2.82 to 1 in light and 3.82 in dark when a probe rendered them (neither the default tabs variant nor the segmented control is on the screen), and the token itself is 4.69 and 6.01. `scripts/render-check.mjs` now sweeps the computed contrast of every visible text element, so any such fade on a rendered component fails.
+- Local edits: `badge.tsx` `sm` size `sm:text-[.625rem]` changed to `sm:text-xs` (owner floor of 12px). `input.tsx` no longer applies `placeholder:text-muted-foreground/72` (a 72% alpha that overrode the `::placeholder { color: var(--ink-3) }` token rule and measured 3.07 to 1 in light, 3.95 in dark); the token now sets the placeholder colour, 4.5 to 1. `textarea.tsx` no longer applies the same `placeholder:text-muted-foreground/72` (the `::placeholder` token rule sets the colour, as in `input.tsx`; not on the screen). `tabs.tsx` default-variant list no longer applies `text-muted-foreground/72`, and `segmented-control.tsx` items use `text-muted-foreground` instead of `text-muted-foreground/72`: the 72% fade on the `bg-muted` fill measured 2.82 to 1 in light and 3.82 in dark when a probe rendered them (neither the default tabs variant nor the segmented control is on the screen), and the token itself is 4.69 and 6.01.
 
 ## Motion Primitives (motion-primitives.com)
 - Commands: `npx --yes shadcn@latest add "https://motion-primitives.com/c/morphing-dialog.json" "https://motion-primitives.com/c/animated-background.json" "https://motion-primitives.com/c/sliding-number.json" "https://motion-primitives.com/c/text-morph.json" --yes` (the shadcn-URL route from the lib notes).
@@ -51,7 +51,7 @@ His words: "I love micro interactions as well and subtle animations while keepin
   - `magnetic.tsx`, cause: the pointer is near. Edits: it leans only under `(hover: hover) and (pointer: fine)` and never under reduced motion (it then renders its children in a plain div). Use it once per screen at most, on the one primary action. The registry's spring (stiffness 26.7, damping 4.1, mass 0.2) and its intensity 0.6 and range 100 are kept. Trap found by the render check: the lean is computed on each mouse move from a state read; a pointer that crosses into the zone and stops on the very move that entered leans only on its next move.
   - `src/hooks/useFinePointer.ts` (new, not a registry file): the `(hover: hover) and (pointer: fine)` media query as a hook, used by `spotlight.tsx` and `magnetic.tsx`.
 - Used on the bench (`src/bench/mp-alive.tsx`, group "Motion Primitives"): one specimen each, `mp-in-view`, `mp-animated-group`, `mp-spotlight`, `mp-border-trail`, `mp-text-shimmer`, `mp-transition-panel` (with the COSS Segmented Control as its chooser), `mp-scroll-progress`, `mp-magnetic`.
-- Exception to log: Spotlight (a radial fade), Text Shimmer (a clipped linear gradient) and Border Trail (a mask) contain gradient functions. He asked for these parts for a screen that feels alive; they carry no colour of their own and no glow. Recorded in `references/reconcile.md` item 17.
+- Exception to log: Spotlight (a radial fade), Text Shimmer (a clipped linear gradient) and Border Trail (a mask) contain gradient functions. He asked for these parts for a screen that feels alive; they carry no colour of their own and no glow.
 
 ## Cult UI (cult-ui.com)
 - Command: `npx --yes shadcn@latest add @cult-ui/texture-button --yes`
@@ -101,10 +101,6 @@ His words: "I love micro interactions as well and subtle animations while keepin
 - `@base-ui/react`, `@radix-ui/*`, `@dnd-kit/*`, `tunnel-rat`, `react-use-measure`, `recharts`, `tailwind-variants`, `class-variance-authority`, `lucide-react` are declared dependencies of the libraries above.
 - `src/index.css` imports `../../references/tokens.css` (the skill folder's `references/tokens.css`) (the one token source). The registry commands also wrote their own colour tokens and a `.dark` variant into `src/index.css`; those were removed because they overrode `tokens.css`.
 
-## Render check (dev tool)
-
-- Command: `npm install --save-dev --ignore-scripts playwright-core` (npm registry listed 1.65.0 on 2026-11-10; Apache-2.0). It downloads no browser. `scripts/render-check.mjs` uses a browser already on the machine: `$CHROME_PATH`, then `/usr/bin/chromium`, `/usr/bin/chromium-browser`, `/usr/bin/google-chrome`, then a Chromium in `~/.cache/ms-playwright`; with none it exits 2 and says what to install. On this machine it ran against `/usr/bin/chromium`.
-
 ## Added 2026-11-10 for the house format, kept for the bench (the first build had three studies, Deck, Ledger and Flow; the studies and their data were deleted at 06:04 EST on the owner's word, and the parts stay)
 
 Every command below ran with `npm_config_ignore_scripts=true` exported, from `skill/starter/`. The Operations board and the three studies are gone; each part below is shown at work as a specimen under `src/bench/`.
@@ -136,7 +132,7 @@ Every command below ran with `npm_config_ignore_scripts=true` exported, from `sk
 - `morphing-dialog.tsx`: the trigger takes `thing` (sets `data-thing`), so the island's search can open a sheet by clicking its trigger.
 - Vaul: `snapPoints` `[0.62, 1]` on the phone drawer in `src/chrome/FocusSheet.tsx`; no change to its source.
 
-### Added 2026-11-10 with the bench (render-check findings)
+### Added 2026-11-10 with the bench
 
 - `src/components/ui/dock.tsx`: magnification (a `useSpring` on width, which `MotionConfig` does not reach) is off under `useReducedMotion()`; the bare Dock specimen turns magnification on.
 - `src/components/ui/avatar.tsx`: `AvatarGroupCount` text is `text-ink` instead of `text-muted-foreground` (4.35 to 1 on its fill when rendered).

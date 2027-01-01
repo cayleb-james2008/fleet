@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from make_case import MakeCase  # noqa: E402
 
 if sys.platform != 'win32':
-    from harness_runtime.make import api, entries  # noqa: E402
-    from harness_runtime.make.line import Line  # noqa: E402
-    from harness_runtime.make.store import Store  # noqa: E402
-    from harness_runtime.make.turns import Turns  # noqa: E402
+    from maker import api, entries  # noqa: E402
+    from maker.line import Line  # noqa: E402
+    from maker.store import Store  # noqa: E402
+    from maker.turns import Turns  # noqa: E402
 
 
 class WorkTests(MakeCase):

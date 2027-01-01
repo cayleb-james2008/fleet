@@ -18,8 +18,7 @@ export type TransitionPanelProps = {
 } & MotionProps;
 
 // Local edit: the registry gave no variants and no timing, so a caller that passed none got a panel that did not move
-// and warned. Defaults are a 250 ms fade with an 8 px rise on enter (house enter timing, references/motion.md
-// section 4); the old view leaves with a plain fade. Under prefers-reduced-motion the view changes at once.
+// and warned. Defaults are a 250 ms fade with an 8 px rise on enter; the old view leaves with a plain fade. Under prefers-reduced-motion the view changes at once.
 const defaultVariants = {
   enter: { opacity: 0, y: 8 },
   center: { opacity: 1, y: 0 },

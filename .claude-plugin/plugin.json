@@ -1,5 +1,5 @@
 {
   "name": "fleet",
-  "version": "3.4.0",
-  "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode: always-on core rules, eleven skills, planner and verifier agents, Hindsight memory, Swarm command center, and upstream drift checks."
+  "version": "4.0.0",
+  "description": "Your agents know your rules, find your project, look at their work before \"done\", and learn from your corrections. For OpenCode, Antigravity, Claude Code and Codex."
 }

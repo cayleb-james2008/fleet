@@ -1,56 +1,42 @@
 ---
 name: fleet
-description: Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode. Use `/fleet` to check and repair harness sync across apps, `/fleet <goal>` to run work through the Fleet harness method and sidecar UI, or for swarm orchestration, worktrees, memory, and cold verification gates.
+description: Run a big or long job to its end (several parts, hours of work, many memory cuts), or check and repair Fleet itself. Use for /fleet, /fleet <goal>, "run this to done", "end to end".
 ---
 
 # Fleet
 
-One rulebook, one skills folder, one memory and one way of working for every agent app on this machine.
+**/fleet alone:** run `fleet status` and show it as it is. If something is missing, `fleet setup`, then status once more. Say which apps pick it up at their next start; never restart one yourself.
 
-## No goal: check, repair, save
+**/fleet and a goal,** or any job too big for one memory:
 
-1. Run `fleet status` and show its output as it is. If anything is `MISSING`, run `fleet setup`, then `fleet status` again, and say what changed.
-2. Run `fleet efficiency`: where time and usage went, what was lost, biggest first. When the biggest loss comes from the harness, fix its cause in Fleet and measure again; when it comes from how a session worked, say so in one line.
+## 1. The run page, before anything else
+`runs/<project>-<goal>.md` in the vault. Your memory will be cut and the summary is an old plan with their words worn off; this page outranks it. It exists: read it, do its Next. It does not: write it.
 
-If `fleet` is not on `PATH`, run `harness.py status` (or `setup`) from the plugin folder, two levels above this skill after `readlink -f` on its folder. `setup` is backed up and reversible. Never restart apps yourself: say which ones need it (Claude Desktop and OpenCode always do).
+```
+# <project>: <the goal in their words>
+State: open · Works in: <folders> · They use it at: <app, address>
+## Their words
+<whole and exact, newest first; the newer wins>
+- [ ] one box per thing asked, ticked with where they can see it
+## True now
+<what is proven, and how; numbers with their date>
+## Waiting on them
+<the yes or fact> · meanwhile: <what you do without it>
+Next: <the one thing to do now>
+```
+Write on it as things happen, not at the end. What they say on the way goes in word for word and is acted on.
 
-## A goal: the loop
+## 2. The loop
+Do the job for real first, the way they would, with what they really feed it, and note what came out. Then fix what cost it most, at the cause, and do it again. `Next` is always something they asked for, the last run's biggest loss, or a danger to their money, data or privacy; polish nobody asked for is not.
+- Ask early for every yes the end will need (restart, publish, spend) and go on without it.
+- Where a job would really spend, send or delete without that yes, use a copy, and see it fail to reach the real thing first.
+- One place that costs you three times gets replaced, not patched.
 
-1. **Clarify once.** Ask only what changes what gets built, else run straight to done.
-2. **Recall and design.** Standing decisions, `fleet lessons`, `memory_recall` (`harness_context` in Claude Desktop). Deep modules behind few, high test seams (`codebase-design`); see the key check fail first.
-3. **Open the watch pane** for this session. OpenCode: check `http://127.0.0.1:18430/api/health` (start `fleet ui` if down), then open `http://127.0.0.1:18430/?conversationId=<root-id>` with `$OPENCODE_SESSION_ID`. Antigravity: `[Fleet](sidecar://fleet/fleet_pane/)`, and pass `parent_conversation_id` when running OpenCode agents so the pane tracks this session. No browser: say so once and go on.
-4. **Hand out slices** that do not overlap, each in its own worktree when it writes code. A brief quotes the ask, names the files it owns and the command that proves it, and carries the facts the worker would otherwise read again.
-5. **One review of the finished thing.** Full tests once, then one cold `verifier` (`code-review`: Standards + Spec) that you, the lead, start after the final edit; more only for a one-way or wide-blast change. Workers prove their slice with the brief's command and start no reviewers.
-6. **Compound.** Report what you saw and what waits on the owner. Prefer a mechanical check to a new rule, and delete lines that change nothing. Friction goes to the vault inbox or `fleet lessons`.
+## 3. The end
+Strangers decide, not you. Put the new thing and what the user has today side by side, both real, with the same work in them: a mock-up that forgets what it is told drowns a tester in false faults. Tell a fresh helper on your strongest model (a small one skips half of this) who the user is, how they work down to how their words get in (typed, dictated, pasted), what they asked for, how to open both, and:
 
-When the owner says "wrap up", merge what is proven, name what is not, and stop. When a request repeats, use the matching snippet in [references/snippets.md](references/snippets.md).
+> Do what they will do with it today, with your own hands, the way they do it now in what they use today, and do the same there. After every step compare the screen with the one before: what changed that should not have, what stayed that should have changed? Press every button and the empty space around it, and each time type something right after; drag every edge, divider and slider, open every menu and choose something in it, type in every field, go back, close it and open it again. Once on a bad day too: empty, broken, twice, stopped half way.
+> Then answer: would you switch today, yes or no? And list everything that stopped, misled, slowed or annoyed you, or is nicer in what you use now, worst first: what you did, what you saw. No praise.
 
-## Squads
-
-Never ceremony for a one-file fix. Flat parallel work, never nested: one task per thread.
-
-| Job | Who | Model |
-|---|---|---|
-| Commands, tests, screenshots, playing a build, web research, logs, docs | `runner` | smallest (Haiku) |
-| Finding and reading | `explore` | smallest (Haiku) |
-| Building from a clear plan | `general`, one worktree per writer | middle (Sonnet) |
-| Plan, design, hard bugs, the final review | you, `architect`, `verifier` | the session's own |
-
-OpenCode sets these models by itself: name the agent, not the model. A session that does not run on Claude keeps every helper on its own model.
-
-| Host | Start helpers with | Pane and memory |
-|---|---|---|
-| **OpenCode** | `subagent({ agent })`, worktrees in `~/Work/scratch/` | Fleet plugin + `fleet` MCP |
-| **Antigravity** | `invoke_subagent`, `run_workflow`, `/swarm`, or OpenCode agents (`opencode_agent_run` MCP, `fleet opencode-agent run --agent <name>`) | sidecar, `SessionStart` + `Stop` hooks |
-| **Claude Code / Desktop (Code)** | `Agent` tool (`isolation: "worktree"`, `model` by job) | Fleet plugin hooks + `fleet` MCP |
-| **Claude Desktop (Chat / Cowork)** | a plan, a review or a handoff to Code | `fleet` MCP (`harness_context`, `lessons_*`, `memory_*`) |
-| **Freebuff Desktop** | its own sub-agent tools; isolate with branches | shared skills, `AGENTS.md`, `fleet` MCP; no hooks |
-
-## Changing the harness
-
-- **Measured:** `fleet efficiency` before and after on real sessions; `fleet ratchet` keeps an edit to rules or skills only when golden tasks score no worse inside the byte budget; `fleet audit --skills` checks size, triggers and prose.
-- **Everything has a price:** text and tools a new part adds to every session show up in `fleet efficiency --start`. A part that costs more than it saves goes.
-- **A skill or pack the owner sends** goes in with `fleet skills --add REPO`, never by editing `skills.json` by hand; it says what it costs. A tool they send: install it on its own, try it, write what worked in a short SKILL.md and add that folder the same way.
-- **Reusable checks:** a script worth keeping becomes a tested tool (`tool-forge`); the skill note names a fitting one by itself, so there is no need to search first.
-- **Nothing runs by itself:** `fleet evolve run` and `fleet guard run` only when the owner asks. A session's work ends with the session: never add a timer, cron job or automation. owner(2026-12-22): "remove any scheduled/automated tasks, i dont always have usage available"
-- **Safety:** validate file and frame paths, check loopback `Host`/`Origin` on routes that change state, call programs with argument lists, never leak names, keys or secrets.
+What they would meet within a month you fix, and send a new one. A big job needs three that would switch, each with another job.
+Then do it once more yourself where they use it, tick the boxes, set `State: over`, and tell them what they have now, the number before and after, and what waits on them. Stop what you started. Nothing keeps running on a timer.

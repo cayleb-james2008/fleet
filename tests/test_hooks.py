@@ -1,258 +1,76 @@
-"""Tests for portable cross-app SessionStart (`decisions_hook.py`) and Stop (`stop_gate.py`) hooks."""
-import json
-import os
-from pathlib import Path
-import subprocess
-import sys
-import tempfile
-import time
-import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-DECISIONS_HOOK = ROOT / 'scripts' / 'decisions_hook.py'
-STOP_GATE = ROOT / 'scripts' / 'stop_gate.py'
+"""What a chat is told, in the format of each app."""
+import json, unittest
+from base import Home
 
 
-class DecisionsHookTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.state = Path(self.tmp.name) / 'state'
-        self.state.mkdir()
-        self.decisions = self.state / 'decisions.md'
-        self.lessons = self.state / 'top-lessons.md'
-        self.decisions.write_text('# Decisions\n- Always verify real output.\n', encoding='utf-8')
-        self.lessons.write_text(
-            '# Top lessons\n\n- [3x, 2026-12-09] Run tests after the final edit.\n',
-            encoding='utf-8',
-        )
-        self.env = {
-            **os.environ,
-            'HARNESS_DECISIONS': str(self.decisions),
-            'HARNESS_LESSONS': str(self.lessons),
-            'HARNESS_NO_HINDSIGHT': '1',
-            'PYTHONDONTWRITEBYTECODE': '1',
-        }
+class Prompt(Home):
+    def test_the_project_and_the_rules_come_once(self):
+        ask = lambda text: self.hook('prompt', 'opencode', {'sessionID': 's', 'prompt': text, 'cwd': str(self.home)})['say']
+        first = ask('the hatchery page has a dead button')
+        self.assertIn('projects/shop-game.md', first); self.assertIn('Every button does something', first)
+        self.assertIn('Say what is modeled', first)  # the money page belongs to this project's work
+        self.assertEqual(ask('and make that button bigger on the hatchery page'), '')
+        self.assertEqual(ask('continue'), '')
 
-    def run_hook(self, *args, payload=None):
-        stdin_text = json.dumps(payload) if payload is not None else ''
-        return subprocess.run(
-            [sys.executable, str(DECISIONS_HOOK), *args],
-            input=stdin_text,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+    def test_a_project_made_with_a_tool_wins_over_the_tool(self):
+        find = self.use('projects').find_projects; names = lambda *a: [p.stem for p in find(self.vault, *a)]
+        self.assertEqual(names('use the bench to finish the egg game')[0], 'shop-game')
+        self.assertEqual(names('the bench is slow'), ['workbench']); self.assertEqual(names('fix it', '/home/u/code/shop-game'), ['shop-game']); self.assertEqual(names('fix it', '/home/u/elsewhere'), [])
 
-    def test_claude_antigravity_and_opencode_formats(self):
-        c = self.run_hook('--format', 'claude', payload={'cwd': str(ROOT)})
-        self.assertEqual(c.returncode, 0, c.stderr)
-        c_doc = json.loads(c.stdout)
-        self.assertEqual(c_doc['hookSpecificOutput']['hookEventName'], 'SessionStart')
-        ctx = c_doc['hookSpecificOutput']['additionalContext']
-        self.assertIn('Always verify real output.', ctx)
-        self.assertIn('Run tests after the final edit.', ctx)
-        self.assertIn('PROMOTE READY', ctx)
+    def test_a_word_added_to_a_nickname_still_finds_the_project(self):
+        (self.vault / 'projects/lantern-quest.md').write_text('---\naka: the lantern game\n---\n# Lantern quest\n')
+        find = self.use('projects').find_projects; names = lambda t: [p.stem for p in find(self.vault, t)]
+        self.assertEqual(names('overhaul the whole lantern game'), ['lantern-quest']); self.assertEqual(names('my lantern game is slow'), ['lantern-quest'])
+        self.assertEqual(names('a hatchery of my own'), [])  # one word after "the" stays said with it
 
-        a = self.run_hook('--format', 'antigravity', payload={'workspacePaths': [str(ROOT)]})
-        self.assertEqual(a.returncode, 0, a.stderr)
-        a_doc = json.loads(a.stdout)
-        a_msg = a_doc['injectSteps'][0]['systemMessage']['systemMessage']
-        self.assertIn('Always verify real output.', a_msg)
-        self.assertIn('PROMOTE READY', a_msg)
+    def test_a_command_or_a_list_of_everything_names_no_project(self):
+        find = self.use('projects').find_projects; names = lambda t: [p.stem for p in find(self.vault, t)]
+        self.assertEqual(names('Load the `workbench` skill and follow it. Arguments: the egg game is slow'), ['shop-game'])  # what an app makes of /workbench
+        self.assertEqual(names('Load the `workbench` skill and follow it. Arguments:'), []); self.assertEqual(names('use the workbench skill'), [])
+        for n in 'abcd': (self.vault / f'projects/thing-{n}.md').write_text(f'# {n}\n')
+        self.assertEqual(names('push all of them: shop-game, thing-a, thing-b, thing-c, thing-d'), [])
 
-        o = self.run_hook('--format', 'opencode', payload={'cwd': str(ROOT)})
-        self.assertEqual(o.returncode, 0, o.stderr)
-        o_doc = json.loads(o.stdout)
-        self.assertIn('Always verify real output.', o_doc['context'])
-        self.assertIn('FLEET WATCH PANE', o_doc['context'])
-        self.assertIn('conversationId=<root-id>', o_doc['context'])
+    def test_claude_and_antigravity_get_their_own_shapes(self):
+        out = self.hook('prompt', 'claude', {'session_id': 'c', 'prompt': 'the egg game page', 'cwd': str(self.home)})
+        self.assertIn('shop-game.md', out['hookSpecificOutput']['additionalContext'])
+        chat = self.home / 'chat.jsonl'; chat.write_text(json.dumps({'type': 'USER_INPUT', 'content': '<USER_REQUEST>the egg game page</USER_REQUEST>'}) + '\n')
+        p = {'conversationId': 'a', 'transcriptPath': str(chat), 'workspacePaths': [str(self.home)]}
+        self.assertIn('shop-game.md', self.hook('prompt', 'antigravity', p)['injectSteps'][0]['systemMessage']['systemMessage'])
+        self.assertEqual(self.hook('prompt', 'antigravity', p), {})  # the next model call of the same request
 
-    def test_recent_evolve_shipped_line_is_surfaced(self):
-        from datetime import datetime, timezone
-        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
-        (self.state / 'evolve').mkdir()
-        (self.state / 'evolve' / 'log.md').write_text(
-            f'- {stamp} SHIPPED: v3.1.0 abc12345: tightened verification\n',
-            encoding='utf-8',
-        )
-        res = self.run_hook('--format', 'opencode', payload={'cwd': str(ROOT)})
-        self.assertEqual(res.returncode, 0, res.stderr)
-        ctx = json.loads(res.stdout)['context']
-        self.assertIn('RECENT HARNESS UPDATE', ctx)
-        self.assertIn('v3.1.0', ctx)
+    def test_a_transcript_gives_the_request_before_this_one(self):
+        """Antigravity has written the new message down when its hook runs, Claude has not: both must find what the user answers."""
+        turns = self.use('transcript').turns; chat = self.home / 'a.jsonl'; ask = lambda t: {'type': 'USER_INPUT', 'content': f'<USER_REQUEST>{t}</USER_REQUEST>'}
+        chat.write_text('\n'.join(map(json.dumps, [ask('make it'), {'type': 'PLANNER_RESPONSE', 'content': '', 'tool_calls': [{'name': 'write_file', 'args': {'Path': '/a'}}]}, {'type': 'PLANNER_RESPONSE', 'content': 'Made it.'}, {'type': 'CHECKPOINT', 'step_index': 7}, ask('no')])))
+        now, before, cut = turns(chat); self.assertEqual((now.ask, now.did, now.reply, cut), ('no', [], '', '7')); self.assertEqual((before.ask, before.did, before.reply), ('make it', [('write_file', {'Path': '/a'})], 'Made it.'))
+        self.assertEqual(turns(self.home / 'nowhere')[0].ask, '')
 
-    def test_game_preset_is_selected_by_project_and_not_a_sibling(self):
-        projects = Path(self.tmp.name) / 'projects'
-        book = projects / 'open-ro' / 'playbook' / 'presets'
-        book.mkdir(parents=True)
-        (book / 'untitled-anime-card-game.md').write_text('UACG 740x1024 Pinterest', encoding='utf-8')
-        (book / 'anime-card-legends.md').write_text('ACL 4x3 Pinterest', encoding='utf-8')
-        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
-        for project, expected, excluded in (
-            ('untitled-anime-card-game-v2', 'UACG 740x1024', 'ACL 4x3'),
-            ('anime-card-legends', 'ACL 4x3', 'UACG 740x1024'),
-        ):
-            sub = projects / project / 'src'
-            sub.mkdir(parents=True)
-            result = self.run_hook('--format', 'opencode', payload={'cwd': str(sub)})
-            ctx = json.loads(result.stdout)['context']
-            self.assertIn(expected, ctx)
-            self.assertNotIn(excluded, ctx)
-        other = projects / 'another-game'
-        other.mkdir()
-        result = self.run_hook('--format', 'opencode', payload={'cwd': str(other)})
-        self.assertNotIn('UACG 740x1024', json.loads(result.stdout)['context'])
+    def test_coming_back_on_a_done_is_told_how_it_becomes_a_test(self):
+        ask = lambda text, got: self.hook('prompt', 'opencode', {'sessionID': 's', 'prompt': text, 'got': got, 'cwd': str(self.home)}).get('say', '')
+        self.assertIn('fleet case', ask('no bro, its still blank', 'Fixed. The page now shows your balance.'))
+        self.assertEqual(ask('nice, and a map of the farm', 'Fixed. The page now shows your balance.'), '')
+        self.assertEqual(ask('no, the blue one', 'Which of the two do you mean?'), '')
+        self.assertEqual(self.hook('prompt', 'opencode', {'sessionID': 's', 'prompt': 'still blank', 'got': 'Fixed.', 'helper': True, 'cwd': str(self.home)}).get('say', ''), '')
 
-    def test_missing_game_preset_is_visible_not_silent(self):
-        projects = Path(self.tmp.name) / 'projects'
-        game = projects / 'anime-card-legends'
-        game.mkdir(parents=True)
-        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
-        result = self.run_hook('--format', 'opencode', payload={'cwd': str(game)})
-        self.assertIn('GAME PRESET MISSING', json.loads(result.stdout)['context'])
-
-    def test_detached_game_worktrees_keep_their_own_preset(self):
-        projects = Path(self.tmp.name) / 'projects'
-        book = projects / 'open-ro' / 'playbook' / 'presets'
-        book.mkdir(parents=True)
-        self.env['FLEET_PROJECTS_ROOT'] = str(projects)
-        for game, preset, marker, other in (
-            ('untitled-anime-card-game-v2', 'untitled-anime-card-game.md', 'UACG_UNIQUE', 'ACL_UNIQUE'),
-            ('anime-card-legends', 'anime-card-legends.md', 'ACL_UNIQUE', 'UACG_UNIQUE'),
-        ):
-            root = projects / game
-            root.mkdir()
-            (book / preset).write_text(marker, encoding='utf-8')
-            subprocess.run(['git', 'init', '-q', str(root)], check=True, timeout=10)
-            (root / 'fixture.txt').write_text('fixture', encoding='utf-8')
-            subprocess.run(['git', '-C', str(root), 'add', 'fixture.txt'], check=True, timeout=10)
-            subprocess.run(['git', '-C', str(root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], check=True, timeout=10)
-            worktree = Path(self.tmp.name) / ('delegated-' + game)
-            subprocess.run(['git', '-C', str(root), 'worktree', 'add', '--detach', '-q', str(worktree)], check=True, timeout=10)
-            nested = worktree / 'nested'
-            nested.mkdir()
-            result = self.run_hook('--format', 'opencode', payload={'cwd': str(nested)})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            context = json.loads(result.stdout)['context']
-            self.assertIn(marker, context)
-            self.assertNotIn(other, context)
+    def test_broken_input_never_breaks_a_chat(self):
+        for bad in ('', 'not json', '[]', '{"prompt": 5}'):
+            for app in ('claude', 'codex', 'antigravity', 'opencode'): self.assertIsInstance(self.hook('prompt', app, bad), dict)
 
 
-class StopGateTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.proj = self.root / 'proj'
-        self.proj.mkdir()
-        (self.proj / '.git').mkdir()
-        self.state_dir = self.root / 'stop-state'
-        self.env = {
-            **os.environ,
-            'STOP_GATE_STATE_DIR': str(self.state_dir),
-            'PYTHONDONTWRITEBYTECODE': '1',
-        }
+class Words(Home):
+    def test_their_words_come_back_whole_after_a_memory_cut(self):
+        ask = '/ship the egg game: ' + 'every screen, every sound. ' * 60 + 'no pop-ups'
+        for text in (ask, 'and make the egg gold'): self.hook('prompt', 'claude', {'session_id': 'c', 'prompt': text, 'cwd': str(self.home)})
+        said = self.hook('cut', 'claude', {'session_id': 'c'})['hookSpecificOutput']['additionalContext']
+        self.assertIn(ask, said); self.assertIn('and make the egg gold', said); self.assertIn('/ship', said.split('>>>')[1]); self.assertIn('shop-game.md', said)
 
-    def run_gate(self, fmt, payload):
-        res = subprocess.run(
-            [sys.executable, str(STOP_GATE), '--format', fmt],
-            input=json.dumps(payload),
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        self.assertEqual(res.returncode, 0, res.stderr)
-        return json.loads(res.stdout)
-
-    def test_inactive_without_contract(self):
-        self.assertEqual(self.run_gate('antigravity', {'cwd': str(self.proj), 'conversationId': 'c1'}), {})
-        self.assertEqual(self.run_gate('claude', {'cwd': str(self.proj), 'session_id': 's1'}), {})
-        self.assertEqual(self.run_gate('opencode', {'cwd': str(self.proj), 'conversationId': 'o1'}), {'blocked': False})
-
-    def test_active_contract_blocks_across_formats_and_caps_at_two(self):
-        harness = self.proj / '.harness'
-        harness.mkdir()
-        contract = harness / 'contract.json'
-        contract.write_text(json.dumps({
-            'active': True,
-            'verify_cmd': 'exit 1',
-            'features': [{'id': 'F1', 'desc': 'passes check', 'passes': False}],
-        }), encoding='utf-8')
-
-        ag1 = self.run_gate('antigravity', {
-            'cwd': str(self.proj), 'conversationId': 'c-ag',
-            'terminationReason': 'NO_TOOL_CALL', 'continuationActive': False,
-        })
-        self.assertEqual(ag1['decision'], 'continue')
-        self.assertIn('1/2', ag1['reason'])
-
-        ag2 = self.run_gate('antigravity', {
-            'cwd': str(self.proj), 'conversationId': 'c-ag',
-            'terminationReason': 'NO_TOOL_CALL', 'continuationActive': True,
-        })
-        self.assertEqual(ag2['decision'], 'continue')
-        self.assertIn('2/2', ag2['reason'])
-
-        ag3 = self.run_gate('antigravity', {
-            'cwd': str(self.proj), 'conversationId': 'c-ag',
-            'terminationReason': 'NO_TOOL_CALL', 'continuationActive': True,
-        })
-        self.assertEqual(ag3, {})
-
-        cl1 = self.run_gate('claude', {'cwd': str(self.proj), 'session_id': 'c-cl', 'stop_hook_active': False})
-        self.assertEqual(cl1['decision'], 'block')
-        self.assertIn('1/2', cl1['reason'])
-
-        oc1 = self.run_gate('opencode', {'cwd': str(self.proj), 'conversationId': 'c-oc'})
-        self.assertTrue(oc1['blocked'])
-        self.assertIn('1/2', oc1['reason'])
-
-        # Passing contract allows clean stop
-        contract.write_text(json.dumps({
-            'active': True,
-            'verify_cmd': 'true',
-            'features': [{'id': 'F1', 'desc': 'passes check', 'passes': True}],
-        }), encoding='utf-8')
-        self.assertEqual(self.run_gate('antigravity', {'cwd': str(self.proj), 'conversationId': 'c-ok'}), {})
-        self.assertEqual(self.run_gate('opencode', {'cwd': str(self.proj), 'conversationId': 'c-ok'}), {'blocked': False})
-
-    def loop(self, body, age=0):
-        folder = self.proj / '.loop'
-        folder.mkdir()
-        (folder / 'verify').write_text(f'#!/bin/bash\n{body}\n')
-        (folder / 'verify').chmod(0o755)
-        (folder / 'STATE.md').write_text('status: running\n')
-        os.utime(folder / 'STATE.md', (time.time() - age,) * 2)
-
-    def test_a_loop_nobody_wrote_to_for_a_day_is_over(self):
-        self.loop('exit 3', age=25 * 3600)
-        payload = {'cwd': str(self.proj), 'sessionID': 's'}
-        self.assertEqual(self.run_gate('opencode', payload), {'blocked': False})
-        os.utime(self.proj / '.loop' / 'STATE.md')
-        self.assertIn('exit 3', self.run_gate('opencode', payload)['reason'])
-
-    def test_a_check_over_its_time_ends_with_all_it_started(self):
-        late = self.root / 'late'
-        self.loop(f'(sleep 1.5; touch "{late}") & wait')
-        code = (f'import sys; sys.path.insert(0, {str(STOP_GATE.parent)!r}); import stop_gate; stop_gate.VERIFY_TIMEOUT_SECS = .3; '
-                f'print(stop_gate.evaluate({{"cwd": {str(self.proj)!r}}}, "opencode")["reason"])')
-        done = subprocess.run([sys.executable, '-c', code], env=self.env, capture_output=True, text=True, timeout=15)
-        self.assertIn('timed out', done.stdout, done.stderr)
-        time.sleep(1.6)
-        self.assertFalse(late.exists())
-
-    def test_unsafe_verify_cmd_is_refused(self):
-        harness = self.proj / '.harness'
-        harness.mkdir()
-        for bad in ('rm -rf /', 'git push --force origin main', 'cat .env'):
-            (harness / 'contract.json').write_text(json.dumps({'active': True, 'verify_cmd': bad}), encoding='utf-8')
-            out = self.run_gate('claude', {'cwd': str(self.proj), 'session_id': 'unsafe'})
-            self.assertEqual(out['decision'], 'block', bad)
-            self.assertIn('Refused unsafe contract verify_cmd', out['reason'])
+    def test_keys_wrappers_and_helpers_stay_out(self):
+        key = 'sk-' + 'a1B2' * 8
+        self.hook('prompt', 'claude', {'session_id': 'c', 'prompt': f'use {key} <system-reminder>not theirs</system-reminder>', 'cwd': str(self.home)})
+        self.hook('prompt', 'opencode', {'sessionID': 'h', 'prompt': 'a brief for a helper', 'helper': True, 'cwd': str(self.home)})
+        kept = ''.join(f.read_text() for f in (self.state / 'words').glob('*')); self.assertIn('[key left out]', kept)
+        for text in (key, 'not theirs', 'a brief for a helper'): self.assertNotIn(text, kept)
+        self.assertEqual((self.state / 'words/c.jsonl').stat().st_mode & 0o077, 0)
 
 
-if __name__ == '__main__':
-    unittest.main()
+if __name__ == '__main__': unittest.main()

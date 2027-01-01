@@ -1,6 +1,6 @@
 {
   "name": "fleet-local",
-  "description": "Local marketplace for the unified Fleet harness and swarm command center.",
+  "description": "Fleet, from this folder.",
   "owner": {
     "name": "local"
   },
@@ -8,8 +8,8 @@
     {
       "name": "fleet",
       "source": "./",
-      "description": "Unified portable agent harness and multi-agent swarm command center for Antigravity, Claude Code, Codex, and OpenCode.",
-      "version": "3.4.0"
+      "description": "Your agents know your rules, find your project, look at their work before \"done\", and learn from your corrections. For OpenCode, Antigravity, Claude Code and Codex.",
+      "version": "4.0.0"
     }
   ]
 }

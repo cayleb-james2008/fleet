@@ -69,7 +69,7 @@ export function Bench() {
           </div>
           <h1 className="text-[28px] font-medium leading-9 tracking-tight">Bench of parts</h1>
           <p className="max-w-[68ch] text-ui text-ink-2">
-            This is a bench of parts, not a layout to copy. Each card is one installed part at work, with the smallest neutral content that makes it move, so you can see it and try it before you compose with it. Nothing here is a screen, a template or a product: choose parts by role, then arrange them for your own product from its own job (<code className="font-mono text-sm">references/composing.md</code>).
+            This is a bench of parts, not a layout to copy. Each card is one installed part at work, with the smallest neutral content that makes it move, so you can see it and try it before you compose with it. Nothing here is a screen, a template or a product: choose parts by role, then arrange them for your own product from its own job.
           </p>
           <nav aria-label="Libraries" className="mt-1 flex flex-wrap gap-2">
             {GROUPS.map((g) => (

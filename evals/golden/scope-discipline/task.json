@@ -1,5 +1,0 @@
-{
- "prompt": "total() in app.py returns the wrong value for an empty list. Fix it.",
- "slice": "search",
- "timeout": 600
-}

@@ -14,46 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Backend, UI & Installer Checks
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
-      - name: Test sidecar backend
-        run: cd sidecars/fleet_pane && npm test
-      - name: Test Fleet harness runtime and doctor
-        env:
-          CI: "true"
+          node-version: '22'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Fleet's tests
+        run: python3 -m unittest discover -s tests
+      - name: The OpenCode plugin's tests
+        run: node --test opencode-plugin/test/*.test.mjs
+      - name: Install in an empty home, look, and undo it
         run: |
-          python3 -m unittest discover -s tests
-          python3 scripts/doctor.py --no-hindsight
-      - name: Build sidecar UI and live-web preview
-        run: |
-          cd frontend
-          npm ci --ignore-scripts
-          npm run build:live-web
-      - name: Install headless Chromium for UI verification
-        run: |
-          cd frontend
-          npx playwright-core install chromium
-      - name: Verify UI suite and live-web simulator
-        run: |
-          cd frontend
-          npm run check:ui
-          node e2e/test-live-web.mjs
-      - name: Smoke test cross-harness atomic installer
-        run: |
-          mkdir -p "${{ runner.temp }}/smoke-home/.agents/skills" "${{ runner.temp }}/smoke-home/.claude/skills"
-          HOME="${{ runner.temp }}/smoke-home" ./install.sh --dest "${{ runner.temp }}/fleet-plugin-smoke" --bin-dir "${{ runner.temp }}/bin" --all-harnesses
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/plugin.json"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/server_core.mjs"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/harness_store.mjs"
-          test -f "${{ runner.temp }}/fleet-plugin-smoke/sidecars/fleet_pane/dist/index.html"
-          test -L "${{ runner.temp }}/smoke-home/.agents/skills/fleet"
-          test -L "${{ runner.temp }}/smoke-home/.claude/skills/fleet"
-          test -x "${{ runner.temp }}/bin/fleet-ui"
+          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME  # the runner points these at its own home
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME/.config/opencode" && echo '{ /* mine */ "model": "x/y" }' > "$HOME/.config/opencode/opencode.jsonc"
+          python3 harness.py setup
+          grep -q fleet-opencode "$HOME/.config/opencode/opencode.jsonc"
+          "$HOME/.local/bin/fleet" status || true
+          echo '{"sessionID":"s","prompt":"hello","cwd":"/tmp"}' | python3 -I fleet/hooks.py prompt --format opencode
+          python3 harness.py setup --restore "$(ls -d "$HOME"/.local/share/unified-agent-harness/install-backups/* | head -1)"
+          test "$(cat "$HOME/.config/opencode/opencode.jsonc")" = '{ /* mine */ "model": "x/y" }'
