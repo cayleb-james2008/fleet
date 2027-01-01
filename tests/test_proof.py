@@ -40,6 +40,16 @@ class Runs(Home):
         with contextlib.redirect_stdout(out): run.table(self.home / 'out')
         said = out.getvalue(); self.assertIn('open-one', said); self.assertNotIn('secret-one', said); self.assertIn('(sealed)', said); self.assertIn('50%', said); self.assertIn('1 runs did not count', said)
 
+    def test_a_case_whose_check_cannot_run_here_is_left_out_and_said(self):
+        import contextlib, io
+        from unittest import mock
+        run = self.use('proof.run'); root = run.cases.root(); played = []
+        for name in ('fine', 'no-good-result', 'broken', 'sealed/hidden-one'): (root / name).mkdir(parents=True); (root / name / 'job.json').write_text('{"ask": "hi"}')
+        def known(job, out, tag, judged=True): return (None, 'MISSING') if job.name == 'no-good-result' else (job.name == 'fine', 'lune: no such file')
+        run.known, run.room.missing, run.play, run.table = known, lambda: [], lambda jobs, *a: played.extend(j.name for j in jobs), lambda *a: None; out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(run.os, 'nice'): run.main(['--use', 'plain', '--out', str(self.home / 'out')])
+        self.assertEqual(sorted(played), ['fine', 'no-good-result']); self.assertIn('broken: lune: no such file', out.getvalue()); self.assertIn('(a sealed case)', out.getvalue()); self.assertNotIn('hidden-one', out.getvalue())
+
     def test_a_big_pile_of_cases_is_sampled_newest_of_every_kind_first(self):
         run = self.use('proof.run'); jobs = []
         for day, kind in [*((f'2026-12-{d:02}', 'look') for d in range(1, 10)), ('2026-11-01', 'works'), ('2026-10-01', 'misread')]:

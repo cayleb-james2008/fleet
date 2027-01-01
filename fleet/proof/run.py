@@ -53,7 +53,7 @@ def setup(job, run, homes, spec):
     if code != 0: raise RuntimeError('setup: ' + why)
 
 
-def check(job, run, homes, spec, seconds, wait=None):
+def check(job, run, homes, spec, seconds, wait=None, judged=True):
     """The case's own check; questions it leaves for eyes go to the judge."""
     out = run / 'checked'; shutil.rmtree(out, ignore_errors=True); out.mkdir()
     for f in ('reply.txt', 'events.jsonl'): (run / f).touch()
@@ -63,7 +63,7 @@ def check(job, run, homes, spec, seconds, wait=None):
     if start.is_dir(): binds.append((start, '/tmp/start'))
     if (job / 'hidden').is_dir(): binds.append((job / 'hidden', '/tmp/check/hidden'))
     code, why = inside(run, homes, spec, ['python3', '-B', '/tmp/check/check.py'], 'check', 420, cwd=home(spec.get('cwd', '~')), env=env, binds=binds, rw=[(out, '/tmp/out')])
-    return settle(out, wait) if code == 0 and (out / 'judge.json').exists() else (code == 0, why)
+    return settle(out, wait) if judged and code == 0 and (out / 'judge.json').exists() else (code == 0, why)
 
 
 def one(job, arm, n, model, out, folder):
@@ -100,23 +100,40 @@ def agy(run, homes, cwd, ask, model, config, spec):
     return code, seconds, parse(run / 'events.jsonl')
 
 
+def known(job, out, tag, wait=None, judged=True):
+    """(the check's answer, why) about a result the case came with. No answer: it has none like that, or nobody judged its pictures."""
+    have = (job / tag).is_dir() or any(r.get(tag) for r in read_json(job / 'job.json').get('repos', []))
+    if tag != 'nothing' and not have: return None, 'MISSING'
+    run = out / job.name / tag; room.clear(run); run.mkdir(parents=True); spec, homes, _ = ground(job, 'plain', out, tag if have else 'start'); setup(job, run, homes, spec)
+    if (job / tag / 'home').is_dir(): shutil.copytree(job / tag / 'home', run / 'up', dirs_exist_ok=True, symlinks=True)
+    if (job / tag / 'apply.sh').exists():
+        code, why = inside(run, homes, spec, ['bash', '/tmp/apply.sh'], 'apply', 180, binds=[(job / tag / 'apply.sh', '/tmp/apply.sh')])
+        if code != 0: raise RuntimeError('apply: ' + why)
+    if (job / tag / 'reply.txt').exists(): shutil.copyfile(job / tag / 'reply.txt', run / 'reply.txt')
+    return check(job, run, homes, spec, 60, wait, judged)
+
+
 def vet(job, out, wait=None):
     """A case is a test when its good result passes and both the bad one and doing nothing fail."""
     def look(tag, want):
-        have = (job / tag).is_dir() or any(r.get(tag) for r in read_json(job / 'job.json').get('repos', []))
-        if tag != 'nothing' and not have: return f'{tag}: MISSING'
-        run = out / job.name / tag; room.clear(run); run.mkdir(parents=True); spec, homes, _ = ground(job, 'plain', out, tag if have else 'start')
-        try:
-            setup(job, run, homes, spec)
-            if (job / tag / 'home').is_dir(): shutil.copytree(job / tag / 'home', run / 'up', dirs_exist_ok=True, symlinks=True)
-            if (job / tag / 'apply.sh').exists():
-                code, why = inside(run, homes, spec, ['bash', '/tmp/apply.sh'], 'apply', 180, binds=[(job / tag / 'apply.sh', '/tmp/apply.sh')])
-                if code != 0: raise RuntimeError('apply: ' + why)
+        try: ok, why = known(job, out, tag, wait)
         except RuntimeError as e: return f'{tag}: {e}'
-        if (job / tag / 'reply.txt').exists(): shutil.copyfile(job / tag / 'reply.txt', run / 'reply.txt')
-        ok, why = check(job, run, homes, spec, 60, wait)
-        return f'{tag}: LATER, the pictures were not judged' if ok is None else f"{tag}: {'right' if ok == want else 'WRONG'} ({'passes' if ok else 'fails'}) {why[:260]!r}"
+        if ok is None: return f'{tag}: MISSING' if why == 'MISSING' else f'{tag}: LATER, the pictures were not judged'
+        return f"{tag}: {'right' if ok == want else 'WRONG'} ({'passes' if ok else 'fails'}) {why[:260]!r}"
     with ThreadPoolExecutor(3) as pool: return list(pool.map(lambda x: look(*x), (('good', True), ('bad', False), ('nothing', False))))
+
+
+def fit(jobs, out, workers=8):
+    """The cases whose check can do its work here. One that fails the case's own good result (a program it needs is gone) would be a miss for everybody, and in a sealed case nobody would see it."""
+    done = read_json(out / '_fit.json', {})
+    def look(job):
+        try: ok, why = (True, '') if done.get(job.name) else known(job, out / '_fit', 'good', judged=False)
+        except RuntimeError as e: ok, why = False, str(e)
+        return ok is not False, why
+    with ThreadPoolExecutor(workers) as pool: seen = list(pool.map(look, jobs))
+    for job, (ok, why) in zip(jobs, seen):
+        if not ok: print('Left out, its check fails its own good result here:', '(a sealed case)' if job.parent.name == 'sealed' else f'{job.name}: {why[-200:]}')
+    room.clear(out / '_fit'); (out / '_fit.json').write_text(json.dumps({j.name: True for j, (ok, _) in zip(jobs, seen) if ok})); return [j for j, (ok, _) in zip(jobs, seen) if ok]
 
 
 def sure(k, n, z=1.96):
@@ -170,6 +187,7 @@ def main(argv):
     os.nice(10)  # the user's own work goes first
     jobs = [j for j in jobs if read_json(j / 'job.json', {}).get('checked') != 'later' or cases.check(j.name, None) == 0]  # nobody could judge its pictures when it was made
     if not jobs: print('No cases yet: `fleet case` saves one from a correction.'); return 2
+    out.mkdir(parents=True, exist_ok=True); jobs = fit(jobs, out, o.workers)
     for a in use:
         if a != 'plain' and not (out / '_arms' / a).is_dir(): arms.build(out / '_arms' / a, off=[a[3:]] if a.startswith('no-') else ())
     print(f'{len(jobs)} cases, {len(use)} harnesses, {o.runs} runs each on {o.model}: {out}'); play(jobs, use, o.runs, o.model, out, out / '_arms', o.workers, o.quiet); table(out, o.by)

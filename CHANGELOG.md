@@ -8,10 +8,12 @@ Fleet starts over, smaller. It was measured for the first time against the plain
 
 | Right the first time | Plain model | Fleet 3 | Fleet 4 |
 | --- | --- | --- | --- |
-| 15 past requests of kinds he had corrected before (Gemini 4 Neon, 75 runs each) | 51% | 55% | 83% |
-| 9 sealed requests of kinds no rule mentions yet (Claude Haiku 5.5, 45 runs each) | 51% | 53% | 47% |
+| 15 past requests of kinds corrected before (Gemini 4 Neon, 75 runs each) | 51% | 55% | 83% |
+| 9 sealed requests of kinds no rule mentions yet (Claude Haiku 5.5, 45 runs each) | 58% | 56% | 60% |
 
-A request cost 22% more than with Fleet 3 in the first group and 18% more in the second; one that came out right cost 19% less in the first and 35% more in the second. The second group shows no gain for any harness. An earlier text of Fleet 4 got 49% there.
+A request cost 22% more than with Fleet 3 in the first group and 18% more in the second; one that came out right cost 19% less in the first and 9% more in the second. The second group shows no gain for any harness; an earlier text of Fleet 4 got 56% there.
+
+The sealed requests were opened after the last of these runs, and `CORE.md` was changed by what they showed: what you tell an agent to scrap is deleted for real, "we could" and "maybe" are orders, and a screen shows only what you asked for. No sealed requests are left, so that change has no independent proof.
 
 ### New
 
@@ -19,7 +21,7 @@ A request cost 22% more than with Fleet 3 in the first group and 18% more in the
 - **Rules by kind of work.** `rules/<topic>.md` in the vault starts with the words that call it, and a chat gets a page when your words do. Nothing is ranked by age any more: the old list of 12 lessons always dropped its oldest.
 - **Your words survive a memory cut.** They are kept in a private file and given back whole.
 - **`fleet case`**: a correction becomes a test, from snapshots of the project at the moment you asked and at the moment you came back.
-- **`fleet prove`**: the plain model, the harness, and the harness without each part, on those cases, in a sealed room without access to your home, your services or your screen.
+- **`fleet prove`**: the plain model, the harness, and the harness without each part, on those cases, in a sealed room without access to your home, your services or your screen. A case whose check cannot run on this computer is left out and named: it would count as a miss for everybody.
 - **`fleet look`**: pictures of a page on a desktop and a phone, and a list of what is broken on it.
 - **`fleet learn`**: files what was found out on the page where the next chat gets it; a rule goes in only when it fixes its case and breaks no other.
 - **A rule can say where it came from.** A comment beside a line in `CORE.md` or a rule page (`<!-- owner(date): "their words" -->`) stays in the file and no chat is given it, so a source costs nothing. `fleet learn` writes its own.
