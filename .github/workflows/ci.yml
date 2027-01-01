@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.10', '3.14']
     steps:
@@ -36,6 +37,7 @@ jobs:
         run: node --test opencode-plugin/test/*.test.mjs
       - name: Install in an empty home, look, and undo it
         run: |
+          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME  # the runner points these at its own home
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME/.config/opencode" && echo '{ /* mine */ "model": "x/y" }' > "$HOME/.config/opencode/opencode.jsonc"
           python3 harness.py setup
           grep -q fleet-opencode "$HOME/.config/opencode/opencode.jsonc"
