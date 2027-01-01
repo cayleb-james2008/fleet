@@ -85,5 +85,15 @@ class Learn(Home):
         self.assertEqual(add('Something else entirely worth knowing.'), 1); self.assertEqual(page.read_text(), before)
         self.assertEqual(quiet(learn.main, ['--topic', 'nowhere', 'x'])[0], 1)
 
+    def test_where_a_rule_came_from_stands_beside_it_and_no_chat_is_given_it(self):
+        learn = self.use('learn'); page = self.vault / 'rules/screens.md'; page.write_text(page.read_text() + '<!-- why: three complaints\nin one week -->\n- No empty cards. <!-- owner(2026-12-01) -->\n')
+        self.assertIn('<!-- proposed(fleet learn, 20', learn.put('screens', 'A chart without data says since when.')[0]); self.assertIn(': case blank-chart -->', learn.put('screens', 'Never a dash for a number.', 'blank-chart')[0])
+        said = self.use('context').note('the page is empty', self.home, vault=self.vault)[0]; self.assertIn('- No empty cards.\n'.strip(), said); self.assertNotIn('<!--', said); self.assertNotIn('three complaints', said)
+
+    def test_half_of_the_rules_is_tried_with_the_other_half_in_place(self):
+        (self.vault / 'rules/owner.md').write_text('# The user\n- Likes blue. <!-- owner(2026-12-01) -->\n'); rule = self.use('proof.rule'); seen = []; rule.better = lambda edit, *a: seen.append(edit) or True
+        new = self.home / 'CORE.md'; new.write_text('# Work\n- Look twice.\n'); quiet(rule.main, ['--case', 'x', str(new)]); mine = self.home / 'owner.md'; mine.write_text('# The user\n- Likes red.\n'); quiet(rule.main, ['--case', 'x', str(mine)])
+        self.assertIn('Look twice.\n\n# The user\n- Likes blue.\n', seen[0]['AGENTS.md']); self.assertIn('# How to work here', seen[1]['AGENTS.md']); self.assertIn('Likes red', seen[1]['AGENTS.md']); self.assertNotIn('<!-- owner', seen[0]['AGENTS.md'])
+
 
 if __name__ == '__main__': unittest.main()

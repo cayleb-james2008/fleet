@@ -3,14 +3,14 @@ rules for that kind of work. Nothing is said twice in one chat."""
 import re
 from pathlib import Path
 from .projects import find_projects, folders
-from .store import HOME, read, short, vault_root
+from .store import HOME, read, short, told, vault_root
 
 SMALL_TALK = re.compile(r"\W*(?:(?:ok(?:ay)?|yes|yep|yeah|no|nope|sure|thanks?|thank you|ty|continue|go(?: on| ahead)?|keep going|proceed|do it|perfect|nice|great|cool|good|lmk|please|pls|bro|man)\W*){1,5}", re.I)
 
 # how a reply that says "done" sounds, and how somebody who comes back on it does: measured on 2,282 real follow-ups, the pair is there in three of
 # four corrections, and one time in four that it is there it is one. So the hint says "if"; the chat, which reads both, decides.
 SAID_DONE = re.compile(r"\b(?:done|fixed|finished|completed?|shipped|live|built|rebuilt|added|removed|updated|changed|replaced|made|created|pushed|merged|installed|works|working|ready|now (?:shows?|has|have|is|are|counts?|opens?|runs?|plays?))\b", re.I)
-NOT_IT = re.compile(r"\b(?:no|not|\w+n'?t|cannot|never|nothing|none|still|again|wrong|bad|weird|brok\w*|break\w*|missing|ugly|slop|terrible|horrible|awful|worse|crap\w*|shit\w*|too|why|where'?s|remove|instead|supposed|should\w*|need(?:s|ed)? to|looks?|fix|bug\w*|off|blank|empty|cut|stuck|slow|lag\w*|hate)\b", re.I)
+NOT_IT = re.compile(r"\b(?:no|not|\w+n'?t|cannot|never|nothing|none|still|again|wrong|bad|weird|brok\w*|break\w*|missing|ugly|slop|terrible|horrible|awful|worse|crap\w*|shit\w*|too|why|where'?s|remove|instead|supposed|should\w*|need(?:s|ed)? to|looks?|fix|bug\w*|off|blank|empty|cut|stuck|slow|lag\w*|hate)\b", re.I)  # proposed(claude, 2026-12-31): words to look for, no gate
 CASE = 'If they are correcting something you called done: fix it, look for the same slip elsewhere, then, as the last thing before you answer, make it a test: run `fleet case "a few of their words"` and do what it says.'
 
 
@@ -24,7 +24,7 @@ def topics(vault, text, place):
         if not m: continue
         try: fits = re.search(rf'\b(?:{m[1]})\b', text, re.I) or (m[2] and re.search(m[2], place))
         except re.error: continue
-        if fits: yield f.stem, page[m.end():].strip()
+        if fits: yield f.stem, told(page[m.end():]).strip()
 
 
 def open_run(vault, slug):

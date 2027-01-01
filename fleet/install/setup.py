@@ -5,7 +5,7 @@
 The rules are written once, to ~/.agents/AGENTS.md: CORE.md, then your own from <vault>/rules/owner.md. Every app reads that file."""
 import argparse, os, sys, time
 from pathlib import Path
-from ..store import HOME, ROOT, read, short, state_dir, vault_root
+from ..store import HOME, ROOT, read, short, state_dir, told, vault_root
 from . import apps
 from .journal import Journal, exists, restore
 
@@ -13,15 +13,15 @@ START = {'Home.md': '# Memory\nOne note per project in `projects/`, rules by kin
          'rules/screens.md': '''when: dashboards?|ui|ux|front ?end|web ?(?:site|app|page)s?|pages?|screens?|buttons?|menus?|layout|css|html
 # Screens: apps, dashboards, websites
 Look for each of these in your own pictures before "done" (`fleet look PAGE`):
-- Blank areas, a lone dash, "no data". Trace each to its cause and fill it; what can never be filled goes.
+- Blank areas, a lone dash, "no data". Trace each to its cause and fill it; what cannot be filled goes.
 - A control that does nothing: click every button, open every menu, drag every divider, type in every field.
 - Text that spills, overlaps or gets cut; code words and ids in the user's face.
 '''}
 
 
-def rules():
-    """The one page every app reads."""
-    own = vault_root() / 'rules/owner.md'; parts = [read(ROOT / 'CORE.md').rstrip()] + ([read(own).rstrip()] if own.is_file() else [])
+def rules(**new):
+    """The one page every app reads. `core`, `owner`: the text of that half as it would be."""
+    own = vault_root() / 'rules/owner.md'; parts = [told(t).rstrip() for t in (new.get('core') or read(ROOT / 'CORE.md'), new.get('owner') or read(own)) if t]
     return f'<!-- Built by `fleet setup` from CORE.md and {short(own)}: edit those, not this file. -->\n' + '\n\n'.join(parts) + '\n'
 
 

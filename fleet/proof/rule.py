@@ -1,10 +1,11 @@
 """fleet prove rule: a rule changes only if that fixes the case and breaks no other.
 
-  fleet prove rule --case NAME FILE        FILE holds the new text of AGENTS.md or of a page in the vault's rules/ folder
+  fleet prove rule --case NAME FILE        FILE holds the new text of CORE.md, of owner.md or of another page in the vault's rules/ folder
 The case runs 3 times under the rules as they are and as they would be, then the other cases that this text could touch."""
 import argparse, shutil, tempfile
 from pathlib import Path
-from ..store import HOME, read, short, vault_root, write
+from ..install.setup import rules
+from ..store import read, short, vault_root
 from . import arms, run
 
 MOST = 8  # other cases looked at
@@ -36,7 +37,7 @@ def better(edit, name, runs=3, model=run.MODEL):
 
 def main(argv):
     p = argparse.ArgumentParser(prog='fleet prove rule', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('file', type=Path); p.add_argument('--case', required=True); p.add_argument('--runs', type=int, default=3); o = p.parse_args(argv)
-    name = 'AGENTS.md' if o.file.name in ('AGENTS.md', 'owner.md', 'CORE.md') else f'rules/{o.file.name}'
-    if not better({name: read(o.file)}, o.case, o.runs): return 1
-    print(f"Kept. Put it in place: {'CORE.md or the vault rules/owner.md, then `fleet setup`' if name == 'AGENTS.md' else short(vault_root() / name)}")
+    text, half = read(o.file), {'CORE.md': 'core', 'owner.md': 'owner'}.get(o.file.name)  # the always-on page is made of these two
+    if not better({'AGENTS.md': rules(**{half: text})} if half else {f'rules/{o.file.name}': text}, o.case, o.runs): return 1
+    print('Kept. Put it in place: ' + ('CORE.md, then `fleet setup`' if half == 'core' else short(vault_root() / 'rules' / o.file.name) + (', then `fleet setup`' if half else '')))
     return 0

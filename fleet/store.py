@@ -37,6 +37,11 @@ def read(path, default=''):
     except OSError: return default
 
 
+def told(text):
+    """What a chat is given of a rule page: a comment beside a rule says where it came from, and stays in the file."""
+    return re.sub(r'(?m)^[ \t]*<!--(?:(?!-->)[\s\S])*-->[ \t]*\n|[ \t]*<!--[\s\S]*?-->', '', text)
+
+
 def read_json(path, default=None):
     try: return json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError): return default

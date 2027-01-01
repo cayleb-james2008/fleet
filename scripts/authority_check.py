@@ -82,6 +82,13 @@ def sha(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
 
 
+def at_source():
+    """The built page has no comments: a line of it is as good as the line it was made from, in CORE.md or owner.md."""
+    halves = [FLEET / "CORE.md", HOME / "Work" / "vault" / "rules" / "owner.md"]
+    lines = [line for p in halves if p.is_file() for line in p.read_text(encoding="utf-8", errors="replace").splitlines()]
+    return {sha(re.sub(r"\s*<!--.*?-->", "", line)) for line in lines if TAG_RE.search(line)}
+
+
 def gate_hashes(paths):
     out = {}
     lines = {}
@@ -248,7 +255,8 @@ def check(json_out: bool, update: bool, owner_ok: bool) -> int:
     # 3. gate provenance
     scan = [CANONICAL] + [p for p, k, _ in TARGETS if k in ("pointer", "notes")] + CODE_GATES + TOPICS
     gates, gate_text, scan_problems = gate_hashes(scan)
-    untagged = [gate_text[h] for h in gates if h not in known_gates and not TAG_RE.search(gate_text[h])]
+    told = at_source()
+    untagged = [gate_text[h] for h in gates if h not in known_gates and h not in told and not TAG_RE.search(gate_text[h])]
     report["new_untagged_gates"] = untagged
     report["gate_scan_problems"] = scan_problems
     findings += [f"new gate without owner(...) or proposed(...): {t}" for t in untagged]
