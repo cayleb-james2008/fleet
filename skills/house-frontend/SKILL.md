@@ -5,7 +5,7 @@ description: Build or restyle an app screen (dashboard, tool, settings, table, f
 
 # House frontend
 
-All their apps are made from the same libraries, tokens and parts, and no two look alike. They asked for exactly that; what they said, word for word, is in `references/words.md`. Read it before the first screen.
+All their apps are made from the same libraries, tokens and parts, and no two look alike. If their vault has `notes/looks.md`, read it before the first screen: it is what they said about looks, in their own words.
 
 - **A new app:** copy `starter/` (React, Tailwind, every library below installed), then `npm ci --ignore-scripts && npm run dev`. The first page is a bench that shows each part at work. Copy `references/tokens.css` to `src/tokens.css`, point the import in `src/index.css` at it, and delete `src/bench/` before it ships.
 - **An app whose look they like:** keep its tokens and its arrangement and take only parts from here.
