@@ -17,6 +17,7 @@ Fleet starts over, smaller. It was measured for the first time against the plain
 - **`fleet prove`**: the plain model, the harness, and the harness without each part, on those cases, in a sealed room without access to your home, your services or your screen.
 - **`fleet look`**: pictures of a page on a desktop and a phone, and a list of what is broken on it.
 - **`fleet learn`**: files what was found out on the page where the next chat gets it; a rule goes in only when it fixes its case and breaks no other.
+- **A rule can say where it came from.** A comment beside a line in `CORE.md` or a rule page (`<!-- owner(date): "their words" -->`) stays in the file and no chat is given it, so a source costs nothing. `fleet learn` writes its own.
 - **`fleet make`**: pictures, video, music, sound effects, voices, 3D models and batches of LLM answers from open models on your own Google Colab.
 - **Helpers run on the model for their job** in OpenCode: small for chores and reading, middle for building, the chat's own for the rest.
 - **Each command gets its own memory limit** in OpenCode on Linux (`agent-shell/`), so a runaway job no longer takes the app down with it.
