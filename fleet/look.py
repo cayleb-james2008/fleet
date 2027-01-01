@@ -103,6 +103,7 @@ def look(page, size, file, wait):
             slow = not c.wait('Page.loadEventFired', 30); c.listen(wait)
             seen = c('Runtime.evaluate', expression=f'({FAULTS})({wide})', returnByValue=True)['result'].get('value') or {}; faults = told(c.heard) + seen.get('faults', [])
             if slow: faults.insert(0, 'after 30 seconds the page was still loading')
+            if url != page and url.startswith('http'): faults = [f.replace(url[:url.index('/', 8) + 1], '') for f in faults]  # served only for this look: the file's own name is enough
             def shot(to, **kw): to.write_bytes(base64.b64decode(c('Page.captureScreenshot', format='png', **kw)['data'])); made.append(to)
             shot(file); tall = min(seen.get('tall', 0), 6000)
             if tall > high * 1.15: shot(file.with_name(file.stem + '-whole.png'), captureBeyondViewport=True, clip={'x': 0, 'y': 0, 'width': wide, 'height': tall, 'scale': 1})

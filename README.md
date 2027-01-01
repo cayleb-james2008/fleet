@@ -5,7 +5,7 @@
 
 **A small harness for the agent apps you already use.** Your agents know your rules, find the project you mean from your own words, look at their work before they say "done", and turn your corrections into tests. It works in OpenCode, Antigravity, Claude Code (also inside Claude Desktop) and Codex.
 
-<!-- picture -->
+![A small shop page on a desktop and a phone, and what fleet look found broken on it: a blank balance, text cut off, a picture that does not load, a dead link, a table wider than the phone](assets/fleet-look.png)
 
 There is nothing to open and nothing to look after. You talk to your agents as before; nothing runs on a timer.
 
