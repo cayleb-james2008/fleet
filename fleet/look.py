@@ -101,7 +101,7 @@ def look(page, size, file, wait):
             c('Emulation.setDeviceMetricsOverride', width=wide, height=high, deviceScaleFactor=1, mobile=wide < 600); got = c('Page.navigate', url=url)
             if got.get('errorText'): return [], [f"the page does not open: {got['errorText']}"]
             slow = not c.wait('Page.loadEventFired', 30); c.listen(wait)
-            seen = c('Runtime.evaluate', expression=FAULTS, returnByValue=True)['result'].get('value') or {}; faults = told(c.heard) + seen.get('faults', [])
+            seen = c('Runtime.evaluate', expression=f'({FAULTS})({wide})', returnByValue=True)['result'].get('value') or {}; faults = told(c.heard) + seen.get('faults', [])
             if slow: faults.insert(0, 'after 30 seconds the page was still loading')
             def shot(to, **kw): to.write_bytes(base64.b64decode(c('Page.captureScreenshot', format='png', **kw)['data'])); made.append(to)
             shot(file); tall = min(seen.get('tall', 0), 6000)

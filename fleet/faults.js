@@ -1,6 +1,7 @@
 // What a person would call out on this page, as far as a script can see it. Returns {tall, faults: [text]}.
-(() => {
-  const out = [], W = innerWidth, seen = new Set();
+((W) => {
+  // W: how wide the screen is; a phone's own innerWidth grows with what sticks out
+  const out = [], seen = new Set();
   const say = (t) => { if (!seen.has(t)) { seen.add(t); out.push(t); } };
   const box = (e) => e.getBoundingClientRect();
   const shown = (e) => {
@@ -59,10 +60,12 @@
   }
 
   // wider than the screen
-  const over = document.documentElement.scrollWidth - W;
-  if (over > 2) { const far = all.filter(shown).sort((a, b) => box(b).right - box(a).right)[0]; say(`the page is ${over} px wider than the screen${far ? `, because of <${far.tagName.toLowerCase()}> ${words(far)}` : ""}`); }
+  const over = document.documentElement.scrollWidth - W, laid = document.documentElement.clientWidth;
+  if (laid > W + 100 && !document.querySelector("meta[name=viewport]")) say(`on a phone this page shows shrunk, as if the screen were ${laid} px wide: it has no <meta name="viewport">`);
+  else if (over > 2) { const far = all.filter(shown).sort((a, b) => box(b).right - box(a).right)[0]; say(`the page is ${over} px wider than the screen${far ? `, because of <${far.tagName.toLowerCase()}> ${words(far)}` : ""}`); }
 
   // pictures, links, empty boxes
+  const PICTURE = "img,svg,canvas,video,iframe,input,textarea,button,picture";
   for (const e of document.images) {
     if (e.complete && !e.naturalWidth && e.currentSrc) say(`a picture does not load: ${e.currentSrc.slice(0, 120)}`);
     const r = box(e), fit = getComputedStyle(e).objectFit;
@@ -71,11 +74,11 @@
   for (const e of document.querySelectorAll("a")) if (shown(e) && (!e.getAttribute("href") || e.getAttribute("href") === "#") && !e.onclick && !e.getAttribute("role")) say(`a link that leads nowhere ${at(e)}: ${words(e)}`);
   for (const e of all) {
     const r = box(e), s = getComputedStyle(e);
-    if (r.width < 180 || r.height < 110 || r.width * r.height > W * innerHeight * 0.7 || !shown(e)) continue;
+    if (r.width < 180 || r.height < 110 || r.width * r.height > W * innerHeight * 0.7 || e.closest("svg") || e.matches(PICTURE) || !shown(e)) continue;
     const framed = parseFloat(s.borderTopWidth) > 0 || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && e.parentElement && s.backgroundColor !== getComputedStyle(e.parentElement).backgroundColor);
-    if (framed && s.backgroundImage === "none" && words(e).length < 40 && !e.querySelector("img,svg,canvas,video,iframe,input,textarea,button,picture")) say(`an almost empty box ${at(e)} (${Math.round(r.width)}x${Math.round(r.height)})${words(e) ? `: ${words(e)}` : ""}`);
+    if (framed && s.backgroundImage === "none" && words(e).length < 40 && !e.querySelector(PICTURE)) say(`an almost empty box ${at(e)} (${Math.round(r.width)}x${Math.round(r.height)})${words(e) ? `: ${words(e)}` : ""}`);
   }
   // what stands there when a source is off is not what they see when it is on
   if (away.size) out.unshift(`a source is off here (${[...away].slice(0, 4).map((t) => `"${t}"`).join(", ")}), at theirs it may be on: give the page a full answer from every source, a stand-in will do, and look at the same places again`);
   return { tall: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight), faults: out };
-})()
+})
