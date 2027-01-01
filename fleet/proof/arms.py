@@ -47,7 +47,8 @@ def build(dest, off=(), rules=None, skills=None, edit=None, root=ROOT, vault=Non
         if src.is_dir(): shutil.copytree(src, v / n, ignore=skip)
         elif src.is_file(): shutil.copyfile(src, v / n)
     for n, new in (edit or {}).items():
-        if n != 'AGENTS.md': (v / n).parent.mkdir(parents=True, exist_ok=True); (v / n).write_text(new)
+        if n == 'AGENTS.md' or ('topics' in off and n.startswith('rules/')): continue  # a part that is out stays out
+        (v / n).parent.mkdir(parents=True, exist_ok=True); (v / n).write_text(new)
     if 'project' in off: (dest / 'no-memory').touch()
     return dest
 

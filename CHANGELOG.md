@@ -27,7 +27,8 @@ Fleet starts over, smaller. It was measured for the first time against the plain
 
 Nobody used them, or they did not help. They are in the history at [`845339d`](https://github.com/cayleb-james2008/fleet/tree/845339d).
 
-- The side pane (`fleet ui`) and its web app, the MCP server, `efficiency`, `ratchet`, `evolve`, `research`, `guard`, `audit`, `vet`, `search`, `lessons`, the tool forge, the skill router and `skills.json`, the Hindsight client, OpenCode agents from Antigravity, `install.sh`.
+- The side pane (`fleet ui`) and its web app, the MCP server, `efficiency`, `ratchet`, `evolve`, `research`, `guard`, `audit`, `vet`, `search`, `lessons`, the tool forge, the skill router and `skills.json`, the Hindsight client, OpenCode agents from Antigravity, `install.sh`, the `architect` role.
+- The skills `agent-product`, `app-test-harness`, `build-and-verify`, `memory-and-improvement`, `repository-stewardship`, `tool-forge` and `ultra-design`. On past requests the best skill of five libraries, already open, came out no better than a plain request for bugs, repo texts and finish checks. `house-frontend` keeps what is the user's own: the libraries, the measurements, the starter app and their words.
 
 ### If you come from Fleet 3
 

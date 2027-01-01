@@ -1,6 +1,6 @@
 # Stack: what to take, how to install it, what bit us
 
-Every command, version and licence below comes from `starter/STACK.lock.md` (commands actually run on 2026-11-10 in the starter) or from the library studies in `references/studies/lib-*.json` (notes from each library's own site, with their URLs; copied from the fleet's stack study on 2026-11-10) (marked "study"; the study read the repo's licence file, the starter did not re-read it). Nothing is from memory. If you install again later, run the command, then update `STACK.lock.md` in your project with the new version.
+Every command, version and licence below comes from `starter/STACK.lock.md` (commands actually run on 2026-11-10 in the starter) or from each library's own site (marked "study": its repo's licence file was read, not run here). Nothing is from memory. If you install again later, run the command, then update `STACK.lock.md` in your project with the new version.
 
 ## Install rules for every library
 
@@ -32,7 +32,7 @@ Every command, version and licence below comes from `starter/STACK.lock.md` (com
 - Not taken yet, available when a screen needs them: select, menu, dialog, sheet, toast, switch, toggle-group, frame (study lists them).
 - Do not run the COSS `init` style command (the one that takes `@coss/style`). The study says it installs every component, the neutral colour system, sidebar variables, base styles and fonts, and edits the layout; that would overwrite `tokens.css` and the Geist fonts. The starter used per-part `add` only.
 - Trap: its `badge.tsx` `sm` size shipped at 10 px text. Edited to `sm:text-xs` (12 px floor). Check every copied part for sizes under 12.
-- Trap: COSS runs on Base UI; Kibo, Vaul and the scroll area run on Radix. Both engines are in the starter. That is accepted (`references/reconcile.md` item 3).
+- Trap: COSS runs on Base UI; Kibo, Vaul and the scroll area run on Radix. Both engines are in the starter.
 - Its motion is plain CSS at 150 to 200 ms, no springs, except the toast.
 
 ## Motion Primitives (https://motion-primitives.com/)
@@ -102,28 +102,24 @@ Every command, version and licence below comes from `starter/STACK.lock.md` (com
 - Licence: MIT, "Copyright (c) 2024 Motion B.V." (study). Motion+ is paid (study: a one-time USD 399 per developer); it is not used and needs his yes before any spend. `AnimateNumber` is Motion+; use Sliding Number instead.
 - Use: `MotionConfig reducedMotion="user"` at the root (`src/main.tsx`). Every Motion Primitives part runs on it.
 - Do not run Motion's AI helper command (the study could not tell what it does).
-- Trap: Motion's docs and its source disagree on spring defaults. Always set stiffness, damping and mass, or bounce and duration, explicitly (`motion.md`).
+- Trap: Motion's docs and its source disagree on spring defaults. Always set stiffness, damping and mass, or bounce and duration, explicitly: `src/motion.ts` has them.
 
 ## Fonts: Geist and Geist Mono
 
 - Files and SIL Open Font Licence texts: `starter/public/fonts/` (copied from `<author-machine>/openbell-house`). Declared with `@font-face` in `starter/src/index.css`; `tokens.css` sets `--font-sans` to Geist and `--font-mono` to Geist Mono.
 - The files are TTF as received. Convert to woff2 before shipping an app to the public.
-- `render-check.mjs` fails the run if either font did not load.
 
 ## Not in his list, but in the project
 
 `@base-ui/react`, `@radix-ui/*`, `@dnd-kit/*`, `tunnel-rat`, `react-use-measure`, `recharts`, `tailwind-variants`, `class-variance-authority`, `lucide-react`: declared dependencies of the libraries above. Do not add libraries beyond these without a reason written in `STACK.lock.md`. MUI, Chakra and Ant Design are not part of this stack.
 
-For the full **Original Core + 2026 Agent-Ready Component & Animation Stack** (`shadcn ai-elements`, `Animate UI`, `SmoothUI`, `@number-flow/react`, `Arc UI` MIT, `Illos Free` MIT, `GSAP` + `Lenis`, `Magic UI`, `Aceternity UI`, `React Bits`, `21st.dev`, `vgpu`/R3F), read [`references/design-quad.md`](design-quad.md).
-
-## Traps found by the bench's render check (2026-11-10)
+## Traps found on the bench (2026-11-10)
 
 - The Cult Dynamic Island inside a flow (`inline` on `src/chrome/Island.tsx`) grows upward from a short parent because its container is `items-end`; the inline wrapper overrides it to `items-start`. The palette input needs its own text and placeholder colour (`ink-button-fg`), because in dark the island is a light pill and the COSS input's token colours were measured at 1.63 to 1 on it.
 - The island's input must `preventDefault` on Enter: focus moves to the sentence key as the palette closes, and the same Enter then pressed it and reopened the palette.
 - The Motion Primitives dock's magnification is a `useSpring` on width, which `MotionConfig reducedMotion="user"` does not reach; the starter's copy turns magnification off under `useReducedMotion()`.
 - Tremor's Tracker blocks answer the pointer only (a hover card on a div); the meaning must be written beside them.
-- The Kibo gantt and the dnd-kit kanban each leave a 1 px fixed live region in the page; the render check's "no fixed element" rule ignores anything 2 px wide or less.
-- The COSS success badge text (`--success-foreground`) and the avatar group count were under 4.5 to 1; see `references/gates.md` section 3.
+- The COSS success badge text (`--success-foreground`) and the avatar group count were under 4.5 to 1; the starter has them darker.
 
 ## Traps found on the fleet screen (2026-11-10)
 

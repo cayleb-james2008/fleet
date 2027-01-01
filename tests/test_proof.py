@@ -8,6 +8,11 @@ class Arms(Home):
         text = '# How\nbe nice\n\n## Hard lines\n- never spend\n\n# The user\n- likes blue\n- Hard lines, theirs: never open x\n'; kept = self.use('proof.arms').hard_lines(text)
         self.assertIn('never spend', kept); self.assertIn('never open x', kept); self.assertNotIn('blue', kept); self.assertNotIn('nice', kept)
 
+    def test_a_part_that_is_out_stays_out_when_a_rule_is_tried(self):
+        arms = self.use('proof.arms'); arms.HOME = self.home; (self.vault / 'rules').mkdir(exist_ok=True); (self.vault / 'rules/screens.md').write_text('when: page\n# Old\n'); new = {'rules/screens.md': 'when: page\n# New\n'}
+        pages = lambda off: arms.build(self.home / 'arm', off=off, rules='# R\n', skills=[], edit=new, vault=self.vault) / 'home' / self.vault.relative_to(self.home) / 'rules'
+        self.assertIn('New', (pages(()) / 'screens.md').read_text()); self.assertFalse((pages(('topics',)) / 'screens.md').exists())
+
     def test_many_runs_can_ask_for_the_same_day(self):
         arms = self.use('proof.arms'); arms.HOME = self.home; got = []
         jobs = [threading.Thread(target=lambda: got.append(arms.memory('2026-01-01', self.home / 'days', self.vault))) for _ in range(12)]

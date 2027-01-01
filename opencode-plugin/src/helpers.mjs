@@ -9,7 +9,7 @@ const PROVIDER = process.env.FLEET_HELPER_PROVIDER || "claude-agent"; // set onl
 export const HELPER_MODELS = { runner: "haiku", explore: "haiku", general: "sonnet#high" };
 
 const DESCRIPTIONS = {
-  general: "Builds from a clear plan on a mid-size model (Sonnet): code, fixes, files, several at once. Give it the files it owns, the plan and the command that proves it. Not for chores or reading (runner, explore), nor for design, hard bugs or the final review (mahoraga, verifier).",
+  general: "Builds from a clear plan on a mid-size model (Sonnet): code, fixes, files, several at once. Give it the files it owns, the plan and the command that proves it. Not for chores or reading (runner, explore), nor for design or hard bugs (the chat itself) or the final look (verifier).",
   explore: "Read-only search and reading on a small fast model (Haiku): find where something is, or go through many files and bring back only the conclusion.",
 };
 

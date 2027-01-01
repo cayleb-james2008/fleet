@@ -70,8 +70,8 @@ your message ──► hook (one small program, the same in every app)
 | [`fleet/`](fleet) | the command and the hook, Python without dependencies |
 | [`fleet/proof/`](fleet/proof) | the sealed room, the runs, the checks and the judge behind `fleet prove` |
 | [`opencode-plugin/`](opencode-plugin) | the same hook for OpenCode, and helper models chosen by job |
-| [`skills/`](skills) | the few skills that beat a plain request |
-| [`agents/`](agents) | three helper roles: one plans, one does chores, one checks |
+| [`skills/`](skills) | four: big jobs, app screens from your own libraries, security, and making pictures, clips and sound |
+| [`agents/`](agents) | two helper roles: one does chores, one uses the finished thing as you would and says what is wrong |
 | [`agent-shell/`](agent-shell) | on Linux, each command OpenCode runs gets its own memory limit, so a runaway job cannot take the app down |
 
 Your rules, notes, kept words and cases stay in plain files on your computer. Files that hold keys are never copied into a case or a run, and keys you type are left out of the kept words.

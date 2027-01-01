@@ -20,7 +20,7 @@ export type AnimatedGroupProps = {
   asChild?: React.ElementType;
 };
 
-// The registry's stagger, 0.1 s per child (references/motion.md section 3).
+// The registry's stagger, 0.1 s per child.
 const defaultContainerVariants: Variants = {
   visible: {
     transition: {

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { INSTALL } from "./install";
 import { Readout, type Specimen } from "./kit";
 
-// Library values: transforms default to a stiffness 500, damping 25 spring (references/motion.md section 3).
+// Library values: transforms default to a stiffness 500, damping 25 spring.
 const SPRING = { type: "spring", stiffness: 500, damping: 25 } as const;
 const SETTLE = { type: "spring", stiffness: 500, damping: 35 } as const;
 

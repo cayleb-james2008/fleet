@@ -26,7 +26,7 @@ Source: four readers' notes on 41 preview images, plus one image I opened (the K
 | Track / count chip / neutral disc | `#eceff5` M |
 | Text primary | `#13151a` M |
 | Text secondary | `#697289` M (also `#6b7385`, `#6e737f`) |
-| Placeholder / section label | `#858c9d` M (tokens.css uses a darker `#6c717f` for 4.5 to 1; reconcile.md item 13) |
+| Placeholder / section label | `#858c9d` M (tokens.css uses a darker `#6c717f` so it can be read, 4.5 to 1) |
 | Icon stroke | `#828a9d` M (`#898f9f` in menus) |
 | Disabled | `#c3c7ce` M |
 | Accent blue | `#1562fc` M. Samples ranged `#1461fc`-`#1b64fa`; Kanban read `#1a6cf2`; one signup sheet read `#177efa` |
