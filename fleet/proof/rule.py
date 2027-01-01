@@ -1,4 +1,4 @@
-"""fleet prove rule: a rule changes only if that fixes the case and breaks no other.
+"""fleet prove rule: tries a rule on the case it is for and on all the others, and keeps it only when nothing gets worse.
 
   fleet prove rule --case NAME FILE        FILE holds the new text of CORE.md, of owner.md or of another page in the vault's rules/ folder
 The case runs 3 times under the rules as they are and as they would be, then the other cases that this text could touch."""

@@ -54,7 +54,7 @@ FLEET = Path(__file__).resolve().parent.parent
 # Since Fleet 4 (2026-12-31) the same jobs are done by: what a chat is told, what a correction may change, and setup.
 CODE_GATES = [FLEET / "CORE.md", FLEET / "fleet" / "hooks.py", FLEET / "fleet" / "context.py",
               FLEET / "fleet" / "proof" / "rule.py", *sorted((FLEET / "fleet" / "install").glob("*.py"))]
-# owner(2026-12-31): "tighten those or load them only where they apply": his rules by kind of work, one page per topic
+# owner(2026-12-31): the user's rules by kind of work, one page per topic
 TOPICS = sorted((HOME / "Work" / "vault" / "rules").glob("*.md"))
 # Active adapter targets: (target, adapter source)
 ADAPTERS = [
