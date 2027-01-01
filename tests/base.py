@@ -11,7 +11,7 @@ NOTES = {'projects/shop-game.md': '---\nstatus: active\naka: the hatchery, egg g
 
 class Home(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup); self.home = Path(tmp.name); self.vault = self.home / 'vault'; self.state = self.home / 'state'
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True); self.addCleanup(tmp.cleanup); self.home = Path(tmp.name); self.vault = self.home / 'vault'; self.state = self.home / 'state'
         for name, text in NOTES.items(): (self.vault / name).parent.mkdir(parents=True, exist_ok=True); (self.vault / name).write_text(text)
         old = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update(HOME=str(self.home), HARNESS_HOME=str(self.state), FLEET_VAULT=str(self.vault), GIT_CONFIG_GLOBAL=os.devnull)
