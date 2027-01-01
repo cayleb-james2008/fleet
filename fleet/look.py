@@ -10,6 +10,7 @@ from urllib.parse import quote
 from .store import read
 
 FAULTS = read(Path(__file__).with_name('faults.js')); MOST = 14
+START = (20, 60)  # seconds a browser gets for its first answer, and a second one when that stayed out
 
 
 def browser():
@@ -20,12 +21,13 @@ def browser():
 
 class Chrome:
     """A browser of its own, driven through a pipe: no port, no other program."""
-    def __init__(self, profile):
+    def __init__(self, profile, limit):
         there, self.out = os.pipe(); self.back, here = os.pipe(); self.n, self.rest, self.heard = 0, b'', []
         argv = [browser(), '--headless=new', '--no-sandbox', '--hide-scrollbars', '--no-first-run', '--mute-audio', '--disable-background-networking', f'--user-data-dir={profile}', '--remote-debugging-pipe', 'about:blank']
         self.p = subprocess.Popen([sys.executable, '-c', f'import os,sys; os.dup2({there},63); os.dup2({here},64); os.dup2(63,3); os.dup2(64,4); os.execv(sys.argv[1], sys.argv[1:])', *argv], pass_fds=(there, here), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         os.close(there); os.close(here); self.page = None
-        self.page = self('Target.attachToTarget', targetId=self('Target.createTarget', url='about:blank')['targetId'], flatten=True)['sessionId']
+        try: self.page = self('Target.attachToTarget', targetId=self('Target.createTarget', limit, url='about:blank')['targetId'], flatten=True)['sessionId']
+        except OSError: self.close(); raise
 
     def next(self, until):
         while b'\0' not in self.rest:
@@ -62,6 +64,14 @@ class Chrome:
         os.close(self.out); os.close(self.back)
 
 
+def started(folder):
+    """Now and then a browser never answers after its start, on a busy computer most of all: it is ended, and another one tried."""
+    for n, limit in enumerate(START, 1):
+        try: return Chrome(Path(folder) / str(n), limit)
+        except OSError as e: last = e
+    raise OSError(f'the browser did not start: {last}')
+
+
 def told(heard):
     """What the page itself complained about: errors, and files that did not come."""
     asked = {}; out = []
@@ -95,7 +105,8 @@ def look(page, size, file, wait):
     """(pictures taken, what is broken)"""
     url = address(page); wide, high = map(int, size.split('x')); made = []
     with tempfile.TemporaryDirectory(prefix='look-', ignore_cleanup_errors=True) as profile:
-        c = Chrome(profile)
+        try: c = started(profile)
+        except OSError as e: return [], [str(e)]
         try:
             for part in ('Page', 'Runtime', 'Network'): c(f'{part}.enable')
             c('Emulation.setDeviceMetricsOverride', width=wide, height=high, deviceScaleFactor=1, mobile=wide < 600); got = c('Page.navigate', url=url)

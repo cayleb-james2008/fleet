@@ -1,5 +1,6 @@
 """fleet look finds what a person would call out, and does not cry wolf."""
-import shutil, unittest
+import os, shutil, unittest
+from unittest import mock
 from base import Home
 
 BROKEN = '''<!doctype html><meta charset=utf-8><body style="font:16px sans-serif;margin:20px"><div style="border:1px solid #ccc;width:300px;padding:8px"><b>Balance</b><div>—</div></div>
@@ -31,6 +32,16 @@ class Look(Home):
         body = '<!doctype html><meta charset=utf-8>%s<h1>Orders</h1><table style="min-width:620px;border:1px solid"><tr><td>Corner Bakery</td></tr></table><div><svg viewBox="0 0 300 150" style="width:300px;height:150px;background:#eef3ea"><ellipse cx=150 cy=75 rx=40 ry=50 /></svg></div>'
         page.write_text(body % view); faults = look(str(page), '390x844', self.home / 'p.png', .3)[1]; self.assertEqual(len(faults), 1, faults); self.assertIn('px wider than the screen, because of <t', faults[0])
         page.write_text(body % ''); self.assertIn('has no <meta name="viewport">', look(str(page), '390x844', self.home / 'p.png', .3)[1][0])
+
+    def test_a_browser_that_never_answers_is_ended_and_another_one_tried(self):
+        look = self.use('look'); page = self.home / 'f.html'; page.write_text(FINE); first = self.home / 'first'; real = look.browser(); slow = self.home / 'browser'
+        slow.write_text(f'#!/bin/sh\n[ -e {first} ] && exec {real} "$@"\necho $$ > {first}; exec sleep 300\n'); slow.chmod(0o755)
+        with mock.patch.object(look, 'browser', lambda: str(slow)), mock.patch.object(look, 'START', (1, 60), create=True): made, faults = look.look(str(page), '800x600', self.home / 'f.png', .1)
+        self.assertEqual(faults, []); self.assertTrue(made)
+        with self.assertRaises(ProcessLookupError, msg='the first one still runs'): os.kill(int(first.read_text()), 0)
+        dead = self.home / 'dead'; dead.write_text('#!/bin/sh\nexec sleep 300\n'); dead.chmod(0o755)
+        with mock.patch.object(look, 'browser', lambda: str(dead)), mock.patch.object(look, 'START', (.2, .2), create=True): made, faults = look.look(str(page), '800x600', self.home / 'g.png', .1)
+        self.assertEqual(made, []); self.assertIn('the browser did not start', faults[0])
 
     def test_a_page_that_is_not_there_is_said(self): self.assertEqual(self.use('look').look('http://127.0.0.1:9/', '800x600', self.home / 'c.png', .1)[0], [])
 
