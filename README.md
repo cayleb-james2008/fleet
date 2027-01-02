@@ -29,7 +29,7 @@ On the kinds of work its rules were written for, clearly. On kinds no rule menti
 | Kinds of work corrected before | +91% | +17% |
 | Kinds of work no rule mentions yet | +30% | +25% |
 
-The gain comes from the pages of rules, and those come from corrections. So Fleet pays off where you have corrected your agents before, and each correction you make adds to that. The author's own rule pages are private and not in this repository: you start with an empty set and fill it by correcting.
+The gain comes from the pages of rules, and those come from corrections. So Fleet pays off where you have corrected your agents before, and each correction you make adds to that. The author's own rule pages are private and not in this repository: a fresh vault starts with one starter page (`rules/screens.md`) and you fill the rest by correcting.
 
 These are one person's requests on two small models. The first group was used to write the rules, the second was kept sealed until they were finished.
 
@@ -62,8 +62,8 @@ Your agents use these. You never have to.
 | `fleet case "their words"` | turn a correction into a test |
 | `fleet learn --topic screens "one line"` | file what was found out where the next chat gets it |
 | `fleet prove` | the plain model against your harness, on your own past requests |
-| `fleet ref add URL --words "…"` | keep a link you sent, with what you said about it |
-| `fleet make KIND "…"` | a picture, clip, song, sound, voice or 3D model from open models on your own Google Colab ([how](skills/media-production/maker/HOW.md)) |
+| `fleet ref add URL --words "…" --meaning "…"` | keep a link you sent, with what you said and want from it |
+| `fleet make KIND "…" --out DIR` | a picture, clip, song, sound, voice or 3D model from open models on your own Google Colab ([how](skills/media-production/maker/HOW.md)) |
 
 ## How it works
 

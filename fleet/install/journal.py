@@ -57,8 +57,12 @@ class Journal:
         """Put a file or a symlink at path, keeping what was there."""
         if link is not None and path.is_symlink() and os.readlink(path) == str(link):
             return
-        if text is not None and path.is_file() and not path.is_symlink() and path.read_text(encoding='utf-8') == text:
-            return
+        if text is not None and path.is_file() and not path.is_symlink():
+            try:
+                if path.read_bytes() == text.encode('utf-8'):
+                    return
+            except OSError:
+                pass
         self.say(f'link {path} -> {link}' if link is not None else f'write {path}')
         if self.dry_run:
             return
@@ -102,7 +106,7 @@ class Journal:
         shutil.move(str(path), str(saved))
 
     def append(self, path, block):
-        current = path.read_text(encoding='utf-8') if path.exists() else ''
+        current = path.read_bytes().decode('utf-8', errors='replace') if path.exists() else ''
         if block.strip() in current:
             return
         self.say(f'append to {path}: {" ".join(block.split())}')
@@ -143,9 +147,13 @@ def restore(directory, dry_run):
         if op == 'run':
             print(('would ' if dry_run else '') + 'run ' + ' '.join(entry['undo']))
             if not dry_run:
-                done = subprocess.run(entry['undo'], capture_output=True, text=True, timeout=180)
-                if done.returncode != 0:
-                    failures.append(' '.join(entry['undo']))
+                try:
+                    done = subprocess.run(entry['undo'], capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+                except subprocess.TimeoutExpired:
+                    failures.append(' '.join(entry['undo']) + ': timed out')
+                else:
+                    if done.returncode != 0:
+                        failures.append(' '.join(entry['undo']))
             continue
         path = Path(entry['path'])
         print(('would ' if dry_run else '') + f'restore {path}')
@@ -153,7 +161,7 @@ def restore(directory, dry_run):
             continue
         if op == 'append':
             if path.exists():
-                path.write_text(path.read_text(encoding='utf-8').replace(entry['block'], '', 1), encoding='utf-8')
+                path.write_text(path.read_text(encoding='utf-8', errors='replace').replace(entry['block'], '', 1), encoding='utf-8')
         elif op == 'move':
             if exists(path):
                 failures.append(f'{path} exists again; the old copy stays at {entry["saved"]}')

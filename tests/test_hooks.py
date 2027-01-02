@@ -72,5 +72,15 @@ class Words(Home):
         for text in (key, 'not theirs', 'a brief for a helper'): self.assertNotIn(text, kept)
         self.assertEqual((self.state / 'words/c.jsonl').stat().st_mode & 0o077, 0)
 
+    def test_cut_missing_cwd_and_readonly_words_dir_still_answer(self):
+        words = self.use('words')
+        words.add('no-cwd', {'t': 1000, 'text': 'fix the hatchery page button'})
+        said = self.hook('cut', 'claude', {'session_id': 'no-cwd'})['hookSpecificOutput']['additionalContext']
+        self.assertIn('fix the hatchery page button', said); self.assertIn('shop-game.md', said)
+        wdir = self.state / 'words'; wdir.mkdir(parents=True, exist_ok=True); wdir.chmod(0o555)
+        self.addCleanup(lambda: wdir.chmod(0o700))
+        out = self.hook('prompt', 'claude', {'session_id': 'ro-words', 'prompt': 'the egg game page', 'cwd': str(self.home)})
+        self.assertIn('shop-game.md', out['hookSpecificOutput']['additionalContext'])
+
 
 if __name__ == '__main__': unittest.main()

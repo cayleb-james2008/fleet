@@ -7,7 +7,7 @@
   fleet case "a few of their words"         a correction becomes a test (then: fleet case check NAME)
   fleet learn --topic T "one line"          file what was found out where the next session is handed it
   fleet prove [--parts]                     the plain model against this harness, and against it minus each part
-  fleet ref add URL --words "…"             save a link the user sent, with their words
+  fleet ref add URL --words "…" --meaning "…"  save a link the user sent, with their words and what they want from it
   fleet context "a request"                 what a chat would be told for it
   fleet make KIND "…" --out DIR             a picture, clip, song, sound, voice or 3D model on your own Google Colab"""
 import importlib

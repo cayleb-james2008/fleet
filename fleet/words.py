@@ -88,13 +88,17 @@ def later(chat, t, repos):
 def load(f):
     """The messages of one chat, oldest first, each with the snapshots taken then."""
     rows, at = [], {}
-    try: lines = Path(f).read_text(encoding='utf-8').splitlines()
+    try: lines = Path(f).read_text(encoding='utf-8', errors='replace').splitlines()
     except OSError: return []
     for line in lines:
         try: r = json.loads(line)
         except ValueError: continue
-        if 'of' in r: at[r['of']] = r['at']
-        else: rows.append(r)
+        if not isinstance(r, dict): continue
+        if 'of' in r:
+            of = r.get('of')
+            if isinstance(of, (int, float, str)) and not isinstance(of, bool) and isinstance(r.get('at'), dict): at[of] = r['at']
+        elif isinstance(r.get('text'), str) and isinstance(r.get('t'), (int, float)):
+            rows.append(r)
     return [{**r, 'at': at.get(r['t'], {})} for r in rows]
 
 

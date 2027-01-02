@@ -27,7 +27,7 @@ Do these steps without asking anything:
 ## What you need
 
 - Linux or macOS with Python 3.10 or newer. Fleet itself has no dependencies.
-- At least one of OpenCode, Antigravity, Claude Code (also inside Claude Desktop), Codex, Freebuff Desktop or Stolos.
+- At least one of OpenCode, Antigravity, Claude Code (also inside Claude Desktop), Codex or Freebuff Desktop.
 - For `fleet look`: Chromium, Chrome or Edge. Nothing to install.
 - For `fleet prove`: Linux, `bubblewrap`, `passt` and Antigravity's `agy` command.
 
@@ -39,7 +39,7 @@ Do these steps without asking anything:
 | OpenCode | the plugin `plugins/fleet-opencode`, one line in `opencode.jsonc`, the helper roles; your settings and comments stay as they are |
 | Antigravity | the plugin `fleet`: its hook, the skills, the helper roles |
 | Claude Code, Codex | the plugin `fleet@fleet-local`: the hook, the skills, the helper roles |
-| Freebuff Desktop, Stolos | the rules and the skills they read from `~/.agents` |
+| Freebuff Desktop | the rules and the skills it reads from `~/.agents` |
 
 `fleet setup --dry-run` shows the list first and changes nothing. A setting Fleet cannot read safely is left alone, and it tells you which line to add by hand.
 

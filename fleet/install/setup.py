@@ -19,16 +19,27 @@ Look for each of these in your own pictures before "done" (`fleet look PAGE`):
 '''}
 
 
+def _read_owner(own):
+    try: return own.read_text(encoding='utf-8', errors='replace')
+    except FileNotFoundError: return ''
+
+
 def rules(**new):
     """The one page every app reads. `core`, `owner`: the text of that half as it would be."""
-    own = vault_root() / 'rules/owner.md'; parts = [told(t).rstrip() for t in (new.get('core') or read(ROOT / 'CORE.md'), new.get('owner') or read(own)) if t]
+    own = vault_root() / 'rules/owner.md'
+    owner_text = new['owner'] if 'owner' in new else _read_owner(own)
+    parts = [told(t).rstrip() for t in (new.get('core') or read(ROOT / 'CORE.md'), owner_text) if t]
     return f'<!-- Built by `fleet setup` from CORE.md and {short(own)}: edit those, not this file. -->\n' + '\n\n'.join(parts) + '\n'
 
 
 def vault(journal):
     """A first memory for somebody who has none; an existing one stays as it is."""
     root = vault_root()
-    if root.is_dir() and any(root.iterdir()): return
+    try:
+        entries = list(root.iterdir())
+    except FileNotFoundError:
+        entries = []
+    if entries and any(p.is_file() for p in root.rglob('*')): return
     for name, text in START.items(): journal.replace(root / name, text=text)
     for name in ('projects', 'runs', 'references'):
         if not journal.dry_run: (root / name).mkdir(parents=True, exist_ok=True)
@@ -41,13 +52,21 @@ def command(journal):
     if name.is_file() and not journal.dry_run: name.chmod(0o755)
 
 
+def _backup_dir(given):
+    if given: return given.expanduser().resolve()
+    base = state_dir() / 'install-backups' / time.strftime('%Y%m%d-%H%M%S')
+    cand, n = base, 1
+    while cand.exists(): cand, n = base.with_name(f'{base.name}-{n}'), n + 1
+    return cand.resolve()
+
+
 def main(argv):
     p = argparse.ArgumentParser(prog='fleet setup', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--apps', default=','.join(apps.APPS)); p.add_argument('--dry-run', action='store_true'); p.add_argument('--backup-dir', type=Path); p.add_argument('--restore', type=Path); o = p.parse_args(argv)
     if o.restore: return restore(o.restore.expanduser().resolve(), o.dry_run)
     want = [a for a in o.apps.split(',') if a]; strange = set(want) - set(apps.APPS)
     if strange: p.error('unknown apps: ' + ', '.join(sorted(strange)))
-    journal = Journal((o.backup_dir or state_dir() / 'install-backups' / time.strftime('%Y%m%d-%H%M%S')).resolve(), o.dry_run)
+    journal = Journal(_backup_dir(o.backup_dir), o.dry_run)
     vault(journal); page = HOME / '.agents/AGENTS.md'; journal.replace(page, text=rules())
     for d in sorted(p for p in (ROOT / 'skills').glob('*') if (p / 'SKILL.md').is_file()):
         to = HOME / '.agents/skills' / d.name
