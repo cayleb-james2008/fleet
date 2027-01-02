@@ -1,6 +1,6 @@
 # fleet make
 
-One command, and one MCP tool called `make`, for pictures, video, music, sound effects, voices, 3D models and batches of LLM questions. The work runs with open models on a Google Colab GPU in your own account, and the files land in the folder you name.
+One command, `fleet make`, for pictures, video, music, sound effects, voices, 3D models and batches of LLM questions. The work runs with open models on a Google Colab GPU in your own account, and the files land in the folder you name.
 
 Linux or macOS. The GPUs need a paid Colab plan or compute units.
 
@@ -24,7 +24,7 @@ fleet make text "One line of flavour text for this item." --in items.csv --out a
 fleet make                # what is in line, what is running, every model and option
 ```
 
-An agent calls the tool with the same words: `make({type: "picture", prompt: "...", inputs: ["/full/path.png"], out: "/full/folder"})`. A job that needs longer than about 45 seconds comes back with an id; the agent calls again with only `job` to keep waiting.
+Agents call the same `fleet make` command from their shell. If a job takes longer than a single turn, it stays in the queue and `fleet make` reports its id and status.
 
 The answer always says which model made it, on which GPU, how long it took, how many compute units it used, what was tried first if the big card was not free, the seed that gives the same result again, and the license with anything you owe (a credit, a notice that it is AI-made).
 

@@ -34,6 +34,10 @@ def build(dest, off=(), rules=None, skills=None, edit=None, root=ROOT, vault=Non
     shutil.copytree(root / 'fleet', plug / 'fleet', ignore=skip); shutil.copyfile(root / 'plugin.json', plug / 'plugin.json'); shutil.copyfile(root / 'harness.py', plug / 'harness.py')
     hooks = json.loads(read(root / 'hooks.json')); mine = hooks['fleet-harness']
     if {'topics', 'project', 'words'} <= set(off): mine.pop('PreInvocation', None)
+    elif 'words' in off:
+        (plug / '.no-words').touch()
+        for entry in mine.get('PreInvocation', ()):
+            if isinstance(entry, dict) and 'command' in entry: entry['command'] += ' --no-words'
     (plug / 'hooks.json').write_text(json.dumps(hooks))
     if 'helpers' not in off: shutil.copytree(root / 'agents', plug / 'agents')
     if 'commands' not in off: f = h / '.local/bin/fleet'; f.write_text(f'#!/bin/sh\nexec python3 "{HOME}/.gemini/config/plugins/fleet/harness.py" "$@"\n'); f.chmod(0o755)

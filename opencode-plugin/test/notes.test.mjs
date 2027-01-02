@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerNotes, typed } from "../src/notes.mjs";
 
 /** A host with two chats: `lead`, typed in by the user, and `worker`, its helper. */
@@ -76,4 +80,40 @@ test("a slow or broken hook holds nobody up", async () => {
 test("a host without these hooks is left alone", async () => {
   await registerNotes({}, "");
   await registerNotes({ session: { hook: async () => {} } }, "");
+});
+
+test("session.get returning undefined does not crash prompt or compaction", async () => {
+  const ctx = host(), asked = [];
+  ctx.session.get = async () => undefined;
+  await registerNotes(ctx, "", async (event, payload) => (asked.push([event, payload]), "note"));
+  await ctx.hooks.prompt({ sessionID: "ghost", prompt: { text: "fix it" } });
+  await ctx.hooks.compaction({ sessionID: "ghost" });
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0][1].helper, false);
+});
+
+test("package.json export points to a real loadable Fleet plugin", async () => {
+  const dir = dirname(dirname(fileURLToPath(import.meta.url)));
+  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const target = typeof pkg.exports === "string" ? pkg.exports : pkg.exports?.["."];
+  assert.ok(target, "package.json must declare a default export");
+  const entry = resolve(dir, target);
+  assert.ok(existsSync(entry), `plugin entry does not exist: ${entry}`);
+  const prevHome = process.env.HARNESS_HOME;
+  const store = mkdtempSync(join(tmpdir(), "fleet-notes-"));
+  process.env.HARNESS_HOME = store;
+  const mod = (await import(pathToFileURL(entry).href)).default;
+  assert.equal(mod?.id, "fleet");
+  assert.equal(typeof mod?.setup, "function");
+  const ctx = host();
+  try {
+    await mod.setup(ctx);
+    assert.equal(typeof ctx.hooks.prompt, "function");
+    assert.equal(typeof ctx.hooks.compaction, "function");
+  } finally {
+    globalThis.__fleetHeartbeat?.();
+    if (prevHome === undefined) delete process.env.HARNESS_HOME;
+    else process.env.HARNESS_HOME = prevHome;
+    rmSync(store, { recursive: true, force: true });
+  }
 });

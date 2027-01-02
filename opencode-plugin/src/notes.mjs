@@ -28,16 +28,16 @@ export async function registerNotes(ctx, _root, hook = ask) {
   const session = ctx?.session;
   if (!session?.hook || !session.instructions?.entry?.put) return;
   const work = new Map(); // chat -> the tools it used for the request it works on
-  const helper = async (sessionID) => Boolean((await session.get({ sessionID })).parentID);
-  const folder = async (sessionID) => (await session.get({ sessionID })).location?.directory ?? ctx.location?.directory ?? process.cwd();
+  const helper = async (sessionID) => Boolean((await session.get?.({ sessionID }))?.parentID);
+  const folder = async (sessionID) => (await session.get?.({ sessionID }))?.location?.directory ?? ctx.location?.directory ?? process.cwd();
   // The last thing the agent said: what the user's next message is about. OpenCode gives a plugin no message list, only
   // the chat as the model gets it, oldest first; reading only a list, no reply was ever seen there.
   const newest = async (sessionID) => {
-    if (session.message?.list) return (await session.message.list({ sessionID, limit: 5, order: "desc", type: "assistant" })).data ?? [];
-    return ((await session.context?.({ sessionID })) ?? []).filter((message) => message.type === "assistant").reverse();
+    if (session.message?.list) return (await session.message.list({ sessionID, limit: 5, order: "desc", type: "assistant" }))?.data ?? [];
+    return ((await session.context?.({ sessionID })) ?? []).filter((message) => message?.type === "assistant").reverse();
   };
   const reply = async (sessionID) => {
-    const said = (await newest(sessionID)).map((message) => message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n"));
+    const said = (await newest(sessionID)).map((message) => (message?.content ?? []).filter((part) => part?.type === "text").map((part) => part.text).join("\n"));
     return said.find((text) => text.trim()) ?? "";
   };
   const pin = (sessionID, key, value) => session.instructions.entry.put({ sessionID, key, value });

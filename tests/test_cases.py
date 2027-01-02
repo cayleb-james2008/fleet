@@ -85,6 +85,34 @@ class Case(Home):
         write("need('three' not in t, 'it says three')"); self.assertEqual(quiet(case.main, ['check', job.name])[0], 1)  # doing nothing passes too
         write("need('two' in t, 'it does not say two')"); self.assertEqual(quiet(case.main, ['check', job.name])[0], 0)
 
+    def test_case_list_check_and_words_tolerate_corrupt_files(self):
+        case = self.use('case'); words = self.use('words')
+        # Corrupt job.json and non-str complaint never break `case list` for valid cases after them
+        for name, raw in (('a-bad-int', b'42'), ('b-bad-complaint', b'{"ask": "hi", "complaint": 123}'), ('c-good', b'{"ask": "hi", "complaint": "broken", "checked": true}')):
+            d = case.root() / name; d.mkdir(parents=True); (d / 'job.json').write_bytes(raw)
+        code, said = quiet(case.main, ['list'])
+        self.assertEqual(code, 0); self.assertIn('a-bad-int: unreadable', said); self.assertIn('c-good: test', said)
+        # Minimal case without repos runs check cleanly without KeyError
+        mini = case.root() / 'mini'; mini.mkdir(parents=True)
+        (mini / 'job.json').write_text(json.dumps({'ask': 'hi', 'complaint': 'nope', 'kind': 'works'}))
+        (mini / 'check.py').write_text('assert True\n')
+        run = self.use('proof.run'); run.vet = lambda *a: ["good: right (passes) ''", "bad: right (fails) ''", "nothing: right (fails) ''"]
+        self.assertEqual(quiet(case.main, ['check', 'mini'])[0], 0)
+        # Failing check whose error message contains ': right' or ': LATER' never passes as checked=True/'later'
+        run.vet = lambda *a: ["good: WRONG (fails) 'NOT OK: right edge is cut off'", "bad: right (fails) ''", "nothing: right (fails) ''"]
+        self.assertEqual(quiet(case.main, ['check', 'mini'])[0], 1)
+        self.assertIs(json.loads((mini / 'job.json').read_text())['checked'], False)
+        run.vet = lambda *a: ["good: WRONG (fails) 'NOT OK: LATER retry'", "bad: right (fails) ''", "nothing: right (fails) ''"]
+        self.assertEqual(quiet(case.main, ['check', 'mini'])[0], 1)
+        self.assertIs(json.loads((mini / 'job.json').read_text())['checked'], False)
+        # Non-UTF8 bytes and non-dict lines in one words/*.jsonl never break fleet case
+        wdir = self.state / 'words'; wdir.mkdir(parents=True, exist_ok=True)
+        (wdir / 'bad.jsonl').write_bytes(b'\xff\xfe\x80\n[]\n42\n{"of": [1, 2], "at": {"/a": "b"}}\n')
+        words.keep('good-chat', 'build the dashboard page please', self.home, now=1000)
+        words.keep('good-chat', 'it is still broken', self.home, got='done', now=2000)
+        found = words.find('still broken')
+        self.assertIsNotNone(found)
+
 
 class Learn(Home):
     def test_a_line_is_filed_once_and_a_full_page_loses_nothing(self):

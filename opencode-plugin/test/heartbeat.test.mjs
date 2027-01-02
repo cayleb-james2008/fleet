@@ -20,8 +20,10 @@ let now = 0;
 const tick = timing.beat((row) => rows.push(row), () => now, () => 5_000_000);
 tick();
 assert.equal(rows.length, 0, "an on-time beat writes nothing");
+const startMain = timing.sample().main;
 const until = performance.now() + 3500;
-while (performance.now() < until); // the one thread computes for 3.5 s
+const limit = performance.now() + 30_000;
+while (performance.now() < until || (startMain > 0 && timing.sample().main - startMain < 3.2 && performance.now() < limit)); // >= 3.2 s of actual main-thread CPU even under load
 now = 4500;
 tick();
 assert.equal(rows[0].call, "shell in ses_x", "the call another copy saw");

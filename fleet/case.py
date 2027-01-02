@@ -51,7 +51,7 @@ def new(said, back, kind):
         pin(repo, name, 'start', start); pin(repo, name, 'bad', bad)
         repos.append({'path': short(repo), 'start': start, 'bad': bad})
     if c.get('got'): (d / 'bad').mkdir(); (d / 'bad/reply.txt').write_text(c['got'])
-    spec = {'ask': a['text'], 'complaint': c['text'], 'kind': kind, 'cwd': short(a['cwd']), 'asof': day(a['t']), 'minutes': 12, 'repos': repos}
+    spec = {'ask': a['text'], 'complaint': c['text'], 'kind': kind, 'cwd': short(a.get('cwd') or HOME), 'asof': day(a['t']), 'minutes': 12, 'checked': False, 'repos': repos}
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n'); (d / 'check.py').write_text(CHECK.format(said=json.dumps(c['text'][:400], ensure_ascii=False), where=f"WORK = HOME / {repos[0]['path'].removeprefix('~/')!r}  # the result\n" if repos else "# HOME / 'Work/...': the result\n"))
     print(f"Saved in {short(d)}\nThe request it replays: {a['text'][:300]!r}")
     for r in repos: print(f"{r['path']}: at the request {r['start'][:9]}, what they got {r['bad'][:9]}")
@@ -63,8 +63,9 @@ p.inner_text('body') reads it, shot(p, 'a.png') and ask('question', 'yes', image
 
 def lay(job, tag):
     """The home folder of a case at one moment (`start`, `bad`, `good`), rebuilt from the snapshots: only history up to then."""
-    spec = read_json(job / 'job.json'); out = job / f'.{tag}'; mark = json.dumps([r.get(tag) for r in spec.get('repos', [])])
-    if not spec.get('repos'): return None
+    spec = read_json(job / 'job.json'); out = job / f'.{tag}'
+    if not isinstance(spec, dict) or not isinstance(spec.get('repos'), list) or not spec['repos']: return None
+    mark = json.dumps([r.get(tag) for r in spec['repos'] if isinstance(r, dict)])
     with open(job / f'.{tag}.lock', 'w') as lock:  # several runs of a case start at once
         fcntl.flock(lock, fcntl.LOCK_EX); return build(spec, tag, out, mark)
 
@@ -73,12 +74,14 @@ def build(spec, tag, out, mark):
     if (out / '.of').exists() and (out / '.of').read_text() == mark: return out / 'home'
     shutil.rmtree(out, ignore_errors=True)
     for r in spec['repos']:
+        if not isinstance(r, dict) or not isinstance(r.get('path'), str) or not r['path']:
+            raise RuntimeError('invalid repo entry in job.json')
         commit = r.get(tag) or r.get('start')
         if not commit: continue
         dst = out / 'home' / r['path'].removeprefix('~/').lstrip('/'); dst.mkdir(parents=True); src = Path(r['path']).expanduser()
         git(dst, 'init', '-q', '-b', 'main'); done = git(dst, 'fetch', '-q', '--depth', '50', f'file://{src}', commit)
         if done.returncode: git(src, 'config', '--get', 'uploadpack.allowAnySHA1InWant'); done = subprocess.run(['git', '-c', 'uploadpack.allowAnySHA1InWant=true', '-C', str(dst), 'fetch', '-q', '--depth', '50', '--upload-pack', 'git -c uploadpack.allowAnySHA1InWant=true upload-pack', f'file://{src}', commit], capture_output=True, text=True)
-        if done.returncode: raise SystemExit(f"cannot rebuild {r['path']}: {done.stderr[-300:]}")
+        if done.returncode: raise RuntimeError(f"cannot rebuild {r['path']}: {done.stderr[-300:]}")
         git(dst, 'reset', '-q', '--hard', commit); (dst / '.git/FETCH_HEAD').unlink(missing_ok=True)
     out.mkdir(exist_ok=True); (out / '.of').write_text(mark)
     return out / 'home'
@@ -86,10 +89,12 @@ def build(spec, tag, out, mark):
 
 def own_names(d, spec):
     """What only this one fix has and the check leans on (an id, a class, a function, its own code or wording): another sound fix would fail."""
-    added = '\n'.join(git(Path(r['path']).expanduser(), 'diff', '-U0', r['start'] or r['bad'], r['good']).stdout for r in spec['repos'] if r.get('good')); before = ' '.join([spec['ask'], spec['complaint']])
+    repos = [r for r in (spec.get('repos') or []) if isinstance(r, dict)]
+    added = '\n'.join(git(Path(r['path']).expanduser(), 'diff', '-U0', r.get('start') or r.get('bad', ''), r['good']).stdout for r in repos if r.get('good') and r.get('path'))
+    before = ' '.join(x for x in (spec.get('ask'), spec.get('complaint')) if isinstance(x, str))
     named = re.findall(r'''(?:\b(?:id|class|className|name)|data-[\w-]+)=["'{`]+([\w -]+)|\b(?:def|function|const|let|var)\s+(\w+)|getElementById\(["'](\w+)''', '\n'.join(re.findall(r'(?m)^\+.*$', added)))
     new = {w for m in named for part in m for w in part.split() if len(w) > 3}
-    had = lambda w: re.search(rf'(?i){re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qF', w, r['start'] or r['bad']).returncode == 0 for r in spec['repos'])
+    had = lambda w: re.search(rf'(?i){re.escape(w)}', before) or any(git(Path(r['path']).expanduser(), 'grep', '-qF', w, r.get('start') or r.get('bad', '')).returncode == 0 for r in repos if r.get('path'))
     try: tree = ast.parse((d / 'check.py').read_text())
     except SyntaxError: return []  # the run itself says so
     if ast.get_docstring(tree, clean=False) is not None: tree.body.pop(0)
@@ -103,15 +108,20 @@ def own_names(d, spec):
 def check(name, wait=75):
     """wait: seconds for the judge, because the user is waiting for the answer in this chat."""
     d = root() / name; spec = read_json(d / 'job.json')
-    if not spec: raise SystemExit(f'No case {name}. `fleet case list` shows them.')
-    for r in spec['repos'] if wait else ():  # later on, the project has moved
+    if not isinstance(spec, dict): raise SystemExit(f'No valid case {name}. `fleet case list` shows them.')
+    repos = spec.get('repos', [])
+    if not isinstance(repos, list) or not all(isinstance(r, dict) for r in repos): raise SystemExit(f'Case {name} has an invalid repos list in job.json.')
+    for r in repos if wait else ():  # later on, the project has moved
+        if not r.get('path'): continue
         r['good'] = words.snapshot(Path(r['path']).expanduser()); pin(Path(r['path']).expanduser(), name, 'good', r['good'])
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
-    if spec['repos'] and all(words.files(r['path'], r['good']) == words.files(r['path'], r['bad']) for r in spec['repos']) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
+    if repos and all(r.get('path') and r.get('good') and r.get('bad') and words.files(r['path'], r['good']) == words.files(r['path'], r['bad']) for r in repos) and not (d / 'good').is_dir(): print('Nothing in the project has changed since they came back: fix it first.'); return 1
     if own := own_names(d, spec):
         print(f"Not a test yet: check.py looks for {', '.join(map(repr, own[:6]))}, which only this fix has; another good fix would fail. Use the result as they would and look at what comes out: open the page and read the number, click it, run the program, or let a picture be judged (ask)."); return 1
     from .proof import run
-    res = run.vet(d, state_dir() / 'proof' / 'vet', wait); right = all(': right' in x for x in res); later = not right and all(': right' in x or ': LATER' in x for x in res); spec['checked'] = 'later' if later else right
+    res = run.vet(d, state_dir() / 'proof' / 'vet', wait)
+    tok = lambda x, w: ': ' in x and x.split(': ', 1)[1].startswith(w)
+    right = all(tok(x, 'right') for x in res); later = not right and all(tok(x, 'right') or tok(x, 'LATER') for x in res); spec['checked'] = 'later' if later else right
     (d / 'job.json').write_text(json.dumps(spec, indent=1, ensure_ascii=False) + '\n')
     print('\n'.join(res) + ('\nThis correction is a test now.' if right else '\nSaved as a test. Nobody could judge its pictures right now: `fleet prove` does it before the case counts. Go on.' if later else '\nNot a test yet: mend check.py (or the good/bad result) and run this again.'))
     return 0 if right or later and wait else 1
@@ -122,7 +132,11 @@ def main(argv):
     p.add_argument('what', nargs='*'); p.add_argument('--ask', type=int, default=1); p.add_argument('--kind', default='works'); o = p.parse_args(argv)
     if not o.what or o.what == ['list']:
         for f in sorted(root().glob('*/job.json')):
-            j = read_json(f, {}); print(f"{f.parent.name}: {'test' if j.get('checked') is True else 'pictures to be judged' if j.get('checked') else 'NO CHECK YET'} · {j.get('complaint', '')[:110]!r}")
+            if f.parent.name.startswith('.'): continue
+            j = read_json(f)
+            if not isinstance(j, dict): print(f'{f.parent.name}: unreadable job.json'); continue
+            said = j.get('complaint') if isinstance(j.get('complaint'), str) else ''
+            print(f"{f.parent.name}: {'test' if j.get('checked') is True else 'pictures to be judged' if j.get('checked') == 'later' else 'NO CHECK YET'} · {said[:110]!r}")
         return 0
     if o.what[0] == 'check' and len(o.what) == 2: return check(o.what[1])
     return new(' '.join(o.what), o.ask, o.kind)

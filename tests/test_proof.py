@@ -20,6 +20,23 @@ class Arms(Home):
         for j in jobs: j.join()
         self.assertEqual(len(got), 12); self.assertTrue((got[0] / 'vault/projects/shop-game.md').is_file())
 
+    def test_no_words_arm_disables_word_recording_and_restoration(self):
+        import subprocess, sys
+        arms = self.use('proof.arms'); arms.HOME = self.home
+        full = arms.build(self.home / 'arm-full', off=(), rules='# R\n', skills=[], vault=self.vault)
+        nw = arms.build(self.home / 'arm-nw', off=('words',), rules='# R\n', skills=[], vault=self.vault)
+        self.assertFalse((full / 'config/plugins/fleet/.no-words').exists())
+        self.assertTrue((nw / 'config/plugins/fleet/.no-words').is_file())
+        self.assertIn('--no-words', (nw / 'config/plugins/fleet/hooks.json').read_text())
+        # Running the built no-words hook skips words.keep and returns empty on cut, while still injecting topic/project notes
+        nw_hook = nw / 'config/plugins/fleet/fleet/hooks.py'
+        r1 = subprocess.run([sys.executable, '-I', str(nw_hook), 'prompt', '--format', 'claude', '--no-words'], input=json.dumps({'session_id': 'nw', 'prompt': 'the egg game page', 'cwd': str(self.home)}), capture_output=True, text=True, timeout=20)
+        self.assertEqual(r1.returncode, 0); self.assertIn('shop-game.md', json.loads(r1.stdout)['hookSpecificOutput']['additionalContext'])
+        self.assertFalse((self.state / 'words/nw.jsonl').exists())
+        self.use('words').add('nw-cut', {'t': 1000, 'text': 'fix the egg game', 'cwd': str(self.home)})
+        r2 = subprocess.run([sys.executable, '-I', str(nw_hook), 'cut', '--format', 'claude', '--no-words'], input=json.dumps({'session_id': 'nw-cut'}), capture_output=True, text=True, timeout=20)
+        self.assertEqual((r2.returncode, json.loads(r2.stdout)), (0, {}))
+
 
 class Runs(Home):
     def test_one_failed_run_is_only_its_own(self):
@@ -44,7 +61,8 @@ class Runs(Home):
         import contextlib, io
         from unittest import mock
         run = self.use('proof.run'); root = run.cases.root(); played = []
-        for name in ('fine', 'no-good-result', 'broken', 'sealed/hidden-one'): (root / name).mkdir(parents=True); (root / name / 'job.json').write_text('{"ask": "hi"}')
+        for name in ('fine', 'no-good-result', 'broken', 'sealed/hidden-one'):
+            (root / name).mkdir(parents=True); (root / name / 'job.json').write_text('{"ask": "hi"}'); (root / name / 'check.py').write_text('assert True\n')
         def known(job, out, tag, judged=True): return (None, 'MISSING') if job.name == 'no-good-result' else (job.name == 'fine', 'lune: no such file')
         run.known, run.room.missing, run.play, run.table = known, lambda: [], lambda jobs, *a: played.extend(j.name for j in jobs), lambda *a: None; out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.object(run.os, 'nice'): run.main(['--use', 'plain', '--out', str(self.home / 'out')])
@@ -55,6 +73,107 @@ class Runs(Home):
         for day, kind in [*((f'2026-12-{d:02}', 'look') for d in range(1, 10)), ('2026-11-01', 'works'), ('2026-10-01', 'misread')]:
             d = self.home / f'cases/{day}-{kind}'; d.mkdir(parents=True); (d / 'job.json').write_text(json.dumps({'kind': kind})); jobs.append(d)
         self.assertEqual([j.name for j in run.pick(jobs, 4)], ['2026-10-01-misread', '2026-11-01-works', '2026-12-08-look', '2026-12-09-look']); self.assertEqual(len(run.pick(jobs, 50)), 11)
+
+    def test_unchecked_placeholder_cases_are_not_picked(self):
+        run = self.use('proof.run'); root = run.cases.root()
+        for name, spec, chk in (
+            ('ready-old', {'ask': 'hi', 'kind': 'works'}, 'assert True\n'),
+            ('ready-new', {'ask': 'hi', 'kind': 'works', 'checked': True}, 'assert True\n'),
+            ('draft-flag', {'ask': 'hi', 'kind': 'works', 'checked': False}, 'assert True\n'),
+            ('draft-stub', {'ask': 'hi', 'kind': 'works'}, "fail('this check is not written yet')\n"),
+            ('corrupt-spec', ['not', 'a', 'dict'], 'assert True\n'),
+            ('empty-dict', {}, 'assert True\n'),
+            ('blank-ask', {'ask': '   ', 'kind': 'works'}, 'assert True\n'),
+            ('bad-kind', {'ask': 'hi', 'kind': ['look']}, 'assert True\n'),
+            ('bad-checked-zero', {'ask': 'hi', 'checked': 0}, 'assert True\n'),
+            ('bad-checked-one', {'ask': 'hi', 'checked': 1}, 'assert True\n'),
+            ('bad-checked-null', {'ask': 'hi', 'checked': None}, 'assert True\n'),
+            ('bad-checked-str', {'ask': 'hi', 'checked': 'yes'}, 'assert True\n'),
+            ('zero-check', {'ask': 'hi', 'kind': 'works'}, '   \n'),
+        ):
+            d = root / name; d.mkdir(parents=True); (d / 'job.json').write_text(json.dumps(spec)); (d / 'check.py').write_text(chk)
+        (root / 'missing-check').mkdir(parents=True); (root / 'missing-check/job.json').write_text('{"ask": "hi", "kind": "works"}')
+        (root / 'nonutf8-check').mkdir(parents=True); (root / 'nonutf8-check/job.json').write_text('{"ask": "hi"}'); (root / 'nonutf8-check/check.py').write_bytes(b'\xff\xfe')
+        # Nested job.json inside a case's home/ or .start/ snapshot is never picked as a separate case
+        nested = root / 'ready-new/home/subproj'; nested.mkdir(parents=True); (nested / 'job.json').write_text('{"ask": "nested"}'); (nested / 'check.py').write_text('assert True\n')
+        for name, raw in (('corrupt-json', b'{bad json'), ('empty-json', b''), ('non-utf8-json', b'\xff\xfe')):
+            d = root / name; d.mkdir(parents=True); (d / 'job.json').write_bytes(raw); (d / 'check.py').write_text('assert True\n')
+        self.assertEqual([j.name for j in run.find()], ['ready-new', 'ready-old'])
+        # pick() survives corrupt and unhashable-kind job.json without crashing
+        self.assertEqual(len(run.pick([root / 'bad-kind', root / 'corrupt-json', root / 'ready-new'], 10)), 3)
+        # Explicit --only still finds a named draft if the user asks for it directly
+        self.assertEqual([j.name for j in run.find('draft-stub')], ['draft-stub'])
+
+    def test_sealed_later_case_and_rule_proof_safety(self):
+        from unittest import mock
+        run = self.use('proof.run'); rule = self.use('proof.rule'); root = run.cases.root()
+        sc = root / 'sealed/later-one'; sc.mkdir(parents=True)
+        (sc / 'job.json').write_text(json.dumps({'ask': 'hi', 'checked': 'later'}))
+        (sc / 'check.py').write_text('assert True\n')
+        checked_names = []; real_fit, real_table = run.fit, run.table
+        run.cases.check = lambda name, wait=None: checked_names.append(name) or 0
+        run.room.missing, run.fit, run.play, run.table = lambda: [], lambda jobs, *a: jobs, lambda *a: [], lambda *a: None
+        with mock.patch.object(run.os, 'nice'): run.main(['--use', 'plain', '--out', str(self.home / 'out')])
+        self.assertEqual(checked_names, ['sealed/later-one'])
+        # fleet prove rule rejects missing file, rejects unchecked draft, and survives errored regression run
+        self.assertEqual(rule.main(['--case', 'x', str(self.home / 'missing.md')]), 1)
+        draft = root / 'my-draft'; draft.mkdir(parents=True)
+        (draft / 'job.json').write_text(json.dumps({'ask': 'hi', 'checked': False}))
+        (draft / 'check.py').write_text("fail('this check is not written yet')\n")
+        self.assertFalse(rule.better({'rules/screens.md': 'new'}, 'my-draft', runs=1))
+        ok_case = root / 'ok-one'; ok_case.mkdir(parents=True); (ok_case / 'job.json').write_text('{"ask": "hi", "checked": true}'); (ok_case / 'check.py').write_text('assert True\n')
+        other = root / 'other-one'; other.mkdir(parents=True); (other / 'job.json').write_text('{"ask": "hi", "checked": true}'); (other / 'check.py').write_text('assert True\n')
+        calls = [0]
+        def fake_play(jobs, arms_list, *a):
+            calls[0] += 1
+            if calls[0] == 1: return [{'job': 'ok-one', 'arm': 'now', 'pass': False}, {'job': 'ok-one', 'arm': 'new', 'pass': True}]
+            if calls[0] == 2: return [{'job': 'other-one', 'arm': 'new', 'pass': False}]
+            return [{'job': 'other-one', 'arm': 'now', 'error': 'timeout'}, {'job': 'other-one', 'arm': 'now', 'pass': False}, {'job': 'other-one', 'arm': 'new', 'pass': True}]
+        rule.arms.build = lambda *a, **k: None; run.play = fake_play; run.room.clear = lambda *a: None
+        self.assertTrue(rule.better({'rules/screens.md': 'new'}, 'ok-one', runs=1))
+        # All-errored runs never approve an unverified/breaking rule (Scenarios A/B/C)
+        run.play = lambda jobs, arms_list, *a: [{'job': j.name, 'arm': x, 'error': 'timeout'} if x == 'now' else {'job': j.name, 'arm': x, 'pass': True} for j in jobs for x in arms_list]
+        self.assertFalse(rule.better({'rules/screens.md': 'new'}, 'ok-one', runs=1))
+        seq = [0]
+        def err_others(jobs, arms_list, *a):
+            seq[0] += 1
+            if seq[0] == 1: return [{'job': 'ok-one', 'arm': 'now', 'pass': False}, {'job': 'ok-one', 'arm': 'new', 'pass': True}]
+            return [{'job': 'other-one', 'arm': 'new', 'error': 'timeout'}]
+        run.play = err_others
+        self.assertFalse(rule.better({'rules/screens.md': 'new'}, 'ok-one', runs=1))
+        # Unsettled checked: "later" case is settled via cases.check before rule.better runs
+        later_t = root / 'later-target'; later_t.mkdir(parents=True)
+        (later_t / 'job.json').write_text(json.dumps({'ask': 'hi', 'checked': 'later'})); (later_t / 'check.py').write_text('assert True\n')
+        settled = []
+        run.cases.check = lambda name, wait=None: settled.append(name) or 1
+        self.assertFalse(rule.better({'rules/screens.md': 'new'}, 'later-target', runs=1))
+        self.assertEqual(settled, ['later-target'])
+        # Deleted repo skips only that case in fit() (RuntimeError, not SystemExit), and empty fit() exits 2
+        gone = root / 'gone-repo'; gone.mkdir(parents=True)
+        (gone / 'job.json').write_text(json.dumps({'ask': 'hi', 'repos': [{'path': str(self.home / 'deleted-repo'), 'start': 'deadbeef', 'good': 'deadbeef'}]}))
+        (gone / 'check.py').write_text('assert True\n')
+        kept = real_fit([gone], self.home / 'fit-out', workers=1)
+        self.assertEqual(kept, [])
+        # rule.better runs fit() on others so a deleted-repo sibling is skipped instead of rejecting good rules
+        run.fit = real_fit
+        calls2 = [0]
+        def skip_gone_play(jobs, arms_list, *a):
+            calls2[0] += 1
+            if calls2[0] == 1: return [{'job': 'ok-one', 'arm': 'now', 'pass': False}, {'job': 'ok-one', 'arm': 'new', 'pass': True}]
+            self.assertNotIn('gone-repo', [j.name for j in jobs])
+            return [{'job': j.name, 'arm': 'new', 'pass': True} for j in jobs]
+        run.play = skip_gone_play
+        self.assertTrue(rule.better({'rules/screens.md': 'new'}, 'ok-one', runs=1))
+        # fleet prove table with missing DIR exits 2 cleanly (no IndexError)
+        self.assertEqual(run.main(['table']), 2)
+        # table() tolerates non-dict result.json and missing kind under --by kind
+        import contextlib, io
+        tdir = self.home / 'tbl'; (tdir / 'plain/a/0').mkdir(parents=True); (tdir / 'plain/b/0').mkdir(parents=True)
+        (tdir / 'plain/a/0/result.json').write_text('[1, 2, 3]')
+        (tdir / 'plain/b/0/result.json').write_text(json.dumps({'job': 'b', 'arm': 'plain', 'pass': True, 'seconds': 5, 'in': 10, 'out': 1, 'cached': 0}))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): real_table(tdir, by='kind')
+        self.assertIn('(unknown)', buf.getvalue())
 
     def test_a_judge_who_never_answers_does_not_hold_up_the_chat(self):
         judge = self.use('proof.judge'); judge.room.room = lambda *a, **k: []; judge.room.go = lambda argv, out, err, seconds: (out.write_text('hm'), 1); out = self.home / 'checked'; out.mkdir()

@@ -102,7 +102,11 @@ def agy(run, homes, cwd, ask, model, config, spec):
 
 def known(job, out, tag, wait=None, judged=True):
     """(the check's answer, why) about a result the case came with. No answer: it has none like that, or nobody judged its pictures."""
-    have = (job / tag).is_dir() or any(r.get(tag) for r in read_json(job / 'job.json').get('repos', []))
+    spec_raw = read_json(job / 'job.json')
+    if not isinstance(spec_raw, dict) or not isinstance(spec_raw.get('ask'), str) or not spec_raw['ask'].strip() or ('repos' in spec_raw and not isinstance(spec_raw['repos'], list)):
+        raise RuntimeError('job.json is missing or unreadable')
+    repos = [r for r in spec_raw.get('repos', []) if isinstance(r, dict)]
+    have = (job / tag).is_dir() or any(r.get(tag) for r in repos)
     if tag != 'nothing' and not have: return None, 'MISSING'
     run = out / job.name / tag; room.clear(run); run.mkdir(parents=True); spec, homes, _ = ground(job, 'plain', out, tag if have else 'start'); setup(job, run, homes, spec)
     if (job / tag / 'home').is_dir(): shutil.copytree(job / tag / 'home', run / 'up', dirs_exist_ok=True, symlinks=True)
@@ -147,8 +151,8 @@ def cost(r): return (r['in'] + .1 * r['cached'] + 6 * r['out']) / 1e6  # one uni
 
 
 def table(out, by='job'):
-    every = [r for r in (read_json(p) for p in Path(out).glob('*/*/*/result.json')) if r]; good = [r for r in every if not r.get('error')]; use = sorted({r['arm'] for r in good}, key=lambda a: (a != 'plain', a != 'fleet', a))
-    name = lambda r: '(sealed)' if r.get('sealed') else r[by]; keys = sorted({name(r) for r in good}); w = max(map(len, [*keys, 'cost/right'])); of = lambda a, k=None: [r for r in good if r['arm'] == a and k in (None, name(r))]
+    every = [r for r in (read_json(p) for p in Path(out).glob('*/*/*/result.json')) if isinstance(r, dict)]; good = [r for r in every if not r.get('error')]; use = sorted({r['arm'] for r in good}, key=lambda a: (a != 'plain', a != 'fleet', a))
+    name = lambda r: '(sealed)' if r.get('sealed') else str(r.get(by) or '(unknown)'); keys = sorted({name(r) for r in good}); w = max(map(len, [*keys, 'cost/right'])); of = lambda a, k=None: [r for r in good if r['arm'] == a and k in (None, name(r))]
     print(' ' * w, *[f'{a:>12}' for a in use])
     for k in keys: print(f'{k:<{w}}', *[(f"{sum(r['pass'] for r in x)}/{len(x)}" if (x := of(a, k)) else '-').rjust(12) for a in use])
     lines = {'right': lambda x: f"{100 * sum(r['pass'] for r in x) / len(x):.0f}%", 'range': lambda x: '-'.join(f'{100 * v:.0f}' for v in sure(sum(r['pass'] for r in x), len(x))), 'runs': lambda x: str(len(x)),
@@ -157,14 +161,47 @@ def table(out, by='job'):
     if len(every) > len(good): print(len(every) - len(good), 'runs did not count:', next(r['error'] for r in every if r.get('error'))[:200])
 
 
+def _case_files():
+    """Case job.json files under cases root; stops descending once a folder holds job.json."""
+    found = []
+    def walk(d):
+        if not d.is_dir(): return
+        if (d / 'job.json').is_file(): found.append(d / 'job.json'); return
+        try: kids = sorted(d.iterdir())
+        except OSError: return
+        for child in kids:
+            if child.is_dir() and not child.name.startswith('.'): walk(child)
+    walk(cases.root())
+    return found
+
+
+def ready(p):
+    """True when p is a valid, checked case with a readable non-stub check.py."""
+    j = read_json(p)
+    if not isinstance(j, dict) or not isinstance(j.get('ask'), str) or not j['ask'].strip(): return False
+    if 'kind' in j and not isinstance(j['kind'], str): return False
+    if 'repos' in j and not isinstance(j['repos'], list): return False
+    if 'checked' in j and not (j['checked'] is True or j['checked'] == 'later'): return False
+    chk = p.with_name('check.py')
+    if not chk.is_file(): return False
+    try: text = chk.read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError): return False
+    if not text.strip(): return False
+    stub = ("fail('this check is not written yet')", 'fail("this check is not written yet")')
+    return not any(s in text for s in stub)
+
+
 def find(only=''):
-    want = [x for x in only.split(',') if x]; return [p.parent for p in sorted(cases.root().rglob('job.json')) if '.' not in p.parent.name and (p.parent.name in want if want else read_json(p, {}).get('checked') is not False)]
+    want = [x for x in only.split(',') if x]
+    return [p.parent for p in _case_files() if (p.parent.name in want if want else ready(p))]
 
 
 def pick(jobs, most):
     """The newest of every kind in turn: a year of corrections is too many to play again each time."""
     kinds = {}
-    for j in sorted(jobs, key=lambda j: j.name, reverse=True): kinds.setdefault((j.parent.name == 'sealed', read_json(j / 'job.json', {}).get('kind')), []).append(j)
+    for j in sorted(jobs, key=lambda j: j.name, reverse=True):
+        spec = read_json(j / 'job.json'); k = spec.get('kind') if isinstance(spec, dict) and isinstance(spec.get('kind'), str) else None
+        kinds.setdefault((j.parent.name == 'sealed', k), []).append(j)
     turns = [j for row in itertools.zip_longest(*kinds.values()) for j in row if j]; return sorted(turns[:most], key=lambda j: j.name)
 
 
@@ -181,13 +218,19 @@ def main(argv):
     if argv[:1] == ['rule']: from . import rule; return rule.main(argv[1:])
     p = argparse.ArgumentParser(prog='fleet prove', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('what', nargs='*'); p.add_argument('--parts', action='store_true'); p.add_argument('--use', default='plain,fleet')
     p.add_argument('--runs', type=int, default=5); p.add_argument('--model', default=MODEL); p.add_argument('--only', default=''); p.add_argument('--out', type=Path); p.add_argument('--by', default='job'); p.add_argument('--most', type=int, default=20); p.add_argument('--workers', type=int, default=8); p.add_argument('--quiet', action='store_true'); o = p.parse_args(argv)
-    if o.what[:1] == ['table']: table(o.what[1], o.by); return 0
+    if o.what[:1] == ['table']:
+        if len(o.what) < 2: print('Usage: fleet prove table DIR [--by kind]'); return 2
+        table(o.what[1], o.by); return 0
     if room.missing(): print('fleet prove needs: ' + ', '.join(room.missing())); return 2
     out = (o.out or state_dir() / 'proof' / time.strftime('%Y-%m-%d')).resolve(); jobs = find(o.only) if o.only else pick(find(), o.most); use = o.use.split(',') + ([f'no-{x}' for x in arms.PARTS] if o.parts else [])
     os.nice(10)  # the user's own work goes first
-    jobs = [j for j in jobs if read_json(j / 'job.json', {}).get('checked') != 'later' or cases.check(j.name, None) == 0]  # nobody could judge its pictures when it was made
+    def _unsettled(j):
+        s = read_json(j / 'job.json')
+        return isinstance(s, dict) and s.get('checked') == 'later'
+    jobs = [j for j in jobs if not _unsettled(j) or cases.check(str(j.relative_to(cases.root())), None) == 0]  # nobody could judge its pictures when it was made
     if not jobs: print('No cases yet: `fleet case` saves one from a correction.'); return 2
     out.mkdir(parents=True, exist_ok=True); jobs = fit(jobs, out, o.workers)
+    if not jobs: print('No runnable cases left after checking good results.'); return 2
     for a in use:
         if a != 'plain' and not (out / '_arms' / a).is_dir(): arms.build(out / '_arms' / a, off=[a[3:]] if a.startswith('no-') else ())
     print(f'{len(jobs)} cases, {len(use)} harnesses, {o.runs} runs each on {o.model}: {out}'); play(jobs, use, o.runs, o.model, out, out / '_arms', o.workers, o.quiet); table(out, o.by)
