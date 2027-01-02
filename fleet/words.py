@@ -8,6 +8,7 @@ from .store import HOME, ROOT, safe, state_dir
 
 SECRET = re.compile(r'\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AIza|AKIA|whsec)[-_A-Za-z0-9]{16,}|(?<![\w/.-])(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{40,}(?![\w/.-])|-----BEGIN[\s\S]+?-----END[^\n]*')
 PRIVATE = re.compile(r'(?:^|/)(?:\.env[^/]*|[^/]*(?:secret|credential|token)[^/]*|id_[a-z0-9]+|[^/]*\.(?:pem|key|p12|pfx|keystore))$', re.I)
+CODE = re.compile(r'\.(?:[cm]?[jt]sx?|css|py|rs|go|md|html?|luau?|blood)$', re.I)  # in the project's history and only named like a secret: `tokens.css`
 SMALL = 1_000_000
 WRAP = re.compile(r'<(conversation-checkpoint|system-reminder|pasted_content|command-[a-z]+|local-command-[a-z]+)\b[^>]*>.*?</\1[^>]*>', re.S)
 
@@ -23,10 +24,11 @@ def snapshot(repo):
         env = {**os.environ, 'GIT_INDEX_FILE': f'{tmp}/index', 'GIT_OPTIONAL_LOCKS': '0', **{f'GIT_{w}_{k}': v for w in ('AUTHOR', 'COMMITTER') for k, v in (('NAME', 'fleet'), ('EMAIL', 'fleet@localhost'))}}
         def git(*a, given=None): return subprocess.run(['git', '-C', str(repo), *a], input=given, capture_output=True, text=True, errors='surrogateescape', timeout=60, env=env).stdout.strip('\n')
         try:
-            top, index = git('rev-parse', 'HEAD'), git('rev-parse', '--git-path', 'index')
+            top = git('rev-parse', 'HEAD'); index = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--git-path', 'index'], capture_output=True, text=True, timeout=60).stdout.strip('\n')  # asked with our own GIT_INDEX_FILE set, git names that one
             index = Path(index) if os.path.isabs(index) else Path(repo) / index
-            if index.exists(): shutil.copyfile(index, env['GIT_INDEX_FILE'])
+            if index.exists(): shutil.copy2(index, env['GIT_INDEX_FILE'])  # with its time: git then looks inside a file changed in that same second
             git('add', '-u')
+            if kept := [f for f in git('ls-files', '-z').split('\0') if PRIVATE.search(f) and not CODE.search(f)]: git('update-index', '--force-remove', '-z', '--stdin', given='\0'.join(kept) + '\0')
             new = [f for f in git('ls-files', '-o', '--exclude-standard', '-z').split('\0') if f and not PRIVATE.search(f) and (Path(repo) / f).is_file() and (Path(repo) / f).stat().st_size < SMALL][:500]
             if new: git('update-index', '--add', '-z', '--stdin', given='\0'.join(new) + '\0')
             tree = git('write-tree')
