@@ -26,7 +26,7 @@ def snapshot(repo):
         try:
             top = git('rev-parse', 'HEAD'); index = subprocess.run(['git', '-C', str(repo), 'rev-parse', '--git-path', 'index'], capture_output=True, text=True, timeout=60).stdout.strip('\n')  # asked with our own GIT_INDEX_FILE set, git names that one
             index = Path(index) if os.path.isabs(index) else Path(repo) / index
-            if index.exists(): shutil.copyfile(index, env['GIT_INDEX_FILE'])
+            if index.exists(): shutil.copy2(index, env['GIT_INDEX_FILE'])  # with its time: git then looks inside a file changed in that same second
             git('add', '-u')
             if kept := [f for f in git('ls-files', '-z').split('\0') if PRIVATE.search(f) and not CODE.search(f)]: git('update-index', '--force-remove', '-z', '--stdin', given='\0'.join(kept) + '\0')
             new = [f for f in git('ls-files', '-o', '--exclude-standard', '-z').split('\0') if f and not PRIVATE.search(f) and (Path(repo) / f).is_file() and (Path(repo) / f).stat().st_size < SMALL][:500]
