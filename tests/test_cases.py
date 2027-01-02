@@ -25,6 +25,16 @@ class Case(Home):
         self.assertEqual(before, (self.git(d, 'status', '--porcelain'), (d / '.git/index').read_bytes())); self.assertEqual(top, self.git(d, 'rev-parse', 'HEAD'))
         self.assertEqual(self.git(d, 'show', f'{commit}:draft.txt'), 'mine'); self.assertNotIn(PRIVATE, self.git(d, 'ls-tree', '--name-only', commit))
 
+    def test_a_snapshot_holds_the_whole_project_however_big(self):
+        d = self.repo('big'); git = lambda *a: self.git(d, *a); snapshot = self.use('words').snapshot; (d / 'src').mkdir()
+        for i in range(700): (d / f'src/f{i:04}.txt').write_text(f'{i}\n')
+        git('add', '.'); git('commit', '-qm', 'big')
+        self.assertEqual(snapshot(d), git('rev-parse', 'HEAD'), 'nothing was changed: it is the last commit itself')
+        (d / 'src/f0699.txt').write_text('changed\n'); (d / 'new.txt').write_text('new\n'); (d / 'src/f0001.txt').unlink(); seen = git('ls-tree', '-r', '--name-only', snapshot(d)).split()
+        self.assertEqual((len(seen), 'new.txt' in seen, 'src/f0001.txt' in seen), (701, True, False))
+        (d / PRIVATE).write_text('A=1'); (d / 'tokens.css').write_text('a{}'); git('add', '-f', PRIVATE, 'tokens.css'); git('commit', '-qm', 'oops'); seen = git('ls-tree', '--name-only', snapshot(d)).split()
+        self.assertEqual((PRIVATE in seen, 'tokens.css' in seen), (False, True))
+
     def test_it_replays_from_where_they_asked(self):
         self.chat(); case = self.use('case'); quiet(case.main, ['says', 'three']); job = next(case.root().iterdir()); spec = json.loads((job / 'job.json').read_text())
         self.assertEqual((spec['ask'], spec['complaint']), ('make the title of the egg game page two', 'bro it says three'))
